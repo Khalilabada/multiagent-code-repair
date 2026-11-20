@@ -1,4 +1,4 @@
-# 🤖 Multiagent Code Repair System
+# Multiagent Code Repair System
 
 **Système intelligent multi-agent de détection, d'analyse, de correction et de validation des défauts logiciels**
 
@@ -7,11 +7,11 @@
 | **Auteurs** | Azza Jaziri & Khalil Ben Abada |
 | **Année** | 2026 – 2027 |
 | **Langage** | Python 3.11+ / React |
-| **Statut** | 🚧 En développement |
+| **Statut** |  En développement |
 
 ---
 
-## 🎯 Description
+## Description
 
 Ce système automatise le cycle complet de correction des bugs dans un dépôt GitHub Python :
 
@@ -28,7 +28,7 @@ URL GitHub ──► Détection ──► Analyse ──► Correction ──►
 
 ---
 
-## 🚀 Guide de Démarrage Rapide
+##  Guide de Démarrage Rapide
 
 ### 1. Démarrer le Backend (FastAPI)
 
@@ -46,9 +46,9 @@ uvicorn main:app --reload --port 8000
 ```
 
 Accès aux services Backend :
-* 🌐 **API Home :** [http://localhost:8000](http://localhost:8000)
-* 📑 **Documentation Swagger :** [http://localhost:8000/docs](http://localhost:8000/docs)
-* 🩺 **Health Check :** [http://localhost:8000/health](http://localhost:8000/health)
+*  **API Home :** [http://localhost:8000](http://localhost:8000)
+*  **Documentation Swagger :** [http://localhost:8000/docs](http://localhost:8000/docs)
+*  **Health Check :** [http://localhost:8000/health](http://localhost:8000/health)
 
 ---
 
@@ -65,11 +65,11 @@ npm run dev
 ```
 
 Accès à l'application Web :
-* 🖥️ **Interface Web :** [http://localhost:5173](http://localhost:5173)
+*  **Interface Web :** [http://localhost:5173](http://localhost:5173)
 
 ---
 
-## 🏗️ Architecture du Projet
+##  Architecture du Projet
 
 ```
 multiagent-code-repair/
@@ -98,7 +98,7 @@ multiagent-code-repair/
 
 ---
 
-## 🛠️ Stack Technique
+##  Stack Technique
 
 | Rôle | Technologie |
 |---|---|
@@ -113,7 +113,7 @@ multiagent-code-repair/
 
 ---
 
-## 🌿 Branches Git & Conventions
+##  Branches Git & Conventions
 
 * `main` : Code stable validé uniquement
 * `develop` : Développement quotidien
@@ -129,7 +129,7 @@ ID_TACHE: description courte en minuscules
 
 ---
 
-## 👥 Auteurs
+##  Auteurs
 
 * **Azza Jaziri** — Repository Analyzer, RAG Statique & Dynamique, Detection Agent
 * **Khalil Ben Abada** — Repair Agent, Validation Agent, Orchestrateur, API
