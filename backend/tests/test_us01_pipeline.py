@@ -112,6 +112,17 @@ def test_a13_profiler(repo_url: str, local_path: str) -> None:
     print(f"  Timestamp        : {profile.analysis_timestamp}")
     separateur()
 
+    print("  🧪 SUITE DE TESTS (A1.4) :")
+    print(f"    - Tests présents : {profile.test_profile.has_tests}")
+    print(f"    - Nombre estimé  : {profile.test_profile.test_count}")
+    print(f"    - Fichiers tests : {len(profile.test_profile.test_files)}")
+    if profile.test_profile.test_files:
+        for tf in profile.test_profile.test_files[:5]:
+            print(f"       * {tf}")
+        if len(profile.test_profile.test_files) > 5:
+            print(f"       * ... et {len(profile.test_profile.test_files) - 5} autres")
+    separateur()
+
     print("  📦 DÉPENDANCES :")
     if profile.dependencies:
         for dep in profile.dependencies[:8]:

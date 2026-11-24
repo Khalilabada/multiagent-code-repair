@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from core.schemas import ProjectProfile, TestProfile, PreflightStatus
 from analyzer.preflight_checker import PreflightChecker, PreflightReport
+from analyzer.test_profiler import TestProfiler
 
 
 # =============================================================================
@@ -27,7 +28,7 @@ from analyzer.preflight_checker import PreflightChecker, PreflightReport
 IGNORED_DIRS = {
     "venv", ".venv", "env", "__pycache__", ".git",
     "node_modules", "target", "build", "dist", ".cache",
-    ".idea", ".vscode", ".pytest_cache",
+    ".idea", ".vscode", ".pytest_cache", "workspace_temp",
     "coverage", ".coverage", "htmlcov"
 }
 
@@ -79,14 +80,9 @@ class ProjectProfiler:
         # --- Étape 5 : Version Python locale ---
         python_version = self._get_python_version()
 
-        # --- Étape 6 : TestProfile vide (sera rempli par A1.4) ---
-        test_profile = TestProfile(
-            has_tests=False,
-            test_count=0,
-            test_files=[],
-            baseline_passed=0,
-            baseline_failed=0
-        )
+        # --- Étape 6 : Profilage de la suite de tests (A1.4) ---
+        test_profiler = TestProfiler()
+        test_profile = test_profiler.profile(local_path, report.detected_language)
 
         # --- Étape 7 : Assembler le ProjectProfile ---
         return ProjectProfile(

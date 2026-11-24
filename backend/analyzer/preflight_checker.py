@@ -184,7 +184,7 @@ class PreflightChecker:
         ignored = {
             "venv", ".venv", "env", "__pycache__", ".git",
             "node_modules", "target", "build", "dist", ".cache",
-            ".idea", ".vscode", ".pytest_cache"
+            ".idea", ".vscode", ".pytest_cache", "workspace_temp"
         }
         parts_to_check = p.relative_to(root).parts if root else p.parts
         return any(part in ignored for part in parts_to_check)
