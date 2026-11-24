@@ -128,14 +128,21 @@ Si aucun défaut avéré n'est présent, réponds : [].
 """
 
     def _call_llm(self, prompt: str) -> Optional[str]:
-        """Appelle soit OpenRouter/Cloud soit Ollama selon le fichier .env."""
-        try:
-            with httpx.Client(timeout=30.0) as client:
-                if self.use_cloud:
-                    # Format standard OpenAI / OpenRouter
+        """
+        Architecture Haute Disponibilité (Failover) :
+        1. Tente l'API Cloud en priorité (Groq / OpenRouter) si la clé est fournie.
+        2. Si l'API échoue (quota, 404, pas d'internet), bascule automatiquement sur Ollama local.
+        3. Si Ollama est éteint, gère l'échec sans interrompre le système.
+        """
+        # --- ÉTAPE 1 : Tentative Cloud prioritaire ---
+        if self.use_cloud:
+            try:
+                with httpx.Client(timeout=15.0) as client:
                     headers = {
                         "Authorization": f"Bearer {self.api_key}",
-                        "Content-Type": "application/json"
+                        "Content-Type": "application/json",
+                        "HTTP-Referer": "http://localhost:8000",
+                        "X-Title": "Multiagent Code Repair"
                     }
                     payload = {
                         "model": self.model,
@@ -148,23 +155,30 @@ Si aucun défaut avéré n'est présent, réponds : [].
                     res = client.post(self.api_url, headers=headers, json=payload)
                     if res.status_code == 200:
                         return res.json()["choices"][0]["message"]["content"]
-                else:
-                    # Format Ollama local
-                    payload = {
-                        "model": self.model,
-                        "messages": [
-                            {"role": "system", "content": "Tu réponds uniquement en JSON strict."},
-                            {"role": "user", "content": prompt}
-                        ],
-                        "stream": False,
-                        "options": {"temperature": 0.1}
-                    }
-                    res = client.post(self.api_url, json=payload)
-                    if res.status_code == 200:
-                        return res.json().get("message", {}).get("content", "")
+                    else:
+                        print(f"⚠️ API Cloud non disponible ({res.status_code}). Bascule automatique vers Ollama local...")
+            except Exception as e:
+                print(f"⚠️ Échec connexion Cloud ({e}). Bascule automatique vers Ollama local...")
 
+        # --- ÉTAPE 2 : Fallback automatique vers Ollama local ---
+        try:
+            with httpx.Client(timeout=45.0) as client:
+                ollama_url = f"{settings.OLLAMA_BASE_URL}/api/chat"
+                payload = {
+                    "model": settings.OLLAMA_MODEL_LIGHT,
+                    "messages": [
+                        {"role": "system", "content": "Tu réponds uniquement en JSON strict."},
+                        {"role": "user", "content": prompt}
+                    ],
+                    "stream": False,
+                    "options": {"temperature": 0.1}
+                }
+                res = client.post(ollama_url, json=payload)
+                if res.status_code == 200:
+                    print(f"🟢 [Secours] Réponse générée avec succès par Ollama local ({settings.OLLAMA_MODEL_LIGHT}) !")
+                    return res.json().get("message", {}).get("content", "")
         except Exception:
-            return None
+            pass
 
         return None
 
