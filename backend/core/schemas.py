@@ -124,3 +124,55 @@ class RepairExperience(BaseModel):
     verdict         : ValidationVerdict
     model_used      : str
     created_at      : datetime = Field(default_factory=datetime.now)
+
+# =============================================================================
+# US02 - RAG STATIQUE (Tâche A2.1 - Schéma Base de Connaissances)
+# =============================================================================
+
+class BuggyFixedExample(BaseModel):
+    """Exemple concret d'un code erroné et de sa version corrigée."""
+    description   : str = Field(..., description="Description du cas d'exemple")
+    buggy_code    : str = Field(..., description="Extrait de code contenant le bug")
+    fixed_code    : str = Field(..., description="Extrait de code après correction")
+    explanation   : Optional[str] = Field(None, description="Explication du correctif apporté")
+
+
+class KnowledgeDocument(BaseModel):
+    """
+    Schéma officiel d'une fiche de la Base de Connaissances (KB) pour le RAG Statique.
+    Conforme aux spécifications de la tâche A2.1.
+    """
+    doc_id        : str = Field(..., description="Identifiant unique (ex: KB-PY-TYPE-001)")
+    language      : str = Field(..., description="Langage ciblé (python, javascript, java, go, universal)")
+    defect_type   : DefectType = Field(..., description="Type de défaut catégorisé")
+    linter_rule   : Optional[str] = Field(None, description="Règle linter associée (ex: F821, E711, TS2322)")
+    title         : str = Field(..., description="Titre explicite de la vulnérabilité/erreur")
+    cause         : str = Field(..., description="Cause racine théorique du défaut")
+    symptoms      : list[str] = Field(..., description="Liste des messages d'erreur ou comportements observés")
+    fix_rule      : str = Field(..., description="Principe directeur de la correction à appliquer")
+    examples      : list[BuggyFixedExample] = Field(default_factory=list, description="Exemples de code avant/après")
+    source        : str = Field(..., description="Référence documentaire (CWE, PEP, docs officielles, etc.)")
+    tags          : list[str] = Field(default_factory=list, description="Mots-clés pour le filtrage par métadonnées")
+    created_at    : datetime = Field(default_factory=datetime.now)
+
+    def to_rag_text(self) -> str:
+        """
+        Génère une représentation textuelle optimisée pour la vectorisation (embeddings).
+        """
+        symptoms_str = " | ".join(self.symptoms)
+        examples_str = ""
+        for idx, ex in enumerate(self.examples, 1):
+            examples_str += f"\n[Exemple {idx}] {ex.description}\n-- Buggy:\n{ex.buggy_code}\n-- Fixed:\n{ex.fixed_code}\n"
+
+        return (
+            f"ID: {self.doc_id}\n"
+            f"Langage: {self.language}\n"
+            f"Type: {self.defect_type.value}\n"
+            f"Règle: {self.linter_rule or 'N/A'}\n"
+            f"Titre: {self.title}\n"
+            f"Cause: {self.cause}\n"
+            f"Symptômes: {symptoms_str}\n"
+            f"Correction: {self.fix_rule}\n"
+            f"Source: {self.source}\n"
+            f"Exemples:{examples_str}"
+        )
