@@ -1,9 +1,9 @@
-# =============================================================================
+
 # Sandbox Node.js — Multiagent Code Repair System
 # Image : sandbox-node:latest
 # Usage : Exécution isolée de Jest + ESLint sur des dépôts JavaScript/TypeScript
 # Build : docker build -f docker/sandboxes/Dockerfile.node -t sandbox-node:latest .
-# =============================================================================
+
 
 FROM node:20-alpine
 

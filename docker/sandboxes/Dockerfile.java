@@ -1,9 +1,4 @@
-# =============================================================================
-# Sandbox Java — Multiagent Code Repair System
-# Image : sandbox-java:latest
-# Usage : Exécution isolée de Maven test + Checkstyle sur des dépôts Java
-# Build : docker build -f docker/sandboxes/Dockerfile.java -t sandbox-java:latest .
-# =============================================================================
+
 
 FROM maven:3.9-eclipse-temurin-17-alpine
 

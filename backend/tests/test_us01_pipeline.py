@@ -30,7 +30,7 @@ from analyzer.project_profiler import ProjectProfiler
 # =============================================================================
 # 🔧 CONFIGURATION — CHANGEZ JUSTE CETTE URL
 # =============================================================================
-REPO_URL = "https://github.com/realpython/flask-by-example.git"
+REPO_URL = "https://github.com/spring-projects/spring-petclinic.git"
 # =============================================================================
 
 
