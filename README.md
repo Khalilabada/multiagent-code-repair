@@ -76,7 +76,25 @@ multiagent-code-repair/
 
 ## 🚀 Guide de Démarrage Rapide
 
-### 1. Démarrer le Backend (FastAPI)
+### 1. Configurer l'environnement (`.env`)
+
+Avant de démarrer les services, initialisez votre fichier de variables d'environnement à partir du modèle :
+
+```powershell
+# 1. Se placer dans le dossier backend
+cd backend
+
+# 2. Créer le fichier .env local à partir du modèle
+copy .env.example .env
+```
+
+> 💡 **Remarque importante :**
+> - Le fichier `.env` est strictement **ignoré par Git** pour protéger vos clés secrètes.
+> - Ouvrez `backend/.env` pour choisir votre fournisseur LLM : **Ollama** en local (gratuit par défaut) ou renseigner votre clé **OpenRouter** (`OPENROUTER_API_KEY`).
+
+---
+
+### 2. Démarrer le Backend (FastAPI)
 
 ```powershell
 # 1. Se placer dans le dossier backend
@@ -95,7 +113,7 @@ uvicorn main:app --reload --port 8000
 
 ---
 
-### 2. Démarrer le Frontend (React + Vite)
+### 3. Démarrer le Frontend (React + Vite)
 
 ```powershell
 # 1. Se placer dans le dossier frontend
@@ -109,7 +127,7 @@ npm run dev
 
 ---
 
-### 3. Exécuter les Pipelines de Tests des User Stories
+### 4. Exécuter les Pipelines de Tests des User Stories
 
 #### 🔹 Tester l'US01 (Ingestion & Profilage) :
 ```powershell
