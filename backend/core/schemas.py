@@ -176,3 +176,32 @@ class KnowledgeDocument(BaseModel):
             f"Source: {self.source}\n"
             f"Exemples:{examples_str}"
         )
+
+# =============================================================================
+# DETECTION AGENT (US03 - Tâche A3.1 : Schéma DefectCandidate)
+# =============================================================================
+
+class DetectionSource(str, Enum):
+    LINTER = "linter"
+    LLM = "llm"
+    HYBRID = "hybrid"
+
+
+class DefectCandidate(BaseModel):
+    """
+    Contrat Pydantic représentant une anomalie détectée dans le code.
+    Conforme aux spécifications de la tâche A3.1 (Localisation, Preuve, Type, Confiance).
+    """
+    id               : str = Field(..., description="Identifiant unique du défaut (ex: DEF-001)")
+    language         : str = Field(default="python", description="Langage du fichier analysé")
+    file_path        : str = Field(..., description="Chemin relatif du fichier affecté")
+    line_start       : int = Field(..., ge=1, description="Ligne de début de l'anomalie")
+    line_end         : int = Field(..., ge=1, description="Ligne de fin de l'anomalie")
+    code_snippet     : str = Field(..., description="Extrait de code exact contenant le problème")
+    defect_type      : DefectType = Field(..., description="Type de défaut catégorisé")
+    linter_rule      : Optional[str] = Field(None, description="Règle linter associée (ex: B006, eqeqeq)")
+    description      : str = Field(..., description="Description concise du problème détecté")
+    evidence         : str = Field(..., description="Preuve concrète (message d'erreur linter ou déduction LLM)")
+    confidence       : float = Field(ge=0.0, le=1.0, description="Score de confiance entre 0.0 et 1.0")
+    detection_source : DetectionSource = Field(default=DetectionSource.LINTER, description="Origine du signal")
+    rag_context      : Optional[str] = Field(None, description="Connaissance RAG associée pour guider la réparation")
