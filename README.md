@@ -6,25 +6,65 @@
 |---|---|
 | **Auteurs** | Azza Jaziri & Khalil Ben Abada |
 | **Année** | 2026 – 2027 |
-| **Langage** | Python 3.11+ / React |
-| **Statut** | 🚧 En développement |
+| **Langages Supportés** | Python, JavaScript/TypeScript, Java, Go |
+| **Stack Principale** | FastAPI, React, Docker Sandboxes, ChromaDB, LangGraph |
+| **Statut** | 🚀 US01 Complète — US02 en cours |
 
 ---
 
-## 🎯 Description
+## 🎯 Description du Projet
 
-Ce système automatise le cycle complet de correction des bugs dans un dépôt GitHub Python :
+Ce système automatise le cycle complet de correction des bugs logiciels sur n'importe quel dépôt GitHub compatible :
 
 ```
-URL GitHub ──► Détection ──► Analyse ──► Correction ──► Validation ──► Rapport
+URL GitHub ──► Ingestion & Profilage ──► Détection ──► Analyse ──► Correction ──► Validation Docker ──► RAG Dynamique
 ```
 
-1. **Cloner et analyser** un dépôt GitHub Python
-2. **Détecter les bugs** avec des analyseurs statiques (Ruff, Flake8) + LLM
-3. **Analyser la cause racine** de chaque anomalie (RCA)
-4. **Générer un patch minimal** au format Search/Replace
-5. **Valider la correction** par tests unitaires en sandbox Docker isolée
-6. **Apprendre** des corrections passées via un RAG dynamique (ChromaDB)
+1. **Ingestion & Profilage Universel (US01) :** Clone isolé, détection automatique du langage (Python, JS/TS, Java, Go), analyse des dépendances et de la suite de tests (ou bascule automatique en mode Audit).
+2. **Détection Multi-Langages (US02) :** Analyseurs statiques (Ruff, ESLint, Checkstyle, Golangci-lint) + détection par LLM.
+3. **Analyse de Cause Racine (US03) :** RCA catégorisée et priorisée selon la sévérité.
+4. **Génération de Patchs (US04) :** Patch Search/Replace minimal + test unitaire de reproduction (TDD).
+5. **Validation en Sandbox Docker (US05) :** Exécution hermétique et sécurisée dans des conteneurs dédiés.
+6. **Mémoire & Apprentissage (US06) :** Enregistrement des solutions validées dans ChromaDB (RAG dynamique).
+
+---
+
+## 🏗️ Structure du Projet
+
+```
+multiagent-code-repair/
+├── docker/
+│   └── sandboxes/                    ► Sandboxes isolées par langage
+│       ├── Dockerfile.python         ► Sandbox Python 3.11 (pytest, ruff)
+│       ├── Dockerfile.node           ► Sandbox Node 20 (jest, eslint)
+│       ├── Dockerfile.java           ► Sandbox Java 17 / Maven (checkstyle)
+│       └── Dockerfile.go             ► Sandbox Go 1.22 (golangci-lint)
+│
+├── backend/
+│   ├── main.py                       ► Point d'entrée FastAPI
+│   ├── core/                         ► Contrats Pydantic (schemas.py) & Config
+│   ├── analyzer/                     ► Ingestion, Preflight & Profilers (US01)
+│   │   ├── repo_loader.py            ► [A1.1] Clonage isolé Git
+│   │   ├── preflight_checker.py      ► [A1.2] Détection langage & Sandbox
+│   │   ├── project_profiler.py       ► [A1.3] Profilage des sources & dépendances
+│   │   └── test_profiler.py          ► [A1.4] Analyse des tests & mode Audit
+│   ├── rag/                          ► RAG Statique & Dynamique ChromaDB
+│   ├── repair/                       ► Génération de patchs & tests repro
+│   ├── validation/                   ► Validation Docker & Sandbox Runner
+│   ├── llm/                          ► Router LLM (Ollama / OpenRouter)
+│   ├── orchestrator/                 ► Orchestration LangGraph
+│   ├── api/                          ► Routes de l'API REST
+│   └── tests/                        ► Suites de tests du système
+│       └── test_us01_pipeline.py     ► Pipeline d'intégration US01
+│
+├── frontend/                         ► Interface Utilisateur React + Vite + Tailwind
+│   ├── src/
+│   └── package.json
+│
+├── ARCHITECTURE.md                   ► Architecture détaillée et contrats
+├── CONTRIBUTING.md                   ► Guide de contribution et Git Flow
+└── README.md                         ► Ce document
+```
 
 ---
 
@@ -32,69 +72,48 @@ URL GitHub ──► Détection ──► Analyse ──► Correction ──►
 
 ### 1. Démarrer le Backend (FastAPI)
 
-Ouvrez un terminal PowerShell :
-
 ```powershell
 # 1. Se placer dans le dossier backend
-cd "c:\Users\MSI\Desktop\projet kahayti\multiagent-code-repair\backend"
+cd backend
 
-# 2. Activer l'environnement virtuel (s'il n'est pas déjà actif)
-venv\Scripts\activate
+# 2. Activer l'environnement virtuel
+.\venv\Scripts\activate
 
-# 3. Lancer le serveur FastAPI avec rechargement automatique
+# 3. Lancer l'API FastAPI
 uvicorn main:app --reload --port 8000
 ```
 
-Accès aux services Backend :
 * 🌐 **API Home :** [http://localhost:8000](http://localhost:8000)
-* 📑 **Documentation Swagger :** [http://localhost:8000/docs](http://localhost:8000/docs)
+* 📑 **Swagger API Docs :** [http://localhost:8000/docs](http://localhost:8000/docs)
 * 🩺 **Health Check :** [http://localhost:8000/health](http://localhost:8000/health)
 
 ---
 
 ### 2. Démarrer le Frontend (React + Vite)
 
-Ouvrez un **deuxième** terminal PowerShell :
-
 ```powershell
 # 1. Se placer dans le dossier frontend
-cd "c:\Users\MSI\Desktop\projet kahayti\multiagent-code-repair\frontend"
+cd frontend
 
-# 2. Lancer le serveur de développement React
+# 2. Lancer le serveur de développement
 npm run dev
 ```
 
-Accès à l'application Web :
 * 🖥️ **Interface Web :** [http://localhost:5173](http://localhost:5173)
 
 ---
 
-## 🏗️ Architecture du Projet
+### 3. Tester le Pipeline US01 (Analyse de Dépôt)
 
+Vous pouvez tester l'ingestion et l'analyse de n'importe quel dépôt GitHub en une seule commande :
+
+```powershell
+cd backend
+.\venv\Scripts\activate
+python tests/test_us01_pipeline.py
 ```
-multiagent-code-repair/
-├── backend/
-│   ├── main.py         ► Point d'entrée FastAPI
-│   ├── core/           ► Contrats Pydantic (schemas.py) & Config (config.py)
-│   ├── analyzer/       ► Analyse du dépôt + Détection (Azza)
-│   ├── rag/            ► RAG Statique + Dynamique ChromaDB (Azza)
-│   ├── repair/         ► Génération de patches + Test repro (Khalil)
-│   ├── validation/     ► Sandbox Docker + Pytest (Khalil)
-│   ├── llm/            ► Model Router (Ollama / OpenRouter)
-│   ├── orchestrator/   ► Pipeline multi-agents
-│   ├── api/            ► Routes REST FastAPI
-│   └── tests/          ► Tests unitaires du système
-│
-├── frontend/
-│   ├── src/
-│   │   ├── pages/      ► Home.jsx, Dashboard.jsx
-│   │   └── components/ ► Composants UI
-│   └── package.json
-│
-├── ARCHITECTURE.md     ► Spécification détaillée des flux
-├── CONTRIBUTING.md     ► Conventions Git et commits
-└── README.md
-```
+
+> 💡 Modifiez la variable `REPO_URL` dans `backend/tests/test_us01_pipeline.py` pour tester le dépôt de votre choix (Python, JS, Java, Go).
 
 ---
 
@@ -102,34 +121,19 @@ multiagent-code-repair/
 
 | Rôle | Technologie |
 |---|---|
-| Contrats de données | Pydantic v2 |
-| Analyse statique | Ruff, Flake8, Mypy |
-| Base vectorielle | ChromaDB |
-| LLM local | Ollama (`qwen2.5-coder:7b`) |
-| LLM cloud | OpenRouter (`claude-3.5-sonnet`) |
-| Sandbox & Tests | Pytest + Docker |
-| Backend API | FastAPI + Uvicorn |
-| Frontend | React + Vite + Tailwind CSS |
+| **Contrats inter-agents** | Pydantic v2 |
+| **Ingestion & Profilage** | Git CLI, Libs standard, Regex multi-langages |
+| **Environnements Sandbox** | Docker (`sandbox-python`, `sandbox-node`, `sandbox-java`, `sandbox-go`) |
+| **Linters & Qualité** | Ruff, ESLint, Checkstyle, Golangci-lint |
+| **Base Vectorielle (RAG)** | ChromaDB |
+| **Orchestration Multi-Agents**| LangGraph |
+| **LLMs Supportés** | Ollama (`qwen2.5-coder`), OpenRouter (`claude-3.5-sonnet`) |
+| **Backend API** | FastAPI + Uvicorn |
+| **Frontend UI** | React 18 + Vite + Tailwind CSS v3 |
 
 ---
 
-## 🌿 Branches Git & Conventions
+## 👥 Équipe Projet
 
-* `main` : Code stable validé uniquement
-* `develop` : Développement quotidien
-
-### Format des commits
-```
-ID_TACHE: description courte en minuscules
-```
-*Exemples :*
-* `T0.3: definir les contrats de donnees pydantic`
-* `T3.1: configurer le backend fastapi`
-* `T3.2: initialiser l application react avec vite`
-
----
-
-## 👥 Auteurs
-
-* **Azza Jaziri** — Repository Analyzer, RAG Statique & Dynamique, Detection Agent
-* **Khalil Ben Abada** — Repair Agent, Validation Agent, Orchestrateur, API
+* **Azza Jaziri** — Ingestion & Profilage, RAG Statique & Dynamique, Agent de Détection
+* **Khalil Ben Abada** — Agent de Réparation, Agent de Validation (Docker), Orchestration, API & Frontend
