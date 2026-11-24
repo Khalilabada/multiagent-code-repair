@@ -3,7 +3,7 @@ backend/repair/defect_analyzer.py
 US04 — Analyse et Classification des défauts.
 
 Tâches :
-  K1.2 — Analyse de cause racine (Root Cause Analysis) via LLM + RAG
+  K1.2 — Analyse de cause racine (Root Cause Analysis) via LLMRouter + RAG
   K1.3 — Classification selon la taxonomie TaxonomyCategory
   K1.4 — Priorisation des défauts selon sévérité, impact et confiance
 
@@ -18,20 +18,18 @@ from typing import Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import httpx
-from core.config import settings
 from core.schemas import (
     DefectCandidate, DefectAnalysis,
     DefectType, Severity, TaxonomyCategory,
 )
 from rag.retriever import StaticRAGRetriever
+from llm.llm_router import LLMRouter
 
 
 # =============================================================================
 # MAPPAGES STATIQUES (sans LLM)
 # =============================================================================
 
-# K1.3 — Mapping DefectType → TaxonomyCategory
 TYPE_TO_TAXONOMY: dict[DefectType, TaxonomyCategory] = {
     DefectType.RUNTIME_ERROR:    TaxonomyCategory.INITIALIZATION_ERROR,
     DefectType.LOGIC_ERROR:      TaxonomyCategory.LOGIC_FLAW,
@@ -41,7 +39,6 @@ TYPE_TO_TAXONOMY: dict[DefectType, TaxonomyCategory] = {
     DefectType.STYLE_VIOLATION:  TaxonomyCategory.CODE_STYLE,
 }
 
-# K1.4 — Mapping DefectType → Severity de base
 TYPE_TO_SEVERITY: dict[DefectType, Severity] = {
     DefectType.SECURITY:         Severity.CRITICAL,
     DefectType.RUNTIME_ERROR:    Severity.HIGH,
@@ -51,7 +48,6 @@ TYPE_TO_SEVERITY: dict[DefectType, Severity] = {
     DefectType.STYLE_VIOLATION:  Severity.LOW,
 }
 
-# K1.4 — Priorité numérique (1=urgent, 10=faible) selon sévérité
 SEVERITY_TO_PRIORITY: dict[Severity, int] = {
     Severity.CRITICAL: 1,
     Severity.HIGH:     3,
@@ -59,7 +55,6 @@ SEVERITY_TO_PRIORITY: dict[Severity, int] = {
     Severity.LOW:      8,
 }
 
-# CWE par type de défaut
 TYPE_TO_CWE: dict[DefectType, str] = {
     DefectType.SECURITY:      "CWE-89",
     DefectType.RUNTIME_ERROR: "CWE-476",
@@ -76,43 +71,25 @@ TYPE_TO_CWE: dict[DefectType, str] = {
 class DefectAnalyzer:
     """
     Agent d'analyse de cause racine, de classification et de priorisation.
-
-    Pipeline :
-      1. Récupération du contexte RAG (K1.2)
-      2. Appel LLM pour RCA approfondie (K1.2) avec failover Ollama
-      3. Classification taxonomique (K1.3)
-      4. Calcul de sévérité et priorité (K1.4)
-      5. Retourne un DefectAnalysis Pydantic complet
+    Trace exactement le moteur utilisé : [Cloud], [Ollama] ou [STATIC_FALLBACK].
     """
 
-    def __init__(self, retriever: Optional[StaticRAGRetriever] = None):
+    def __init__(
+        self,
+        retriever: Optional[StaticRAGRetriever] = None,
+        router: Optional[LLMRouter] = None,
+    ):
         self.retriever = retriever or StaticRAGRetriever()
-        self.use_cloud = bool(
-            settings.OPENROUTER_API_KEY and settings.OPENROUTER_API_KEY.strip()
-        )
-        if self.use_cloud:
-            self.api_url = f"{settings.OPENROUTER_BASE_URL}/chat/completions"
-            self.model   = settings.OPENROUTER_MODEL
-            self.api_key = settings.OPENROUTER_API_KEY
-        else:
-            self.api_url = f"{settings.OLLAMA_BASE_URL}/api/chat"
-            self.model   = settings.OLLAMA_MODEL_LIGHT
-            self.api_key = None
+        self.router = router or LLMRouter()
+        self.use_cloud = self.router.use_cloud
+        self.model = self.router.cloud_model if self.use_cloud else self.router.ollama_model
 
     # ------------------------------------------------------------------
     # API publique
     # ------------------------------------------------------------------
 
     def analyze(self, candidate: DefectCandidate) -> DefectAnalysis:
-        """
-        Analyse complète d'un DefectCandidate → DefectAnalysis.
-
-        Args:
-            candidate: Le candidat défaut issu du pipeline US03.
-
-        Returns:
-            DefectAnalysis: Analyse complète avec RCA, taxonomie et priorité.
-        """
+        """Analyse complète d'un DefectCandidate -> DefectAnalysis."""
         # 1. Contexte RAG (K1.2)
         rag_docs = self.retriever.retrieve(
             query=f"{candidate.defect_type.value} {candidate.description} {candidate.code_snippet[:200]}",
@@ -122,16 +99,16 @@ class DefectAnalyzer:
         rag_context = self.retriever.format_context_for_prompt(rag_docs)
         rag_used = len(rag_docs) > 0
 
-        # 2. Appel LLM pour RCA (K1.2)
-        llm_result = self._call_llm_for_rca(candidate, rag_context)
+        # 2. Appel LLM pour RCA (retourne aussi la source réelle)
+        llm_result, actual_model = self._call_llm_for_rca(candidate, rag_context)
 
         # 3. Classification taxonomique (K1.3)
         taxonomy = TYPE_TO_TAXONOMY.get(candidate.defect_type, TaxonomyCategory.UNKNOWN)
 
-        # 4. Sévérité et priorité (K1.4)
+        # 4. Sévérité, priorité et CWE dynamique (K1.4)
         severity = self._compute_severity(candidate)
         priority = self._compute_priority(candidate, severity)
-        cwe_id   = TYPE_TO_CWE.get(candidate.defect_type)
+        cwe_id = llm_result.get("cwe_id") or TYPE_TO_CWE.get(candidate.defect_type)
 
         # 5. Construction du DefectAnalysis
         return DefectAnalysis(
@@ -147,18 +124,12 @@ class DefectAnalyzer:
             confidence        = min(1.0, candidate.confidence + (0.05 if rag_used else 0.0)),
             suggested_fix     = llm_result.get("suggested_fix", self._fallback_fix(candidate)),
             fix_complexity    = llm_result.get("fix_complexity", "MEDIUM"),
-            model_used        = self.model,
+            model_used        = actual_model,
             rag_context_used  = rag_used,
         )
 
-    def analyze_batch(
-        self, candidates: list[DefectCandidate]
-    ) -> list[DefectAnalysis]:
-        """
-        Analyse une liste de candidats triés par priorité décroissante.
-        K1.4 : les CRITICAL/HIGH sont analysés en premier.
-        """
-        # Tri K1.4 : SECURITY > RUNTIME > RESOURCE > LOGIC > TYPE > STYLE
+    def analyze_batch(self, candidates: list[DefectCandidate]) -> list[DefectAnalysis]:
+        """Analyse une liste de candidats triés par priorité décroissante (K1.4)."""
         priority_order = {
             DefectType.SECURITY:        0,
             DefectType.RUNTIME_ERROR:   1,
@@ -169,13 +140,9 @@ class DefectAnalyzer:
         }
         sorted_candidates = sorted(
             candidates,
-            key=lambda c: (priority_order.get(c.defect_type, 9), -c.confidence)
+            key=lambda c: (priority_order.get(c.defect_type, 9), -c.confidence),
         )
-        results = []
-        for candidate in sorted_candidates:
-            analysis = self.analyze(candidate)
-            results.append(analysis)
-        return results
+        return [self.analyze(c) for c in sorted_candidates]
 
     # ------------------------------------------------------------------
     # K1.2 — Appel LLM pour Root Cause Analysis
@@ -183,64 +150,18 @@ class DefectAnalyzer:
 
     def _call_llm_for_rca(
         self, candidate: DefectCandidate, rag_context: str
-    ) -> dict:
-        """
-        Appel LLM avec failover Cloud → Ollama pour la RCA.
-        Retourne un dict JSON ou {} si LLM indisponible.
-        """
+    ) -> tuple[dict, str]:
         prompt = self._build_rca_prompt(candidate, rag_context)
+        raw, source = self.router.chat(prompt=prompt)
+        if not raw:
+            return {}, "STATIC_FALLBACK [Non-LLM]"
 
-        # Tentative Cloud
-        if self.use_cloud:
-            try:
-                with httpx.Client(timeout=20.0) as client:
-                    headers = {
-                        "Authorization": f"Bearer {self.api_key}",
-                        "Content-Type": "application/json",
-                    }
-                    payload = {
-                        "model": self.model,
-                        "messages": [
-                            {"role": "system", "content": "Tu réponds uniquement en JSON strict sans markdown."},
-                            {"role": "user",   "content": prompt},
-                        ],
-                        "temperature": 0.1,
-                    }
-                    res = client.post(self.api_url, headers=headers, json=payload)
-                    if res.status_code == 200:
-                        raw = res.json()["choices"][0]["message"]["content"]
-                        return self._parse_llm_json(raw)
-                    print(f"⚠️ Cloud non disponible ({res.status_code}). Bascule Ollama...")
-            except Exception as e:
-                print(f"⚠️ Échec Cloud ({e}). Bascule Ollama...")
+        parsed = self._parse_llm_json(raw)
+        if not parsed:
+            return {}, "STATIC_FALLBACK [JSON Invalide]"
+        return parsed, source
 
-        # Fallback Ollama
-        try:
-            with httpx.Client(timeout=60.0) as client:
-                payload = {
-                    "model":   settings.OLLAMA_MODEL_LIGHT,
-                    "messages": [
-                        {"role": "system", "content": "Tu réponds uniquement en JSON strict."},
-                        {"role": "user",   "content": prompt},
-                    ],
-                    "stream":  False,
-                    "options": {"temperature": 0.1},
-                }
-                res = client.post(
-                    f"{settings.OLLAMA_BASE_URL}/api/chat", json=payload
-                )
-                if res.status_code == 200:
-                    raw = res.json().get("message", {}).get("content", "")
-                    print(f"🟢 [Secours] RCA générée par Ollama ({settings.OLLAMA_MODEL_LIGHT})")
-                    return self._parse_llm_json(raw)
-        except Exception:
-            pass
-
-        return {}
-
-    def _build_rca_prompt(
-        self, candidate: DefectCandidate, rag_context: str
-    ) -> str:
+    def _build_rca_prompt(self, candidate: DefectCandidate, rag_context: str) -> str:
         return f"""Tu es un expert en ingénierie logicielle spécialisé en analyse de défauts (Root Cause Analysis).
 
 DÉFAUT DÉTECTÉ :
@@ -260,6 +181,7 @@ Réponds UNIQUEMENT avec ce JSON (sans texte autour) :
   "probable_cause": "<hypothèse principale sur l'origine>",
   "affected_function": "<nom de la fonction/méthode impactée>",
   "impact": "<conséquence concrète : crash / faille / comportement erroné>",
+  "cwe_id": "<identifiant CWE exact si applicable, ex: CWE-22, CWE-489, ou null>",
   "suggested_fix": "<stratégie de correction précise>",
   "fix_complexity": "LOW" | "MEDIUM" | "HIGH"
 }}"""
@@ -269,7 +191,6 @@ Réponds UNIQUEMENT avec ce JSON (sans texte autour) :
     # ------------------------------------------------------------------
 
     def _extract_function(self, candidate: DefectCandidate) -> str:
-        """Extrait le nom de la fonction depuis le snippet."""
         match = re.search(r"def\s+(\w+)\s*\(", candidate.code_snippet)
         if match:
             return match.group(1) + "()"
@@ -280,25 +201,13 @@ Réponds UNIQUEMENT avec ce JSON (sans texte autour) :
     # ------------------------------------------------------------------
 
     def _compute_severity(self, candidate: DefectCandidate) -> Severity:
-        """
-        Sévérité basée sur le type de défaut et la confiance.
-        Si confiance >= 0.90 sur un défaut MEDIUM → promouvoir à HIGH.
-        """
         base = TYPE_TO_SEVERITY.get(candidate.defect_type, Severity.LOW)
-        # Promotion si très haute confiance
         if candidate.confidence >= 0.90 and base == Severity.MEDIUM:
             return Severity.HIGH
         return base
 
-    def _compute_priority(
-        self, candidate: DefectCandidate, severity: Severity
-    ) -> int:
-        """
-        Priorité 1-10 : 1 = urgent, 10 = faible.
-        Ajustement selon la confiance du candidat.
-        """
+    def _compute_priority(self, candidate: DefectCandidate, severity: Severity) -> int:
         base_priority = SEVERITY_TO_PRIORITY.get(severity, 5)
-        # Réduction de priorité si confiance faible (moins certain = moins urgent)
         if candidate.confidence < 0.70:
             base_priority = min(10, base_priority + 2)
         return base_priority
@@ -341,7 +250,6 @@ Réponds UNIQUEMENT avec ce JSON (sans texte autour) :
         return fixes.get(candidate.defect_type, "Revoir la logique du code.")
 
     def _parse_llm_json(self, raw: str) -> dict:
-        """Extrait le premier objet JSON valide depuis la réponse LLM."""
         try:
             match = re.search(r"\{.*\}", raw, re.DOTALL)
             if match:
