@@ -1,0 +1,42 @@
+[
+  {
+    "doc_id": "KB-JS-001",
+    "language": "javascript",
+    "defect_type": "TYPE_ERROR",
+    "linter_rule": "eqeqeq",
+    "title": "Comparaison avec coercion implicite (Égalité faible ==)",
+    "cause": "L'opérateur '==' convertit automatiquement les types, induisant des égalités surprenantes ('' == 0 est true).",
+    "symptoms": ["Conditions vraies inattendues sur des valeurs falsy"],
+    "fix_rule": "Employer l'égalité stricte '===' et inégalité stricte '!=='.",
+    "examples": [
+      {
+        "description": "Contrôle de statut numérique",
+        "buggy_code": "if (status == '200') {\n    proceed();\n}",
+        "fixed_code": "if (status === 200) {\n    proceed();\n}",
+        "explanation": "Empêche l'équivalence entre chaînes et nombres."
+      }
+    ],
+    "source": "ESLint rule eqeqeq / MDN Strict Equality",
+    "tags": ["javascript", "typescript", "eqeqeq", "type-safety"]
+  },
+  {
+    "doc_id": "KB-JS-002",
+    "language": "javascript",
+    "defect_type": "RUNTIME_ERROR",
+    "linter_rule": "no-undef",
+    "title": "Accès à une propriété sur valeur nulle ou non définie",
+    "cause": "Déréférencement d'attribut sans validation de l'existence de l'objet hôte.",
+    "symptoms": ["TypeError: Cannot read properties of undefined"],
+    "fix_rule": "Appliquer l'opérateur de chaînage optionnel '?.' combiné à la coalescence '??'.",
+    "examples": [
+      {
+        "description": "Accès à l'adresse utilisateur",
+        "buggy_code": "const zip = order.customer.address.zipcode;",
+        "fixed_code": "const zip = order?.customer?.address?.zipcode ?? '00000';",
+        "explanation": "Neutralise l'exception si customer ou address est absent."
+      }
+    ],
+    "source": "ECMAScript 2020 / CWE-476",
+    "tags": ["javascript", "runtime-error", "optional-chaining"]
+  }
+]
