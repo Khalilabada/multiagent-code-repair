@@ -27,7 +27,7 @@ from analyzer.preflight_checker import PreflightChecker, PreflightReport
 IGNORED_DIRS = {
     "venv", ".venv", "env", "__pycache__", ".git",
     "node_modules", "target", "build", "dist", ".cache",
-    ".idea", ".vscode", "workspace_temp", ".pytest_cache",
+    ".idea", ".vscode", ".pytest_cache",
     "coverage", ".coverage", "htmlcov"
 }
 
@@ -119,11 +119,12 @@ class ProjectProfiler:
         }
         extensions = extensions_map.get(language, [".py"])
         source_files = []
+        path = path.resolve()
         for file in path.rglob("*"):
             if (
                 file.is_file()
                 and file.suffix.lower() in extensions
-                and not self._is_ignored(file)
+                and not self._is_ignored(file, root=path)
             ):
                 source_files.append(str(file.relative_to(path)))
         return sorted(source_files)
@@ -194,6 +195,7 @@ class ProjectProfiler:
         """Retourne la version Python du système."""
         return platform.python_version()
 
-    def _is_ignored(self, p: Path) -> bool:
-        """Vérifie si le fichier est dans un dossier ignoré."""
-        return any(part in IGNORED_DIRS for part in p.parts)
+    def _is_ignored(self, p: Path, root: Optional[Path] = None) -> bool:
+        """Vérifie si le fichier est dans un dossier ignoré à l'intérieur du dépôt."""
+        parts_to_check = p.relative_to(root).parts if root else p.parts
+        return any(part in IGNORED_DIRS for part in parts_to_check)

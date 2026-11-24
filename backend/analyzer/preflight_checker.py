@@ -110,9 +110,10 @@ class PreflightChecker:
             )
 
         # --- 1. Compter les fichiers par langage ---
+        path = path.resolve()
         counts: dict[str, int] = {lang: 0 for lang in LANGUAGE_CONFIGS}
         for file in path.rglob("*"):
-            if file.is_file() and not self._is_ignored_path(file):
+            if file.is_file() and not self._is_ignored_path(file, root=path):
                 ext = file.suffix.lower()
                 for lang, cfg in LANGUAGE_CONFIGS.items():
                     if ext in cfg["extensions"]:
@@ -178,12 +179,13 @@ class PreflightChecker:
             )
         )
 
-    def _is_ignored_path(self, p: Path) -> bool:
+    def _is_ignored_path(self, p: Path, root: Optional[Path] = None) -> bool:
         """Ignore les dossiers de dépendances, caches et artéfacts de build."""
         ignored = {
             "venv", ".venv", "env", "__pycache__", ".git",
             "node_modules", "target", "build", "dist", ".cache",
-            ".idea", ".vscode", "workspace_temp", "sandbox_"
+            ".idea", ".vscode", ".pytest_cache"
         }
-        return any(part in ignored for part in p.parts)
+        parts_to_check = p.relative_to(root).parts if root else p.parts
+        return any(part in ignored for part in parts_to_check)
 
