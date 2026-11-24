@@ -1,0 +1,43 @@
+# =============================================================================
+# Sandbox Python — Multiagent Code Repair System
+# Image : sandbox-python:latest
+# Usage : Exécution isolée de pytest + ruff + flake8 sur des dépôts Python
+# Build : docker build -f docker/sandboxes/Dockerfile.python -t sandbox-python:latest .
+# =============================================================================
+
+FROM python:3.11-slim
+
+# --- Métadonnées ---
+LABEL maintainer="Khalil Ben Abada & Azza Jaziri"
+LABEL project="multiagent-code-repair"
+LABEL language="python"
+
+# --- Variables d'environnement ---
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+# --- Dépendances système minimales ---
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        git \
+        curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# --- Outils de test et de linting Python ---
+RUN pip install --no-cache-dir \
+        pytest==8.1.1 \
+        pytest-timeout==4.2.0 \
+        pytest-cov==5.0.0 \
+        ruff==0.4.4 \
+        flake8==7.0.0
+
+# --- Répertoire de travail dans le sandbox ---
+WORKDIR /sandbox
+
+# --- Utilisateur non-root pour la sécurité ---
+RUN useradd -m -u 1001 sandboxuser
+USER sandboxuser
+
+# --- Commande par défaut : lancer les tests ---
+CMD ["pytest", "--timeout=30", "--tb=short", "-v"]

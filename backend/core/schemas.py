@@ -48,6 +48,11 @@ class ProjectProfile(BaseModel):
     python_version      : str
     preflight_status    : PreflightStatus
     preflight_message   : Optional[str] = None
+    # --- Champs multi-langages (A1.2) ---
+    detected_language   : str = "python"
+    docker_image        : str = "sandbox-python:latest"
+    build_file          : Optional[str] = None
+    # ------------------------------------
     source_files        : list[str]
     dependencies        : list[str]
     test_profile        : TestProfile

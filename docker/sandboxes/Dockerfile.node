@@ -1,0 +1,36 @@
+# =============================================================================
+# Sandbox Node.js — Multiagent Code Repair System
+# Image : sandbox-node:latest
+# Usage : Exécution isolée de Jest + ESLint sur des dépôts JavaScript/TypeScript
+# Build : docker build -f docker/sandboxes/Dockerfile.node -t sandbox-node:latest .
+# =============================================================================
+
+FROM node:20-alpine
+
+# --- Métadonnées ---
+LABEL maintainer="Khalil Ben Abada & Azza Jaziri"
+LABEL project="multiagent-code-repair"
+LABEL language="javascript/typescript"
+
+# --- Dépendances système minimales ---
+RUN apk add --no-cache \
+        git \
+        curl \
+        bash
+
+# --- Outils de test et de linting Node.js (globaux) ---
+RUN npm install -g \
+        jest@29 \
+        eslint@8 \
+        typescript@5 \
+        ts-jest@29
+
+# --- Répertoire de travail dans le sandbox ---
+WORKDIR /sandbox
+
+# --- Utilisateur non-root pour la sécurité ---
+RUN addgroup -S sandboxgroup && adduser -S sandboxuser -G sandboxgroup
+USER sandboxuser
+
+# --- Commande par défaut : lancer les tests ---
+CMD ["npm", "test"]
