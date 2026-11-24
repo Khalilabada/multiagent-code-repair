@@ -8,7 +8,7 @@
 | **Année** | 2026 – 2027 |
 | **Langages Supportés** | Python, JavaScript/TypeScript, Java, Go |
 | **Stack Principale** | FastAPI, React, Docker Sandboxes, ChromaDB, LangGraph |
-| **Statut** | 🚀 US01 Complète ✅ \| US02 Complète ✅ \| US03 en cours |
+| **Statut** | 🚀 US01 Complète ✅ \| US02 Complète ✅ \| US03 Complète ✅ \| US04 en cours |
 
 ---
 
@@ -48,7 +48,10 @@ multiagent-code-repair/
 │   │   ├── repo_loader.py            ► [A1.1] Clonage isolé Git
 │   │   ├── preflight_checker.py      ► [A1.2] Détection langage & Sandbox Docker
 │   │   ├── project_profiler.py       ► [A1.3] Profilage des sources & dépendances
-│   │   └── test_profiler.py          ► [A1.4] Analyse des tests & mode Audit
+│   │   ├── test_profiler.py          ► [A1.4] Analyse des tests & mode Audit
+│   │   ├── static_analyzer.py        ► [A3.2] Analyse statique Ruff/ESLint (DefectCandidate)
+│   │   ├── llm_detector.py           ► [A3.3] Détection sémantique LLM + failover Ollama
+│   │   └── defect_filter.py          ► [A3.4] Filtrage, déduplication & scoring
 │   ├── rag/                          ► Base de Connaissances & RAG Statique (US02)
 │   │   ├── knowledge_base/           ► Corpus modulaire JSON (Python, JS, Java, Go, CWE)
 │   │   ├── corpus_loader.py          ► [A2.2] Chargement & validation modulaire
@@ -61,7 +64,8 @@ multiagent-code-repair/
 │   ├── api/                          ► Routes de l'API REST
 │   └── tests/                        ► Suites de tests d'intégration du système
 │       ├── test_us01_pipeline.py     ► Pipeline d'intégration US01 (Analyse & Profilage)
-│       └── test_us02_pipeline.py     ► Pipeline d'intégration US02 (RAG Statique)
+│       ├── test_us02_pipeline.py     ► Pipeline d'intégration US02 (RAG Statique)
+│       └── test_us03_pipeline.py     ► Pipeline d'intégration US03 (Détection complète US01→US02→US03)
 │
 ├── frontend/                         ► Interface Utilisateur React + Vite + Tailwind CSS
 │   ├── src/
@@ -142,6 +146,20 @@ cd backend
 python tests/test_us02_pipeline.py
 ```
 > *(Valide les contrats Pydantic, charge le corpus modulaire, indexe dans ChromaDB et teste la recherche sémantique multi-langages)*.
+
+#### 🔹 Tester l'US03 — Pipeline complet US01→US02→US03 (Détection) :
+```powershell
+cd backend
+python tests/test_us03_pipeline.py
+```
+> *(11 tests : PreflightChecker, ProjectProfiler, RAG, StaticAnalyzer Ruff, LLMDetector failover, DefectFilter + intégration bout-en-bout)*.
+
+#### 🔹 Tester l'US03 avec de vrais dépôts GitHub :
+```powershell
+cd backend
+python tests/test_us03_pipeline.py --real-repos
+```
+> *(Clone et analyse 5 dépôts réels : flask-by-example, express, spring-petclinic, gin, votre repo restaurant)*.
 
 ---
 
