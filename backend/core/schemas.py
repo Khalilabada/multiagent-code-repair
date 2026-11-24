@@ -72,16 +72,48 @@ class DefectCandidate(BaseModel):
     confidence   : float = Field(ge=0.0, le=1.0)
     rag_context  : Optional[str] = None
 
-# Analysis Agent
+# =============================================================================
+# US04 — ANALYSE ET CLASSIFICATION (Tâche K1.1 : Modèle DefectAnalysis)
+# =============================================================================
+
+class TaxonomyCategory(str, Enum):
+    """Taxonomie officielle des défauts logiciels (K1.3)."""
+    INITIALIZATION_ERROR  = "Erreur d'initialisation"
+    BOUNDARY_CONDITION    = "Condition aux limites"
+    RESOURCE_MANAGEMENT   = "Gestion de ressources"
+    CONCURRENCY           = "Concurrence / Race condition"
+    SECURITY_VULNERABILITY= "Vulnérabilité de sécurité"
+    LOGIC_FLAW            = "Défaut de logique métier"
+    TYPE_MISMATCH         = "Incompatibilité de types"
+    API_MISUSE            = "Mauvaise utilisation d'API"
+    CODE_STYLE            = "Qualité / Style de code"
+    UNKNOWN               = "Inconnu"
+
+
 class DefectAnalysis(BaseModel):
-    defect_id         : str
-    root_cause        : str
-    taxonomy          : str
-    severity          : Severity
-    priority          : int = Field(ge=1, le=10)
-    affected_function : str
-    impact            : str
-    suggested_fix     : str
+    """
+    Résultat complet de l'analyse d'un défaut (US04).
+    Produit par l'agent d'analyse après RCA, classification et priorisation.
+    """
+    defect_id          : str   = Field(...,  description="ID du DefectCandidate analysé (ex: DEF-001)")
+    # K1.2 — Cause racine
+    root_cause         : str   = Field(...,  description="Cause racine identifiée (RCA)")
+    probable_cause     : str   = Field(...,  description="Hypothèse principale sur l'origine du bug")
+    affected_function  : str   = Field(...,  description="Fonction / méthode / classe impactée")
+    impact             : str   = Field(...,  description="Conséquence concrète sur l'exécution ou la sécurité")
+    # K1.3 — Classification
+    taxonomy           : TaxonomyCategory = Field(..., description="Catégorie taxonomique du défaut")
+    cwe_id             : Optional[str] = Field(None, description="Identifiant CWE associé (ex: CWE-476)")
+    # K1.4 — Priorisation
+    severity           : Severity = Field(..., description="Niveau de sévérité : LOW / MEDIUM / HIGH / CRITICAL")
+    priority           : int      = Field(..., ge=1, le=10, description="Priorité de correction de 1 (urgent) à 10 (faible)")
+    confidence         : float    = Field(..., ge=0.0, le=1.0, description="Confiance de l'analyse entre 0.0 et 1.0")
+    # Correction suggérée
+    suggested_fix      : str   = Field(...,  description="Stratégie de correction recommandée")
+    fix_complexity     : str   = Field(default="MEDIUM", description="Complexité estimée : LOW / MEDIUM / HIGH")
+    # Méta
+    model_used         : str   = Field(default="unknown", description="Modèle LLM utilisé pour l'analyse")
+    rag_context_used   : bool  = Field(default=False, description="Indique si le RAG a enrichi l'analyse")
 
 
 # Repair Agent
@@ -205,3 +237,46 @@ class DefectCandidate(BaseModel):
     confidence       : float = Field(ge=0.0, le=1.0, description="Score de confiance entre 0.0 et 1.0")
     detection_source : DetectionSource = Field(default=DetectionSource.LINTER, description="Origine du signal")
     rag_context      : Optional[str] = Field(None, description="Connaissance RAG associée pour guider la réparation")
+
+    # =============================================================================
+# US04 — ANALYSE ET CLASSIFICATION (Tâche K1.1 : Modèle DefectAnalysis)
+# =============================================================================
+
+class TaxonomyCategory(str, Enum):
+    """Taxonomie officielle des défauts logiciels (K1.3)."""
+    INITIALIZATION_ERROR   = "Erreur d'initialisation"
+    BOUNDARY_CONDITION     = "Condition aux limites"
+    RESOURCE_MANAGEMENT    = "Gestion de ressources"
+    CONCURRENCY            = "Concurrence / Race condition"
+    SECURITY_VULNERABILITY = "Vulnérabilité de sécurité"
+    LOGIC_FLAW             = "Défaut de logique métier"
+    TYPE_MISMATCH          = "Incompatibilité de types"
+    API_MISUSE             = "Mauvaise utilisation d'API"
+    CODE_STYLE             = "Qualité / Style de code"
+    UNKNOWN                = "Inconnu"
+
+
+class DefectAnalysis(BaseModel):
+    """
+    Résultat complet de l'analyse d'un défaut (US04).
+    Produit par l'agent d'analyse après RCA, classification et priorisation.
+    """
+    defect_id          : str   = Field(...,  description="ID du DefectCandidate analysé (ex: DEF-001)")
+    # K1.2 — Cause racine
+    root_cause         : str   = Field(...,  description="Cause racine identifiée (RCA)")
+    probable_cause     : str   = Field(...,  description="Hypothèse principale sur l'origine du bug")
+    affected_function  : str   = Field(...,  description="Fonction / méthode / classe impactée")
+    impact             : str   = Field(...,  description="Conséquence concrète sur l'exécution ou la sécurité")
+    # K1.3 — Classification
+    taxonomy           : TaxonomyCategory = Field(..., description="Catégorie taxonomique du défaut")
+    cwe_id             : Optional[str] = Field(None, description="Identifiant CWE associé (ex: CWE-476)")
+    # K1.4 — Priorisation
+    severity           : Severity = Field(..., description="Niveau de sévérité : LOW / MEDIUM / HIGH / CRITICAL")
+    priority           : int      = Field(..., ge=1, le=10, description="Priorité de 1 (urgent) à 10 (faible)")
+    confidence         : float    = Field(..., ge=0.0, le=1.0, description="Confiance de l'analyse entre 0.0 et 1.0")
+    # Correction suggérée
+    suggested_fix      : str   = Field(...,  description="Stratégie de correction recommandée")
+    fix_complexity     : str   = Field(default="MEDIUM", description="Complexité : LOW / MEDIUM / HIGH")
+    # Méta
+    model_used         : str   = Field(default="unknown", description="Modèle LLM utilisé")
+    rag_context_used   : bool  = Field(default=False, description="RAG utilisé pour enrichir l'analyse")
