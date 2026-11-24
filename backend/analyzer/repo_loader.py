@@ -81,18 +81,3 @@ class RepoLoader:
                 shutil.rmtree(target_dir)
             except Exception:
                 subprocess.run(["rmdir", "/S", "/Q", target_dir], shell=True, stderr=subprocess.DEVNULL)
-
-
-if __name__ == "__main__":
-    # Petit test de validation immédiat
-    loader = RepoLoader()
-    test_repo = "https://github.com/Khalilabada/miniprojet-cloud.git"
-    print(f"Test du RepoLoader sur : {test_repo}")
-    try:
-        path, commit = loader.clone_repository(test_repo)
-        print(f" Cloné avec succès dans : {path}")
-        print(f" Commit HEAD : {commit}")
-        loader.cleanup(path)
-        print(" Dossier temporaire nettoyé avec succès.")
-    except Exception as err:
-        print(f" Erreur : {err}")

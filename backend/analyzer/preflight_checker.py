@@ -187,26 +187,3 @@ class PreflightChecker:
         }
         return any(part in ignored for part in p.parts)
 
-
-# =============================================================================
-# POINT D'ENTRÉE POUR TEST DIRECT
-# =============================================================================
-if __name__ == "__main__":
-    checker = PreflightChecker()
-    # Par défaut : on teste le dépôt backend lui-même (parent de analyzer/)
-    current_backend = Path(__file__).resolve().parent.parent
-    report = checker.check(str(current_backend))
-
-    print("=" * 55)
-    print("  RAPPORT PRÉ-FLIGHT — MULTI-LANGAGES (4 Sandboxes)")
-    print("=" * 55)
-    print(f"  Statut             : {report.status.value}")
-    print(f"  Éligible           : {report.is_eligible}")
-    print(f"  Langage détecté    : {report.detected_language.upper()}")
-    print(f"  Sandbox Docker     : {report.docker_image}")
-    print(f"  Fichier de Build   : {report.build_file}")
-    print(f"  Commande de Test   : {report.test_command}")
-    print(f"  Commande Linter    : {report.linter_command}")
-    print(f"  Fichiers Sources   : {report.total_source_files}")
-    print(f"  Message            : {report.message}")
-    print("=" * 55)
