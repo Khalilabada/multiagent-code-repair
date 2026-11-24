@@ -1,0 +1,42 @@
+[
+  {
+    "doc_id": "KB-JAVA-001",
+    "language": "java",
+    "defect_type": "RUNTIME_ERROR",
+    "linter_rule": "NP_NULL_ON_SOME_PATH",
+    "title": "NullPointerException lors de l'appel de .equals()",
+    "cause": "Invocation de la méthode .equals() sur une référence variable susceptible d'être nulle.",
+    "symptoms": ["java.lang.NullPointerException en cours d'exécution"],
+    "fix_rule": "Invoquer .equals() sur la constante littérale ou recourir à Objects.equals(a, b).",
+    "examples": [
+      {
+        "description": "Validation d'état d'un compte",
+        "buggy_code": "if (status.equals(\"ACTIVE\")) {\n    grantAccess();\n}",
+        "fixed_code": "if (\"ACTIVE\".equals(status)) {\n    grantAccess();\n}",
+        "explanation": "La constante littérale non nulle prévient tout crash si status est null."
+      }
+    ],
+    "source": "SpotBugs NP_NULL_ON_SOME_PATH / Effective Java",
+    "tags": ["java", "null-pointer", "spotbugs", "cwe-476"]
+  },
+  {
+    "doc_id": "KB-JAVA-002",
+    "language": "java",
+    "defect_type": "RESOURCE_LEAK",
+    "linter_rule": "OS_OPEN_STREAM",
+    "title": "Fuite de flux I/O non clos dans un bloc finally",
+    "cause": "Instanciation de FileInputStream ou Reader sans try-with-resources.",
+    "symptoms": ["Saturation du pool de descripteurs de sockets ou de fichiers"],
+    "fix_rule": "Déclarer la ressource AutoCloseable dans l'en-tête try(...).",
+    "examples": [
+      {
+        "description": "Lecture d'un flux binaire",
+        "buggy_code": "InputStream in = new FileInputStream(\"file.bin\");\nin.read();",
+        "fixed_code": "try (InputStream in = new FileInputStream(\"file.bin\")) {\n    in.read();\n}",
+        "explanation": "Fermeture déterministe garantie par try-with-resources."
+      }
+    ],
+    "source": "Oracle Java Language Specification / CWE-775",
+    "tags": ["java", "resource-leak", "try-with-resources"]
+  }
+]
