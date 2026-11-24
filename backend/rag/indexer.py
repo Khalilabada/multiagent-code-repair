@@ -95,20 +95,3 @@ class StaticRAGIndexer:
         }
 
 
-# =============================================================================
-# POINT D'ENTRÉE POUR TEST DIRECT ET INITIALISATION DE LA BASE
-# =============================================================================
-if __name__ == "__main__":
-    indexer = StaticRAGIndexer()
-    print("=" * 60)
-    print(" 🚀 INDEXATION DU CORPUS STATIQUE DANS CHROMADB (A2.3)")
-    print("=" * 60)
-
-    count = indexer.index_all_from_loader()
-    stats = indexer.get_stats()
-
-    print(f"  Indexation terminée avec succès !")
-    print(f"  Emplacement base : {stats['persist_dir']}")
-    print(f"   Collection       : {stats['collection_name']}")
-    print(f"  Total fiches     : {stats['total_documents']}")
-    print("=" * 60)

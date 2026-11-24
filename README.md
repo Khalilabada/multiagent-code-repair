@@ -8,7 +8,7 @@
 | **Année** | 2026 – 2027 |
 | **Langages Supportés** | Python, JavaScript/TypeScript, Java, Go |
 | **Stack Principale** | FastAPI, React, Docker Sandboxes, ChromaDB, LangGraph |
-| **Statut** | 🚀 US01 Complète — US02 en cours |
+| **Statut** | 🚀 US01 Complète ✅ \| US02 Complète ✅ \| US03 en cours |
 
 ---
 
@@ -17,15 +17,16 @@
 Ce système automatise le cycle complet de correction des bugs logiciels sur n'importe quel dépôt GitHub compatible :
 
 ```
-URL GitHub ──► Ingestion & Profilage ──► Détection ──► Analyse ──► Correction ──► Validation Docker ──► RAG Dynamique
+URL GitHub ──► Ingestion & Profilage ──► RAG Statique ──► Détection ──► Analyse ──► Correction ──► Validation Docker ──► RAG Dynamique
 ```
 
-1. **Ingestion & Profilage Universel (US01) :** Clone isolé, détection automatique du langage (Python, JS/TS, Java, Go), analyse des dépendances et de la suite de tests (ou bascule automatique en mode Audit).
-2. **Détection Multi-Langages (US02) :** Analyseurs statiques (Ruff, ESLint, Checkstyle, Golangci-lint) + détection par LLM.
-3. **Analyse de Cause Racine (US03) :** RCA catégorisée et priorisée selon la sévérité.
-4. **Génération de Patchs (US04) :** Patch Search/Replace minimal + test unitaire de reproduction (TDD).
-5. **Validation en Sandbox Docker (US05) :** Exécution hermétique et sécurisée dans des conteneurs dédiés.
-6. **Mémoire & Apprentissage (US06) :** Enregistrement des solutions validées dans ChromaDB (RAG dynamique).
+1. **Ingestion & Profilage Universel (US01) :** Clonage isolé, détection automatique du langage (Python, JS/TS, Java, Go), analyse des dépendances et de la suite de tests (avec bascule automatique en mode Audit si 0 test).
+2. **Base de Connaissances & RAG Statique (US02) :** Base vectorielle ChromaDB contenant les patrons de défauts internationaux (CWE, PEP, ESLint, SpotBugs, Effective Go), indexée et interrogeable sémantiquement par les agents.
+3. **Détection Multi-Langages (US03) :** Analyseurs statiques (Ruff, ESLint, Checkstyle, Golangci-lint) + détection par LLM.
+4. **Analyse de Cause Racine (US04) :** RCA catégorisée et priorisée selon la sévérité.
+5. **Génération de Patchs (US05) :** Patch Search/Replace minimal + test unitaire de reproduction (TDD).
+6. **Validation en Sandbox Docker (US06) :** Exécution hermétique et sécurisée dans des conteneurs dédiés.
+7. **Mémoire & Apprentissage (US07) :** Enregistrement des solutions validées dans ChromaDB (RAG dynamique).
 
 ---
 
@@ -42,22 +43,27 @@ multiagent-code-repair/
 │
 ├── backend/
 │   ├── main.py                       ► Point d'entrée FastAPI
-│   ├── core/                         ► Contrats Pydantic (schemas.py) & Config
+│   ├── core/                         ► Contrats Pydantic (schemas.py) & Config (config.py)
 │   ├── analyzer/                     ► Ingestion, Preflight & Profilers (US01)
 │   │   ├── repo_loader.py            ► [A1.1] Clonage isolé Git
-│   │   ├── preflight_checker.py      ► [A1.2] Détection langage & Sandbox
+│   │   ├── preflight_checker.py      ► [A1.2] Détection langage & Sandbox Docker
 │   │   ├── project_profiler.py       ► [A1.3] Profilage des sources & dépendances
 │   │   └── test_profiler.py          ► [A1.4] Analyse des tests & mode Audit
-│   ├── rag/                          ► RAG Statique & Dynamique ChromaDB
-│   ├── repair/                       ► Génération de patchs & tests repro
+│   ├── rag/                          ► Base de Connaissances & RAG Statique (US02)
+│   │   ├── knowledge_base/           ► Corpus modulaire JSON (Python, JS, Java, Go, CWE)
+│   │   ├── corpus_loader.py          ► [A2.2] Chargement & validation modulaire
+│   │   ├── indexer.py                ► [A2.3] Indexation vectorielle dans ChromaDB
+│   │   └── retriever.py              ► [A2.4] Recherche sémantique multi-langages
+│   ├── repair/                       ► Génération de patchs & tests de repro
 │   ├── validation/                   ► Validation Docker & Sandbox Runner
 │   ├── llm/                          ► Router LLM (Ollama / OpenRouter)
 │   ├── orchestrator/                 ► Orchestration LangGraph
 │   ├── api/                          ► Routes de l'API REST
-│   └── tests/                        ► Suites de tests du système
-│       └── test_us01_pipeline.py     ► Pipeline d'intégration US01
+│   └── tests/                        ► Suites de tests d'intégration du système
+│       ├── test_us01_pipeline.py     ► Pipeline d'intégration US01 (Analyse & Profilage)
+│       └── test_us02_pipeline.py     ► Pipeline d'intégration US02 (RAG Statique)
 │
-├── frontend/                         ► Interface Utilisateur React + Vite + Tailwind
+├── frontend/                         ► Interface Utilisateur React + Vite + Tailwind CSS
 │   ├── src/
 │   └── package.json
 │
@@ -103,17 +109,21 @@ npm run dev
 
 ---
 
-### 3. Tester le Pipeline US01 (Analyse de Dépôt)
+### 3. Exécuter les Pipelines de Tests des User Stories
 
-Vous pouvez tester l'ingestion et l'analyse de n'importe quel dépôt GitHub en une seule commande :
-
+#### 🔹 Tester l'US01 (Ingestion & Profilage) :
 ```powershell
 cd backend
-.\venv\Scripts\activate
 python tests/test_us01_pipeline.py
 ```
+> *(Clone, vérifie l'éligibilité, extrait les dépendances et profile la suite de tests du dépôt cible)*.
 
-> 💡 Modifiez la variable `REPO_URL` dans `backend/tests/test_us01_pipeline.py` pour tester le dépôt de votre choix (Python, JS, Java, Go).
+#### 🔹 Tester l'US02 (RAG Statique & Recherche Vectorielle) :
+```powershell
+cd backend
+python tests/test_us02_pipeline.py
+```
+> *(Valide les contrats Pydantic, charge le corpus modulaire, indexe dans ChromaDB et teste la recherche sémantique multi-langages)*.
 
 ---
 
@@ -122,10 +132,10 @@ python tests/test_us01_pipeline.py
 | Rôle | Technologie |
 |---|---|
 | **Contrats inter-agents** | Pydantic v2 |
-| **Ingestion & Profilage** | Git CLI, Libs standard, Regex multi-langages |
+| **Ingestion & Profilage** | Git CLI, Inspection statique AST / Regex |
+| **Base Vectorielle (RAG)** | ChromaDB (Collection `static_knowledge_base`) |
 | **Environnements Sandbox** | Docker (`sandbox-python`, `sandbox-node`, `sandbox-java`, `sandbox-go`) |
 | **Linters & Qualité** | Ruff, ESLint, Checkstyle, Golangci-lint |
-| **Base Vectorielle (RAG)** | ChromaDB |
 | **Orchestration Multi-Agents**| LangGraph |
 | **LLMs Supportés** | Ollama (`qwen2.5-coder`), OpenRouter (`claude-3.5-sonnet`) |
 | **Backend API** | FastAPI + Uvicorn |
@@ -135,5 +145,5 @@ python tests/test_us01_pipeline.py
 
 ## 👥 Équipe Projet
 
-* **Azza Jaziri** — Ingestion & Profilage, RAG Statique & Dynamique, Agent de Détection
+* **Azza Jaziri** — Ingestion & Profilage (US01), RAG Statique & Dynamique (US02), Agent de Détection
 * **Khalil Ben Abada** — Agent de Réparation, Agent de Validation (Docker), Orchestration, API & Frontend

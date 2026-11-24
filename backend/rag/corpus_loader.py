@@ -56,16 +56,3 @@ class CorpusLoader:
         ]
 
 
-if __name__ == "__main__":
-    loader = CorpusLoader()
-    docs = loader.load_all()
-    print("=" * 60)
-    print("  CHARGEMENT DE LA BASE DE CONNAISSANCES MULTI-LANGAGES")
-    print("=" * 60)
-    print(f" Total fiches validées : {len(docs)}")
-    languages = set(d.language for d in docs)
-    print(f" Langages couverts     : {', '.join(sorted(languages)).upper()}")
-    print("-" * 60)
-    for d in docs:
-        print(f" • [{d.language.upper():<10}] {d.doc_id:<12} | {d.defect_type.value:<15} | {d.title[:35]}...")
-    print("=" * 60)
