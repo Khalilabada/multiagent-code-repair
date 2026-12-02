@@ -22,8 +22,12 @@ class StaticAnalyzer:
             "B006": DefectType.LOGIC_ERROR,      # Mutable default argument
             "B": DefectType.LOGIC_ERROR,         # Bugbear logic issues
             "F821": DefectType.RUNTIME_ERROR,    # Undefined name
+            "F401": DefectType.STYLE_VIOLATION,  # Unused import
+            "F841": DefectType.STYLE_VIOLATION,  # Unused local variable
             "F": DefectType.RUNTIME_ERROR,       # Pyflakes runtime/syntax
             "SIM115": DefectType.RESOURCE_LEAK,  # Unclosed file
+            "SIM": DefectType.STYLE_VIOLATION,   # Simplifications (pas des bugs)
+            "S101": DefectType.STYLE_VIOLATION,  # assert (normal dans les tests)
             "S": DefectType.SECURITY,            # Bandit security flaws
             "E": DefectType.STYLE_VIOLATION,     # PEP 8 errors
             "W": DefectType.STYLE_VIOLATION,     # PEP 8 warnings
@@ -38,6 +42,7 @@ class StaticAnalyzer:
             "errcheck": DefectType.LOGIC_ERROR,
             "govet": DefectType.LOGIC_ERROR,
             "staticcheck": DefectType.LOGIC_ERROR,
+            "gosec": DefectType.SECURITY,
         }
 
     def analyze(self, repo_path: str, language: str = "python") -> list[DefectCandidate]:
@@ -262,15 +267,29 @@ class StaticAnalyzer:
         """Associe une règle de linter à un type de défaut normalisé."""
         if rule in self.rule_type_map:
             return self.rule_type_map[rule]
-        for prefix, d_type in self.rule_type_map.items():
-            if rule.startswith(prefix):
-                return d_type
+        # Préfixe le plus long d'abord, et uniquement si la suite est numérique :
+        # "S" doit capturer "S608" mais jamais "SIM102".
+        prefix = self._ruff_prefix(rule)
+        for length in range(len(rule), 0, -1):
+            candidate = rule[:length]
+            if candidate in self.rule_type_map and (candidate == prefix or rule[length:].isdigit()):
+                return self.rule_type_map[candidate]
         return DefectType.STYLE_VIOLATION
 
+    @staticmethod
+    def _ruff_prefix(rule: str) -> str:
+        """Partie alphabétique d'un code Ruff (ex: 'SIM102' -> 'SIM', 'S608' -> 'S')."""
+        i = 0
+        while i < len(rule) and rule[i].isalpha():
+            i += 1
+        return rule[:i] if i < len(rule) and rule[i:].isdigit() else ""
+
     def _compute_confidence(self, rule: str) -> float:
-        """Calcule la confiance : très élevée pour erreurs de runtime/logique."""
-        if rule.startswith(("F8", "B", "SIM", "S")):
+        """Calcule la confiance : très élevée pour erreurs de runtime/logique/sécurité."""
+        if rule in ("SIM115",):
             return 0.95
-        if rule.startswith(("E", "W")):
+        if self._map_rule_to_type(rule) == DefectType.STYLE_VIOLATION:
             return 0.70
+        if self._ruff_prefix(rule) in ("F", "B", "S"):
+            return 0.95
         return 0.85
