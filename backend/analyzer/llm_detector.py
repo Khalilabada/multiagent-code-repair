@@ -1,7 +1,7 @@
 """
 backend/analyzer/llm_detector.py
 Tâche A3.3 : Détection de défauts assistée par LLM et enrichie par le RAG statique.
-Supporte à la fois Ollama (local) et OpenRouter/OpenAI (cloud via .env).
+Utilise le routeur centralisé LLMRouter (Cloud -> Ollama -> Fallback gracieux).
 Responsable : Azza Jaziri & Khalil Ben Abada
 """
 
@@ -10,43 +10,37 @@ import json
 import re
 from pathlib import Path
 from typing import Optional
-import httpx
 
-# Ajouter backend au path pour importer core, rag et analyzer
+# Ajouter backend au path pour importer core, rag et llm
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from core.config import settings
 from core.schemas import DefectCandidate, DefectType, DetectionSource
 from rag.retriever import StaticRAGRetriever
+from llm.llm_router import LLMRouter
 
 
 class LLMDetector:
     """
-    Détecteur de défauts intelligent exploitant un LLM configuré dans .env
-    (soit en local via Ollama, soit dans le cloud via OpenRouter/OpenAI).
+    Détecteur de défauts intelligent exploitant LLMRouter
+    (Cloud en priorité avec failover automatique sur Ollama local).
     """
 
-    def __init__(self, retriever: Optional[StaticRAGRetriever] = None):
+    def __init__(
+        self,
+        retriever: Optional[StaticRAGRetriever] = None,
+        router: Optional[LLMRouter] = None,
+    ):
         self.retriever = retriever or StaticRAGRetriever()
-
-        # Détection du mode selon les variables d'environnement (.env)
-        self.use_cloud = bool(settings.OPENROUTER_API_KEY and settings.OPENROUTER_API_KEY.strip())
-
-        if self.use_cloud:
-            self.api_url = f"{settings.OPENROUTER_BASE_URL}/chat/completions"
-            self.model = settings.OPENROUTER_MODEL
-            self.api_key = settings.OPENROUTER_API_KEY
-        else:
-            self.api_url = f"{settings.OLLAMA_BASE_URL}/api/chat"
-            self.model = settings.OLLAMA_MODEL_LIGHT
-            self.api_key = None
+        self.router = router or LLMRouter()
+        self.use_cloud = self.router.use_cloud
+        self.model = self.router.cloud_model if self.use_cloud else self.router.ollama_model
 
     def detect_in_code(
         self,
         file_path: str,
         code: str,
         language: str = "python",
-        static_signals: Optional[list[DefectCandidate]] = None
+        static_signals: Optional[list[DefectCandidate]] = None,
     ) -> list[DefectCandidate]:
         """
         Analyse un fichier de code pour détecter les défauts sémantiques et logiques.
@@ -62,10 +56,10 @@ class LLMDetector:
             code=code,
             language=language,
             static_signals=static_signals or [],
-            rag_context=rag_context
+            rag_context=rag_context,
         )
 
-        # 3. Appel du modèle LLM
+        # 3. Appel du modèle LLM via le routeur unifié
         raw_response = self._call_llm(prompt)
         if not raw_response:
             return []
@@ -75,7 +69,7 @@ class LLMDetector:
             raw_response=raw_response,
             file_path=file_path,
             language=language,
-            rag_context=rag_context
+            rag_context=rag_context,
         )
 
     def _build_detection_prompt(
@@ -84,9 +78,8 @@ class LLMDetector:
         code: str,
         language: str,
         static_signals: list[DefectCandidate],
-        rag_context: str
+        rag_context: str,
     ) -> str:
-        signals_summary = ""
         if static_signals:
             signals_summary = "Signaux détectés par l'analyseur statique préliminaire :\n"
             for s in static_signals:
@@ -128,66 +121,16 @@ Si aucun défaut avéré n'est présent, réponds : [].
 """
 
     def _call_llm(self, prompt: str) -> Optional[str]:
-        """
-        Architecture Haute Disponibilité (Failover) :
-        1. Tente l'API Cloud en priorité (Groq / OpenRouter) si la clé est fournie.
-        2. Si l'API échoue (quota, 404, pas d'internet), bascule automatiquement sur Ollama local.
-        3. Si Ollama est éteint, gère l'échec sans interrompre le système.
-        """
-        # --- ÉTAPE 1 : Tentative Cloud prioritaire ---
-        if self.use_cloud:
-            try:
-                with httpx.Client(timeout=15.0) as client:
-                    headers = {
-                        "Authorization": f"Bearer {self.api_key}",
-                        "Content-Type": "application/json",
-                        "HTTP-Referer": "http://localhost:8000",
-                        "X-Title": "Multiagent Code Repair"
-                    }
-                    payload = {
-                        "model": self.model,
-                        "messages": [
-                            {"role": "system", "content": "Tu réponds uniquement en JSON strict sans markdown."},
-                            {"role": "user", "content": prompt}
-                        ],
-                        "temperature": 0.1
-                    }
-                    res = client.post(self.api_url, headers=headers, json=payload)
-                    if res.status_code == 200:
-                        return res.json()["choices"][0]["message"]["content"]
-                    else:
-                        print(f"⚠️ API Cloud non disponible ({res.status_code}). Bascule automatique vers Ollama local...")
-            except Exception as e:
-                print(f"⚠️ Échec connexion Cloud ({e}). Bascule automatique vers Ollama local...")
-
-        # --- ÉTAPE 2 : Fallback automatique vers Ollama local ---
-        try:
-            with httpx.Client(timeout=45.0) as client:
-                ollama_url = f"{settings.OLLAMA_BASE_URL}/api/chat"
-                payload = {
-                    "model": settings.OLLAMA_MODEL_LIGHT,
-                    "messages": [
-                        {"role": "system", "content": "Tu réponds uniquement en JSON strict."},
-                        {"role": "user", "content": prompt}
-                    ],
-                    "stream": False,
-                    "options": {"temperature": 0.1}
-                }
-                res = client.post(ollama_url, json=payload)
-                if res.status_code == 200:
-                    print(f"🟢 [Secours] Réponse générée avec succès par Ollama local ({settings.OLLAMA_MODEL_LIGHT}) !")
-                    return res.json().get("message", {}).get("content", "")
-        except Exception:
-            pass
-
-        return None
+        """Délègue l'appel avec failover au routeur centralisé."""
+        raw, _ = self.router.chat(prompt=prompt)
+        return raw
 
     def _parse_llm_response(
         self,
         raw_response: str,
         file_path: str,
         language: str,
-        rag_context: str
+        rag_context: str,
     ) -> list[DefectCandidate]:
         candidates: list[DefectCandidate] = []
         try:
@@ -216,11 +159,10 @@ Si aucun défaut avéré n'est présent, réponds : [].
                         evidence=item.get("evidence", "Raisonnement sémantique LLM"),
                         confidence=min(1.0, max(0.0, float(item.get("confidence", 0.85)))),
                         detection_source=DetectionSource.LLM,
-                        rag_context=rag_context[:300]
+                        rag_context=rag_context[:300],
                     )
                 )
         except Exception:
             pass
 
         return candidates
-

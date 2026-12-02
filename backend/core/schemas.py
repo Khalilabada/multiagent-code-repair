@@ -58,43 +58,102 @@ class ProjectProfile(BaseModel):
     test_profile        : TestProfile
     analysis_timestamp  : datetime = Field(default_factory=datetime.now)
 
-# Detection Agent
+# =============================================================================
+# US04 — ANALYSE ET CLASSIFICATION (Tâche K1.1 : Modèle DefectAnalysis)
+# =============================================================================
 
-class DefectCandidate(BaseModel):
-    id           : str
-    file_path    : str
-    line_start   : int
-    line_end     : int
-    linter_rule  : str
-    code_snippet : str
-    defect_type  : DefectType
-    description  : str
-    confidence   : float = Field(ge=0.0, le=1.0)
-    rag_context  : Optional[str] = None
+class TaxonomyCategory(str, Enum):
+    """Taxonomie officielle des défauts logiciels (K1.3)."""
+    INITIALIZATION_ERROR  = "Erreur d'initialisation"
+    BOUNDARY_CONDITION    = "Condition aux limites"
+    RESOURCE_MANAGEMENT   = "Gestion de ressources"
+    CONCURRENCY           = "Concurrence / Race condition"
+    SECURITY_VULNERABILITY= "Vulnérabilité de sécurité"
+    LOGIC_FLAW            = "Défaut de logique métier"
+    TYPE_MISMATCH         = "Incompatibilité de types"
+    API_MISUSE            = "Mauvaise utilisation d'API"
+    CODE_STYLE            = "Qualité / Style de code"
+    UNKNOWN               = "Inconnu"
 
-# Analysis Agent
+
 class DefectAnalysis(BaseModel):
-    defect_id         : str
-    root_cause        : str
-    taxonomy          : str
-    severity          : Severity
-    priority          : int = Field(ge=1, le=10)
-    affected_function : str
-    impact            : str
-    suggested_fix     : str
+    """
+    Résultat complet de l'analyse d'un défaut (US04).
+    Produit par l'agent d'analyse après RCA, classification et priorisation.
+    """
+    defect_id          : str   = Field(...,  description="ID du DefectCandidate analysé (ex: DEF-001)")
+    # K1.2 — Cause racine
+    root_cause         : str   = Field(...,  description="Cause racine identifiée (RCA)")
+    probable_cause     : str   = Field(...,  description="Hypothèse principale sur l'origine du bug")
+    affected_function  : str   = Field(...,  description="Fonction / méthode / classe impactée")
+    impact             : str   = Field(...,  description="Conséquence concrète sur l'exécution ou la sécurité")
+    # K1.3 — Classification
+    taxonomy           : TaxonomyCategory = Field(..., description="Catégorie taxonomique du défaut")
+    cwe_id             : Optional[str] = Field(None, description="Identifiant CWE associé (ex: CWE-476)")
+    # K1.4 — Priorisation
+    severity           : Severity = Field(..., description="Niveau de sévérité : LOW / MEDIUM / HIGH / CRITICAL")
+    priority           : int      = Field(..., ge=1, le=10, description="Priorité de correction de 1 (urgent) à 10 (faible)")
+    confidence         : float    = Field(..., ge=0.0, le=1.0, description="Confiance de l'analyse entre 0.0 et 1.0")
+    # Correction suggérée
+    suggested_fix      : str   = Field(...,  description="Stratégie de correction recommandée")
+    fix_complexity     : str   = Field(default="MEDIUM", description="Complexité estimée : LOW / MEDIUM / HIGH")
+    # Méta
+    model_used         : str   = Field(default="unknown", description="Modèle LLM utilisé pour l'analyse")
+    rag_context_used   : bool  = Field(default=False, description="Indique si le RAG a enrichi l'analyse")
 
 
-# Repair Agent
+# =============================================================================
+# US05 — CORRECTION AUTOMATIQUE (K2.1 : Modèle RepairPatch & PatchReview)
+# =============================================================================
+
+class RepairStrategy(str, Enum):
+    """Stratégie de correction appliquée (K2.1)."""
+    MINIMAL_REPLACE    = "minimal_replace"
+    GUARD_CONDITION    = "guard_condition"
+    RESOURCE_CONTEXT   = "resource_context"
+    SECURITY_HARDENING = "security_hardening"
+    REFACTOR_LOCAL     = "refactor_local"
+
+
+class PatchReviewStatus(str, Enum):
+    """Verdict de la revue automatique avant validation Docker (K2.4)."""
+    APPROVED         = "APPROVED"
+    NEEDS_REVISION   = "NEEDS_REVISION"
+    REJECTED         = "REJECTED"
+
+
 class RepairPatch(BaseModel):
-    defect_id       : str
-    file_path       : str
-    search_block    : str
-    replace_block   : str
-    repro_test_code : str
-    repro_test_file : str
-    explanation     : str
-    model_used      : str
-    is_syntax_valid : bool = False
+    """
+    Contrat Pydantic d'un correctif généré par l'Agent de Réparation (K2.1).
+    """
+    patch_id        : str = Field(default="PATCH-001", description="Identifiant unique du patch")
+    defect_id       : str = Field(..., description="ID du DefectCandidate/DefectAnalysis ciblé")
+    file_path       : str = Field(..., description="Chemin relatif du fichier modifié")
+    line_start      : int = Field(default=1, ge=1, description="Ligne de début ciblée")
+    line_end        : int = Field(default=1, ge=1, description="Ligne de fin ciblée")
+    search_block    : str = Field(..., description="Bloc exact à remplacer dans le fichier")
+    replace_block   : str = Field(..., description="Nouveau code corrigé")
+    unified_diff    : str = Field(default="", description="Diff unifié lisible (format git diff)")
+    explanation     : str = Field(..., description="Explication claire de la correction")
+    strategy        : RepairStrategy = Field(default=RepairStrategy.MINIMAL_REPLACE, description="Stratégie de correction")
+    confidence      : float = Field(default=0.85, ge=0.0, le=1.0, description="Confiance du correctif")
+    repro_test_code : str = Field(default="", description="Test unitaire de reproduction (TDD)")
+    repro_test_file : str = Field(default="", description="Chemin du fichier de test de reproduction")
+    model_used      : str = Field(default="unknown", description="Modèle LLM utilisé")
+    is_syntax_valid : bool = Field(default=False, description="Syntaxe vérifiée avant application")
+
+
+class PatchReview(BaseModel):
+    """Résultat de la revue automatique du patch (K2.4)."""
+    patch_id         : str
+    defect_id        : str
+    status           : PatchReviewStatus
+    is_coherent      : bool = Field(..., description="Le patch cible bien le défaut et le bon fichier")
+    is_minimal_scope : bool = Field(..., description="La portée de modification reste minimale")
+    regression_risk  : str  = Field(..., description="LOW | MEDIUM | HIGH")
+    issues_found     : list[str] = Field(default_factory=list)
+    review_score     : float = Field(..., ge=0.0, le=1.0)
+    summary          : str
 
 # Validation Agent
 class ValidationResult(BaseModel):

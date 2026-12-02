@@ -37,7 +37,9 @@ LANGUAGE_CONFIGS: dict[str, dict] = {
     },
     "java": {
         "extensions": [".java"],
-        "build_files": ["pom.xml", "build.gradle"],
+        # Maven / Gradle en priorité ; Ant et projets Eclipse acceptés (fréquents
+        # dans les projets étudiants), même si la sandbox Docker cible Maven.
+        "build_files": ["pom.xml", "build.gradle", "build.gradle.kts", "build.xml", ".classpath"],
         "docker_image": "sandbox-java:latest",     # Notre image custom (Dockerfile.java)
         "default_test_cmd": "mvn test",
         "default_linter": "mvn checkstyle:check"
