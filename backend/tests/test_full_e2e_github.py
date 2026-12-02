@@ -11,11 +11,12 @@ Usage :
 import argparse
 import sys
 from pathlib import Path
+from typing import Optional
 
 # Ajouter backend/ au PYTHONPATH
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from core.schemas import PreflightStatus
+from core.schemas import PatchReviewStatus, PreflightStatus
 from analyzer.repo_loader import RepoLoader
 from analyzer.project_profiler import ProjectProfiler
 from analyzer.static_analyzer import StaticAnalyzer
@@ -24,6 +25,9 @@ from analyzer.defect_filter import DefectFilter
 from rag.corpus_loader import CorpusLoader
 from rag.retriever import StaticRAGRetriever
 from repair.defect_analyzer import DefectAnalyzer
+from repair.patch_generator import PatchGenerator
+from repair.isolated_patcher import IsolatedPatcher
+from repair.patch_reviewer import PatchReviewer
 
 SEP = "=" * 70
 SUB = "-" * 70
@@ -59,10 +63,17 @@ def choose_github_url(cli_url: str | None) -> str:
     return choice
 
 
-def run_full_pipeline(repo_url: str, max_llm_files: int = 2, max_rca: int = 5) -> None:
-    """Exécute US01 -> US02 -> US03 -> US04 sur un dépôt GitHub."""
+def run_full_pipeline(
+    repo_url: str,
+    max_llm_files: Optional[int] = 2,
+    max_rca: Optional[int] = 5,
+    max_patches: Optional[int] = 2,
+) -> None:
+    """Exécute US01 -> US02 -> US03 -> US04 -> US05 sur un dépôt GitHub."""
     loader = RepoLoader(base_workspace_dir="workspace_temp")
     local_path = None
+    isolated_repair_dir = None
+    patcher = IsolatedPatcher(base_workspace_dir="workspace_temp")
 
     try:
         # =====================================================================
@@ -117,13 +128,15 @@ def run_full_pipeline(repo_url: str, max_llm_files: int = 2, max_rca: int = 5) -
         )
         print(f" 🛠️  [A3.2] Analyseur statique : {len(static_candidates)} défaut(s)")
 
-        # A3.3 — Détection LLM + RAG (limitée à max_llm_files pour éviter quota 429)
+        # A3.3 — Détection LLM + RAG (tout le repo si max_llm_files is None)
         detector = LLMDetector(retriever=retriever)
         mode = f"Cloud ({detector.model})" if detector.use_cloud else f"Ollama ({detector.model})"
-        print(f" 🤖 [A3.3] Détection LLM ({mode}) sur max {max_llm_files} fichier(s)...")
+        target_files = profile.source_files if max_llm_files is None else profile.source_files[:max_llm_files]
+        scope_label = f"TOUS les {len(target_files)} fichier(s)" if max_llm_files is None else f"max {max_llm_files} fichier(s)"
+        print(f" 🤖 [A3.3] Détection LLM ({mode}) sur {scope_label}...")
 
         llm_candidates = []
-        for rel_file in profile.source_files[:max_llm_files]:
+        for rel_file in target_files:
             file_abs = Path(local_path) / rel_file
             if not file_abs.is_file():
                 continue
@@ -153,9 +166,10 @@ def run_full_pipeline(repo_url: str, max_llm_files: int = 2, max_rca: int = 5) -
             print("\n 🎉 Aucun défaut retenu au-dessus du seuil. Pipeline terminé !")
             return
 
+        defects_to_analyze = filtered_defects if max_rca is None else filtered_defects[:max_rca]
         print(f"\n {SUB}")
         print(" Top défauts détectés (avant RCA) :")
-        for c in filtered_defects[:max_rca]:
+        for c in defects_to_analyze:
             print(f"   • {c.id} | {c.defect_type.value:<16} | conf={c.confidence:.0%} "
                   f"| src={c.detection_source.value:<6} | {c.file_path}:{c.line_start}")
 
@@ -163,11 +177,11 @@ def run_full_pipeline(repo_url: str, max_llm_files: int = 2, max_rca: int = 5) -
         # US04 — ANALYSE DE CAUSE RACINE, CLASSIFICATION & PRIORISATION
         # =====================================================================
         print(f"\n{SEP}")
-        print(f" [US04] ANALYSE RCA, CLASSIFICATION & PRIORISATION (Top {max_rca})")
+        print(f" [US04] ANALYSE RCA, CLASSIFICATION & PRIORISATION ({len(defects_to_analyze)} défauts)")
         print(SEP)
 
         defect_analyzer = DefectAnalyzer(retriever=retriever)
-        analyses = defect_analyzer.analyze_batch(filtered_defects[:max_rca])
+        analyses = defect_analyzer.analyze_batch(defects_to_analyze)
 
         for a in analyses:
             print(f"\n {SUB}")
@@ -181,19 +195,79 @@ def run_full_pipeline(repo_url: str, max_llm_files: int = 2, max_rca: int = 5) -
             print(f"  ⚙️  Modèle/RAG : {a.model_used} | RAG={a.rag_context_used}")
 
         # =====================================================================
+        # US05 — GÉNÉRATION DE PATCHS, APPLICATION ISOLÉE & REVUE AUTOMATIQUE
+        # =====================================================================
+        analyses_to_patch = analyses if max_patches is None else analyses[:max_patches]
+        print(f"\n{SEP}")
+        print(f" [US05] CORRECTION AUTOMATIQUE ({len(analyses_to_patch)} défauts)")
+        print(SEP)
+
+        candidate_by_id = {c.id: c for c in filtered_defects}
+        repair_pairs = [
+            (candidate_by_id[a.defect_id], a)
+            for a in analyses_to_patch
+            if a.defect_id in candidate_by_id
+        ]
+
+        patch_gen = PatchGenerator(retriever=retriever)
+        reviewer = PatchReviewer()
+
+        patches = patch_gen.generate_batch(repair_pairs, repo_path=local_path)
+        print(f" 🛠️  [K2.2] Patchs générés  : {len(patches)}/{len(repair_pairs)}")
+
+        applied_count = 0
+        approved_count = 0
+        if patches:
+            isolated_repair_dir = patcher.create_isolated_workspace(local_path)
+            print(f" 🧪 [K2.3] Sandbox isolé   : {isolated_repair_dir}")
+
+            for p in patches:
+                c = candidate_by_id[p.defect_id]
+                a = next(x for x in analyses if x.defect_id == p.defect_id)
+
+                review = reviewer.review(patch=p, analysis=a, candidate=c)
+                is_approved = review.status == PatchReviewStatus.APPROVED
+
+                # Seuls les patchs APPROUVÉS par la revue K2.4 sont appliqués (CdC §8)
+                if is_approved:
+                    approved_count += 1
+                    app_res = patcher.apply_patch(isolated_repair_dir, p, write_repro_test=True)
+                    if app_res.success:
+                        applied_count += 1
+                    applied_label = f"{app_res.success} ({app_res.message})"
+                else:
+                    applied_label = f"False (non appliqué : revue {review.status.value})"
+
+                print(f"\n {SUB}")
+                print(f"  🩹 {p.patch_id} -> {p.defect_id} ({p.file_path}) | Modèle: {p.model_used}")
+                print(f"  🎯 Stratégie : {p.strategy.value} | Syntaxe valide={p.is_syntax_valid}")
+                print(f"  🔍 Revue K2.4: {review.summary}")
+                if review.issues_found:
+                    for issue in review.issues_found:
+                        print(f"     ⚠️ {issue}")
+                print(f"  📂 Appliqué  : {applied_label}")
+                if p.unified_diff:
+                    diff_preview = "\n".join(p.unified_diff.splitlines()[:12])
+                    print(f"  📄 Aperçu diff :\n{diff_preview}")
+
+        # =====================================================================
         # RÉCAPITULATIF FINAL
         # =====================================================================
         print(f"\n{SEP}")
-        print("  PIPELINE COMPLET US01 -> US02 -> US03 -> US04 TERMINÉ")
+        print(" ✅ PIPELINE COMPLET US01 -> US02 -> US03 -> US04 -> US05 TERMINÉ")
         print(SEP)
         print(f"  Dépôt analysé    : {repo_url}")
         print(f"  Langage / Docker : {profile.detected_language} / {profile.docker_image}")
         print(f"  Défauts bruts    : {len(static_candidates)} (statique) + {len(llm_candidates)} (LLM)")
         print(f"  Défauts filtrés  : {len(filtered_defects)}")
         print(f"  Défauts analysés : {len(analyses)} (triés par priorité)")
+        print(f"  Patchs générés   : {len(patches)} | Approuvés={approved_count} | Appliqués={applied_count}")
         print(f"{SEP}\n")
 
     finally:
+        if isolated_repair_dir:
+            patcher.cleanup(isolated_repair_dir)
+            print(f" 🧹 Environnement de réparation nettoyé : {isolated_repair_dir}")
         if local_path:
             loader.cleanup(local_path)
             print(f" 🧹 Dossier temporaire nettoyé : {local_path}")
@@ -201,16 +275,19 @@ def run_full_pipeline(repo_url: str, max_llm_files: int = 2, max_rca: int = 5) -
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
-        description="Test complet bout-en-bout US01 -> US04 sur une URL GitHub au choix"
+        description="Test complet bout-en-bout US01 -> US05 sur une URL GitHub au choix"
     )
     parser.add_argument("--url", type=str, default=None, help="URL du dépôt GitHub")
+    parser.add_argument("--all", action="store_true", help="Analyser 100%% du repo (tous fichiers, RCA, patchs)")
     parser.add_argument("--max-llm-files", type=int, default=2, help="Max fichiers envoyés au LLM (US03)")
     parser.add_argument("--max-rca", type=int, default=5, help="Max défauts analysés en RCA (US04)")
+    parser.add_argument("--max-patches", type=int, default=2, help="Max patchs générés (US05)")
     args = parser.parse_args()
 
     target_url = choose_github_url(args.url)
     run_full_pipeline(
         repo_url=target_url,
-        max_llm_files=args.max_llm_files,
-        max_rca=args.max_rca,
+        max_llm_files=None if args.all else args.max_llm_files,
+        max_rca=None if args.all else args.max_rca,
+        max_patches=None if args.all else args.max_patches,
     )
