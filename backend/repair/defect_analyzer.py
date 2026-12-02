@@ -108,22 +108,28 @@ class DefectAnalyzer:
         # 4. Sévérité, priorité et CWE dynamique (K1.4)
         severity = self._compute_severity(candidate)
         priority = self._compute_priority(candidate, severity)
-        cwe_id = llm_result.get("cwe_id") or TYPE_TO_CWE.get(candidate.defect_type)
+        cwe_id = self._valid_cwe(llm_result.get("cwe_id")) or TYPE_TO_CWE.get(candidate.defect_type)
+
+        fix_complexity = str(llm_result.get("fix_complexity") or "").strip().upper()
+        if fix_complexity not in ("LOW", "MEDIUM", "HIGH"):
+            fix_complexity = "MEDIUM"
 
         # 5. Construction du DefectAnalysis
+        # _text() garantit une chaîne non vide : un LLM qui renvoie null, un nombre
+        # ou "" ne doit pas faire échouer la validation Pydantic.
         return DefectAnalysis(
             defect_id         = candidate.id,
-            root_cause        = llm_result.get("root_cause", self._fallback_root_cause(candidate)),
-            probable_cause    = llm_result.get("probable_cause", candidate.description),
-            affected_function = llm_result.get("affected_function", self._extract_function(candidate)),
-            impact            = llm_result.get("impact", self._fallback_impact(candidate)),
+            root_cause        = self._text(llm_result, "root_cause", self._fallback_root_cause(candidate)),
+            probable_cause    = self._text(llm_result, "probable_cause", candidate.description),
+            affected_function = self._text(llm_result, "affected_function", self._extract_function(candidate)),
+            impact            = self._text(llm_result, "impact", self._fallback_impact(candidate)),
             taxonomy          = taxonomy,
             cwe_id            = cwe_id,
             severity          = severity,
             priority          = priority,
             confidence        = min(1.0, candidate.confidence + (0.05 if rag_used else 0.0)),
-            suggested_fix     = llm_result.get("suggested_fix", self._fallback_fix(candidate)),
-            fix_complexity    = llm_result.get("fix_complexity", "MEDIUM"),
+            suggested_fix     = self._text(llm_result, "suggested_fix", self._fallback_fix(candidate)),
+            fix_complexity    = fix_complexity,
             model_used        = actual_model,
             rag_context_used  = rag_used,
         )
@@ -181,9 +187,9 @@ Réponds UNIQUEMENT avec ce JSON (sans texte autour) :
   "probable_cause": "<hypothèse principale sur l'origine>",
   "affected_function": "<nom de la fonction/méthode impactée>",
   "impact": "<conséquence concrète : crash / faille / comportement erroné>",
-  "cwe_id": "<identifiant CWE exact si applicable, ex: CWE-22, CWE-489, ou null>",
+  "cwe_id": "<identifiant CWE (format CWE-<numéro>) qui décrit PRÉCISÉMENT ce défaut, ou null si aucun ne correspond>",
   "suggested_fix": "<stratégie de correction précise>",
-  "fix_complexity": "LOW" | "MEDIUM" | "HIGH"
+  "fix_complexity": "<LOW, MEDIUM ou HIGH>"
 }}"""
 
     # ------------------------------------------------------------------
@@ -249,11 +255,31 @@ Réponds UNIQUEMENT avec ce JSON (sans texte autour) :
         }
         return fixes.get(candidate.defect_type, "Revoir la logique du code.")
 
+    @staticmethod
+    def _text(data: dict, key: str, fallback: str) -> str:
+        """Valeur texte non vide du LLM, sinon le fallback statique."""
+        value = data.get(key)
+        if value is None or isinstance(value, (dict, list)):
+            return fallback
+        value = str(value).strip()
+        if not value or value.lower() in ("null", "none", "n/a"):
+            return fallback
+        return value
+
+    @staticmethod
+    def _valid_cwe(value) -> Optional[str]:
+        """Normalise un identifiant CWE ('cwe-22', 'CWE 22' -> 'CWE-22'), sinon None."""
+        if not value:
+            return None
+        match = re.search(r"CWE[\s\-_]*(\d+)", str(value), re.IGNORECASE)
+        return f"CWE-{match.group(1)}" if match else None
+
     def _parse_llm_json(self, raw: str) -> dict:
         try:
             match = re.search(r"\{.*\}", raw, re.DOTALL)
             if match:
-                return json.loads(match.group(0))
+                parsed = json.loads(match.group(0))
+                return parsed if isinstance(parsed, dict) else {}
         except Exception:
             pass
         return {}
