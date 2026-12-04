@@ -1,11 +1,12 @@
 """
 backend/tests/test_full_e2e_github.py
-Test complet bout-en-bout du pipeline actuel : US01 -> US02 -> US03 -> US04
+Test complet bout-en-bout du pipeline actuel : US01 -> US02 -> US03 -> US04 -> US05 -> US06
 Permet à l'utilisateur de choisir librement l'URL GitHub cible.
 
 Usage :
   python tests/test_full_e2e_github.py
   python tests/test_full_e2e_github.py --url https://github.com/realpython/flask-by-example.git
+  python tests/test_full_e2e_github.py --url <URL> --skip-validation   # sans US06 (Docker)
 """
 
 import argparse
@@ -28,6 +29,7 @@ from repair.defect_analyzer import DefectAnalyzer
 from repair.patch_generator import PatchGenerator
 from repair.isolated_patcher import IsolatedPatcher
 from repair.patch_reviewer import PatchReviewer
+from validation.validation_agent import ValidationAgent
 
 SEP = "=" * 70
 SUB = "-" * 70
@@ -68,8 +70,9 @@ def run_full_pipeline(
     max_llm_files: Optional[int] = 2,
     max_rca: Optional[int] = 5,
     max_patches: Optional[int] = 2,
+    validate: bool = True,
 ) -> None:
-    """Exécute US01 -> US02 -> US03 -> US04 -> US05 sur un dépôt GitHub."""
+    """Exécute US01 -> US02 -> US03 -> US04 -> US05 -> US06 sur un dépôt GitHub."""
     loader = RepoLoader(base_workspace_dir="workspace_temp")
     local_path = None
     isolated_repair_dir = None
@@ -217,6 +220,7 @@ def run_full_pipeline(
 
         applied_count = 0
         approved_count = 0
+        approved_patches = []
         if patches:
             isolated_repair_dir = patcher.create_isolated_workspace(local_path)
             print(f" 🧪 [K2.3] Sandbox isolé   : {isolated_repair_dir}")
@@ -231,6 +235,7 @@ def run_full_pipeline(
                 # Seuls les patchs APPROUVÉS par la revue K2.4 sont appliqués (CdC §8)
                 if is_approved:
                     approved_count += 1
+                    approved_patches.append(p)
                     app_res = patcher.apply_patch(isolated_repair_dir, p, write_repro_test=True)
                     if app_res.success:
                         applied_count += 1
@@ -251,10 +256,51 @@ def run_full_pipeline(
                     print(f"  📄 Aperçu diff :\n{diff_preview}")
 
         # =====================================================================
+        # US06 — VALIDATION PAR LES TESTS EN SANDBOX DOCKER
+        # =====================================================================
+        verdicts: dict[str, int] = {}
+        if approved_patches and validate:
+            print(f"\n{SEP}")
+            print(f" [US06] VALIDATION EN SANDBOX ({len(approved_patches)} patch(s) approuvé(s))")
+            print(SEP)
+            validator = ValidationAgent(workspace_dir="workspace_temp")
+            baseline = None
+            try:
+                print(" ⏳ [K3.2] Baseline : installation des dépendances + suite de tests d'origine...")
+                baseline = validator.compute_baseline(local_path)
+                print(f" 🐍 Python      : {baseline.python_info}")
+                if baseline.sandbox_error:
+                    print(f" ⚠️ {baseline.sandbox_error}")
+                else:
+                    b = baseline.test_run
+                    print(f" 📦 Dépendances : {baseline.install_message}")
+                    print(f" 🧪 Baseline    : {b.passed} réussi(s), {b.failed + b.errors} en échec, "
+                          f"{b.skipped} ignoré(s) | mode={b.mode} | {b.duration_seconds}s")
+
+                for p in approved_patches:
+                    v = validator.validate(local_path, p, baseline)
+                    verdicts[v.verdict.value] = verdicts.get(v.verdict.value, 0) + 1
+                    icon = {"ACCEPTED": "✅", "REJECTED": "❌", "REGRESSION": "🔻"}.get(v.verdict.value, "🟡")
+                    print(f"\n {SUB}")
+                    print(f"  {icon} {p.patch_id} -> {v.verdict.value}  ({v.duration_seconds}s)")
+                    print(f"  🧪 Repro avant/après : {'VERT' if v.repro_test_before else 'ROUGE'} -> "
+                          f"{'VERT' if v.repro_test_after else 'ROUGE'}")
+                    print(f"  📊 Tests : {v.tests_passed_before} -> {v.tests_passed_after} réussi(s)")
+                    print(f"  💬 {v.reason}")
+                    if v.regressed_tests:
+                        print(f"  🔻 Régressions : {', '.join(v.regressed_tests[:5])}")
+                    if v.flaky_tests:
+                        print(f"  🎲 Tests instables (ignorés) : {', '.join(v.flaky_tests[:5])}")
+            finally:
+                validator.release(baseline)
+        elif approved_patches:
+            print("\n ⏭️  [US06] Validation sautée (--skip-validation).")
+
+        # =====================================================================
         # RÉCAPITULATIF FINAL
         # =====================================================================
         print(f"\n{SEP}")
-        print(" ✅ PIPELINE COMPLET US01 -> US02 -> US03 -> US04 -> US05 TERMINÉ")
+        print(" ✅ PIPELINE COMPLET US01 -> US02 -> US03 -> US04 -> US05 -> US06 TERMINÉ")
         print(SEP)
         print(f"  Dépôt analysé    : {repo_url}")
         print(f"  Langage / Docker : {profile.detected_language} / {profile.docker_image}")
@@ -262,6 +308,8 @@ def run_full_pipeline(
         print(f"  Défauts filtrés  : {len(filtered_defects)}")
         print(f"  Défauts analysés : {len(analyses)} (triés par priorité)")
         print(f"  Patchs générés   : {len(patches)} | Approuvés={approved_count} | Appliqués={applied_count}")
+        if verdicts:
+            print(f"  Validation US06  : " + " | ".join(f"{k}={n}" for k, n in sorted(verdicts.items())))
         print(f"{SEP}\n")
 
     finally:
@@ -275,13 +323,14 @@ def run_full_pipeline(
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
-        description="Test complet bout-en-bout US01 -> US05 sur une URL GitHub au choix"
+        description="Test complet bout-en-bout US01 -> US06 sur une URL GitHub au choix"
     )
     parser.add_argument("--url", type=str, default=None, help="URL du dépôt GitHub")
     parser.add_argument("--all", action="store_true", help="Analyser 100%% du repo (tous fichiers, RCA, patchs)")
     parser.add_argument("--max-llm-files", type=int, default=2, help="Max fichiers envoyés au LLM (US03)")
     parser.add_argument("--max-rca", type=int, default=5, help="Max défauts analysés en RCA (US04)")
     parser.add_argument("--max-patches", type=int, default=2, help="Max patchs générés (US05)")
+    parser.add_argument("--skip-validation", action="store_true", help="Ne pas lancer la validation Docker (US06)")
     args = parser.parse_args()
 
     target_url = choose_github_url(args.url)
@@ -290,4 +339,5 @@ if __name__ == "__main__":
         max_llm_files=None if args.all else args.max_llm_files,
         max_rca=None if args.all else args.max_rca,
         max_patches=None if args.all else args.max_patches,
+        validate=not args.skip_validation,
     )
