@@ -22,10 +22,14 @@ class Settings(BaseSettings):
     CHROMA_STATIC_COLLECTION : str = "static_knowledge_base"
     CHROMA_DYNAMIC_COLLECTION: str = "dynamic_repair_memory"
 
-    # Sandbox & Tests
-    INSTALL_TIMEOUT      : int = 60
-    TEST_TIMEOUT         : int = 30
+    # Sandbox & Tests (US06)
+    INSTALL_TIMEOUT      : int = 300   # installation des dépendances du dépôt (s)
+    TEST_TIMEOUT         : int = 30    # timeout strict PAR test (pytest-timeout)
+    SUITE_TIMEOUT        : int = 600   # timeout global d'une exécution pytest (s)
     MAX_REPAIR_ITERATIONS: int = 3
+    SANDBOX_MODE         : str = "docker"   # docker (isolé, CdC §12) | local (dev uniquement)
+    SANDBOX_MEMORY       : str = "1g"
+    SANDBOX_CPUS         : str = "1"
 
     # Dossiers temporaires
     WORKSPACE_DIR: str = "workspace_temp"
