@@ -155,20 +155,62 @@ class PatchReview(BaseModel):
     review_score     : float = Field(..., ge=0.0, le=1.0)
     summary          : str
 
-# Validation Agent
+# =============================================================================
+# US06 — TESTS ET VALIDATION (K3.1 : Modèles TestRunResult & ValidationResult)
+# =============================================================================
+
+class TestRunResult(BaseModel):
+    """Résultat brut d'une exécution pytest dans la sandbox (K3.2)."""
+    __test__ = False  # empêche pytest de prendre ce modèle pour une classe de test
+
+    passed        : int = 0
+    failed        : int = 0
+    errors        : int = 0
+    skipped       : int = 0
+    passed_tests  : list[str] = Field(default_factory=list, description="IDs pytest des tests réussis")
+    failed_tests  : list[str] = Field(default_factory=list, description="IDs des tests en échec ou en erreur")
+    exit_code     : int = Field(default=-1, description="Code de sortie pytest (0 OK, 1 échecs, 2 interrompu, 5 aucun test)")
+    timed_out     : bool = False
+    mode          : str = Field(default="docker", description="docker | local")
+    duration_seconds : float = 0.0
+    output        : str = Field(default="", description="Fin de la sortie pytest (traces)")
+
+    @property
+    def total(self) -> int:
+        return self.passed + self.failed + self.errors
+
+    @property
+    def all_passed(self) -> bool:
+        return self.exit_code == 0 and self.failed == 0 and self.errors == 0 and self.passed > 0
+
+
 class ValidationResult(BaseModel):
+    """
+    Décision du Validation Agent pour un RepairPatch (K3.1).
+    Un patch n'est ACCEPTED que si le test de reproduction passe du ROUGE au VERT
+    et qu'aucun test initialement réussi n'est cassé (CdC §1 et §8).
+    """
     defect_id            : str
     patch_id             : str
     verdict              : ValidationVerdict
-    repro_test_before    : bool
-    repro_test_after     : bool
+    # K3.3 — Test de reproduction : ROUGE avant patch, VERT après
+    repro_test_before    : bool = Field(..., description="True si le test de repro PASSE avant le patch (il devrait échouer)")
+    repro_test_after     : bool = Field(..., description="True si le test de repro PASSE après le patch")
+    # K3.4 — Régressions
     regression_found     : bool
+    regressed_tests      : list[str] = Field(default_factory=list, description="Tests réussis avant et cassés après le patch (échec confirmé)")
+    flaky_tests          : list[str] = Field(default_factory=list, description="Tests en échec puis réussis à la relance : instables, non comptés comme régression")
     tests_passed_before  : int
+    tests_failed_before  : int = 0
     tests_passed_after   : int
     tests_failed_after   : int
-    iteration            : int = Field(ge=1, le=3)
+    # Méta
+    iteration            : int = Field(default=1, ge=1, description="Itération de réparation (bornée par l'orchestrateur)")
     duration_seconds     : float
-    error_output         : Optional[str] = None
+    sandbox_mode         : str = Field(default="docker", description="docker | local")
+    sandbox_image        : str = Field(default="", description="Image utilisée, ex: sandbox-python:3.12")
+    reason               : str = Field(default="", description="Explication lisible du verdict")
+    error_output         : Optional[str] = Field(None, description="Traces pytest utiles en cas d'échec")
 
 # RAG Dynamique
 
