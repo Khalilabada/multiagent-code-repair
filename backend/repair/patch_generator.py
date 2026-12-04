@@ -2,6 +2,7 @@
 backend/repair/patch_generator.py
 Tâche K2.2 (US05) : Génération de patchs minimaux (Search/Replace + Diff unifié)
 et de tests unitaires de reproduction (TDD) via LLMRouter + RAG.
+US07 (A4.3) : le prompt est enrichi par les corrections déjà validées (RAG dynamique).
 Responsable : Khalil Ben Abada
 """
 
@@ -22,7 +23,9 @@ from core.schemas import (
     RepairPatch,
     RepairStrategy,
 )
+from core.config import settings
 from llm.llm_router import LLMRouter
+from rag.dynamic_memory import DynamicRepairMemory
 from rag.retriever import StaticRAGRetriever
 
 
@@ -46,9 +49,21 @@ class PatchGenerator:
         self,
         retriever: Optional[StaticRAGRetriever] = None,
         router: Optional[LLMRouter] = None,
+        memory: Optional[DynamicRepairMemory] = None,
+        use_dynamic_rag: Optional[bool] = None,
     ):
         self.retriever = retriever or StaticRAGRetriever()
         self.router = router or LLMRouter()
+        # RAG dynamique (US07) : désactivable pour l'étude d'ablation (F1.4)
+        enabled = settings.DYNAMIC_RAG_ENABLED if use_dynamic_rag is None else use_dynamic_rag
+        self.memory: Optional[DynamicRepairMemory] = None
+        if enabled:
+            try:
+                self.memory = memory or DynamicRepairMemory(
+                    persist_dir=str(getattr(self.retriever, "persist_dir", "")) or None
+                )
+            except Exception as exc:  # mémoire indisponible : on répare sans elle
+                print(f"⚠️ RAG dynamique indisponible : {exc}")
 
     # ------------------------------------------------------------------
     # API publique
@@ -73,6 +88,15 @@ class PatchGenerator:
         )
         rag_context = self.retriever.format_context_for_prompt(rag_docs)
 
+        # 1b. Expériences validées similaires (RAG dynamique US07)
+        experiences = []
+        if self.memory is not None:
+            try:
+                experiences = self.memory.retrieve_for_defect(candidate, analysis)
+            except Exception as exc:
+                print(f"⚠️ Recherche d'expériences impossible : {exc}")
+        experience_context = DynamicRepairMemory.format_context_for_prompt(experiences)
+
         # 2. Fenêtre de code autour du défaut (+/- 20 lignes)
         excerpt, win_start, win_end = self._extract_window(
             source_code, candidate.line_start, candidate.line_end, radius=20
@@ -86,6 +110,7 @@ class PatchGenerator:
             win_start=win_start,
             win_end=win_end,
             rag_context=rag_context,
+            experience_context=experience_context,
         )
         raw, actual_model = self.router.chat(prompt=prompt, temperature=0.1)
         if not raw:
@@ -148,6 +173,7 @@ class PatchGenerator:
             repro_test_file = str(parsed.get("repro_test_file") or repro_file),
             model_used      = actual_model,
             is_syntax_valid = is_valid,
+            experiences_used = [exp.experience_id for exp, _ in experiences],
         )
 
     def generate_batch(
@@ -185,7 +211,15 @@ class PatchGenerator:
         win_start: int,
         win_end: int,
         rag_context: str,
+        experience_context: str = "",
     ) -> str:
+        experience_section = (
+            "\nCORRECTIONS DÉJÀ VALIDÉES SUR DES DÉFAUTS SIMILAIRES (RAG dynamique) :\n"
+            "Inspire-toi de leur approche si elle s'applique, mais le search_block doit venir "
+            "de l'extrait ci-dessous, jamais de ces exemples.\n"
+            f"{experience_context}\n"
+            if experience_context else ""
+        )
         return f"""Tu es un expert en réparation automatique de code (APR).
 Génère une correction MINIMALE et chirurgicale pour le défaut ci-dessous.
 
@@ -199,7 +233,7 @@ DÉFAUT :
 
 CONNAISSANCES RAG :
 {rag_context}
-
+{experience_section}
 EXTRAIT DU FICHIER (lignes {win_start} à {win_end}) :
 ```
 {excerpt}
