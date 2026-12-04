@@ -141,6 +141,7 @@ class RepairPatch(BaseModel):
     repro_test_file : str = Field(default="", description="Chemin du fichier de test de reproduction")
     model_used      : str = Field(default="unknown", description="Modèle LLM utilisé")
     is_syntax_valid : bool = Field(default=False, description="Syntaxe vérifiée avant application")
+    experiences_used: list[str] = Field(default_factory=list, description="Expériences du RAG dynamique (US07) injectées dans le prompt")
 
 
 class PatchReview(BaseModel):
@@ -215,16 +216,49 @@ class ValidationResult(BaseModel):
 # RAG Dynamique
 
 class RepairExperience(BaseModel):
-    experience_id   : str
-    defect_type     : DefectType
-    root_cause      : str
-    linter_rule     : str
-    search_block    : str
-    replace_block   : str
-    repro_test_code : str
-    verdict         : ValidationVerdict
-    model_used      : str
-    created_at      : datetime = Field(default_factory=datetime.now)
+    """
+    US07 (A4.1) — Expérience de correction mémorisée par le RAG dynamique.
+    Seules les corrections CERTIFIÉES par US06 (ACCEPTED, repro rouge -> vert,
+    aucune régression) deviennent des expériences (Anti-Piège 3).
+    """
+    experience_id      : str = Field(..., description="ID déterministe (EXP-<hash>) : une même correction n'est stockée qu'une fois")
+    # Le défaut
+    language           : str = Field(default="python")
+    defect_type        : DefectType
+    linter_rule        : Optional[str] = Field(None, description="Règle linter d'origine (ex: F821)")
+    cwe_id             : Optional[str] = None
+    defect_description : str = Field(default="", description="Description du défaut détecté (US03)")
+    root_cause         : str = Field(..., description="Cause racine (US04)")
+    file_path          : str = Field(default="", description="Fichier corrigé, relatif au dépôt")
+    # La correction (diff minimal)
+    search_block       : str
+    replace_block      : str
+    unified_diff       : str = Field(default="", description="Diff unifié du correctif")
+    explanation        : str = Field(default="")
+    strategy           : str = Field(default="minimal_replace")
+    # La preuve (US06)
+    repro_test_code    : str = Field(..., description="Test de reproduction validé : rouge avant, vert après")
+    verdict            : ValidationVerdict
+    tests_passed_after : int = Field(default=0, ge=0)
+    # Méta
+    repo_url           : str = Field(default="")
+    model_used         : str = Field(default="unknown")
+    validation_count   : int = Field(default=1, ge=1, description="Nombre de validations ACCEPTED de cette même correction")
+    created_at         : datetime = Field(default_factory=datetime.now)
+
+    def to_rag_text(self) -> str:
+        """Texte indexé (embedding) : décrit le défaut, puis la correction validée."""
+        return (
+            f"Langage: {self.language}\n"
+            f"Type: {self.defect_type.value}"
+            + (f" | Règle: {self.linter_rule}" if self.linter_rule else "")
+            + (f" | {self.cwe_id}" if self.cwe_id else "")
+            + f"\nDéfaut: {self.defect_description}\n"
+            f"Cause racine: {self.root_cause}\n"
+            f"Code erroné:\n{self.search_block}\n"
+            f"Code corrigé:\n{self.replace_block}\n"
+            f"Explication: {self.explanation}"
+        )
 
 # =============================================================================
 # US02 - RAG STATIQUE (Tâche A2.1 - Schéma Base de Connaissances)
