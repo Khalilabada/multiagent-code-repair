@@ -340,3 +340,97 @@ class DefectCandidate(BaseModel):
     confidence       : float = Field(ge=0.0, le=1.0, description="Score de confiance entre 0.0 et 1.0")
     detection_source : DetectionSource = Field(default=DetectionSource.LINTER, description="Origine du signal")
     rag_context      : Optional[str] = Field(None, description="Connaissance RAG associée pour guider la réparation")
+
+
+# =============================================================================
+# US08 - ORCHESTRATION (Tâche K4.1 : contrats du workflow)
+# =============================================================================
+
+class PipelineStage(str, Enum):
+    """Étapes du workflow global (graphe d'états de l'orchestrateur)."""
+    INGESTION  = "INGESTION"    # US01 : clonage, préflight, profilage
+    DETECTION  = "DETECTION"    # US03 : linter + LLM + filtre
+    BASELINE   = "BASELINE"     # US06 : dépendances + suite de tests d'origine
+    REPAIR     = "REPAIR"       # US04 -> US05 -> US06 -> US07, par défaut, en boucle bornée
+    REPORT     = "REPORT"       # rapport final
+    DONE       = "DONE"
+    FAILED     = "FAILED"
+
+
+class RepairStep(str, Enum):
+    """Étapes de la boucle de réparation d'UN défaut (K4.3)."""
+    ANALYZE  = "ANALYZE"    # US04 : RCA
+    REPAIR   = "REPAIR"     # US05 : génération du patch
+    REVIEW   = "REVIEW"     # US05 : revue automatique
+    VALIDATE = "VALIDATE"   # US06 : tests en sandbox
+    MEMORIZE = "MEMORIZE"   # US07 : mémorisation (ACCEPTED uniquement)
+    RETRY    = "RETRY"      # nouvelle itération avec le retour d'échec
+    STOP     = "STOP"
+
+
+class DefectStatus(str, Enum):
+    FIXED      = "FIXED"        # correction prouvée (ACCEPTED)
+    AUDIT_ONLY = "AUDIT_ONLY"   # patch proposé mais non prouvé : revue humaine
+    FAILED     = "FAILED"       # aucun patch acceptable après toutes les itérations
+    SKIPPED    = "SKIPPED"      # non traité (budget de temps épuisé, erreur bloquante)
+
+
+class PipelineStatus(str, Enum):
+    COMPLETED = "COMPLETED"   # toutes les étapes ont tourné
+    PARTIAL   = "PARTIAL"     # terminé, mais des défauts n'ont pas pu être traités (timeout, erreurs)
+    REJECTED  = "REJECTED"    # dépôt refusé par le préflight
+    FAILED    = "FAILED"      # erreur bloquante avant la fin
+
+
+class RepairAttempt(BaseModel):
+    """Une itération Analysis -> Repair -> Review -> Validation pour un défaut."""
+    iteration        : int = Field(..., ge=1)
+    patch_id         : Optional[str] = None
+    review_status    : Optional[str] = None
+    verdict          : Optional[ValidationVerdict] = None
+    outcome          : str = Field(..., description="Résumé lisible de l'itération")
+    retryable        : bool = Field(default=False, description="Un nouvel essai a du sens (échec imputable au patch ou au test)")
+    feedback         : str = Field(default="", description="Retour transmis à l'itération suivante (erreur pytest, revue...)")
+    model_used       : str = Field(default="")
+    duration_seconds : float = 0.0
+
+
+class DefectOutcome(BaseModel):
+    """Résultat final du traitement d'un défaut."""
+    defect      : DefectCandidate
+    analysis    : Optional[DefectAnalysis] = None
+    status      : DefectStatus
+    attempts    : list[RepairAttempt] = Field(default_factory=list)
+    final_patch : Optional[RepairPatch] = None
+    validation  : Optional[ValidationResult] = None
+    experience_id : Optional[str] = Field(None, description="Expérience mémorisée par le RAG dynamique (US07)")
+    reason      : str = Field(default="")
+
+
+class PipelineReport(BaseModel):
+    """Rapport final produit par l'orchestrateur (contrat de sortie du système)."""
+    run_id            : str
+    repo_url          : str
+    commit_hash       : str = ""
+    language          : str = ""
+    status            : PipelineStatus
+    stage_reached     : PipelineStage
+    started_at        : datetime
+    finished_at       : Optional[datetime] = None
+    duration_seconds  : float = 0.0
+    stage_durations   : dict[str, float] = Field(default_factory=dict)
+    max_iterations    : int = 3
+    defects_detected  : int = 0
+    baseline_passed   : Optional[int] = None
+    baseline_failed   : Optional[int] = None
+    python_info       : str = ""
+    outcomes          : list[DefectOutcome] = Field(default_factory=list)
+    errors            : list[str] = Field(default_factory=list)
+    message           : str = ""
+
+    def count(self, status: DefectStatus) -> int:
+        return sum(1 for o in self.outcomes if o.status == status)
+
+    @property
+    def total_attempts(self) -> int:
+        return sum(len(o.attempts) for o in self.outcomes)

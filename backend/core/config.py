@@ -31,10 +31,15 @@ class Settings(BaseSettings):
     INSTALL_TIMEOUT      : int = 300   # installation des dépendances du dépôt (s)
     TEST_TIMEOUT         : int = 30    # timeout strict PAR test (pytest-timeout)
     SUITE_TIMEOUT        : int = 600   # timeout global d'une exécution pytest (s)
-    MAX_REPAIR_ITERATIONS: int = 3
+    MAX_REPAIR_ITERATIONS: int = 3     # boucle Analysis/Repair/Validation par défaut (Anti-Piège 4)
     SANDBOX_MODE         : str = "docker"   # docker (isolé, CdC §12) | local (dev uniquement)
     SANDBOX_MEMORY       : str = "1g"
     SANDBOX_CPUS         : str = "1"
+
+    # Orchestration (US08)
+    PIPELINE_TIMEOUT: int = 3600   # budget global d'une exécution (s) ; au-delà, défauts restants SKIPPED
+    MAX_DEFECTS     : int = 10     # défauts traités par exécution (les plus prioritaires) ; 0 = tous
+    MAX_LLM_FILES   : int = 0      # fichiers envoyés au détecteur LLM ; 0 = tous
 
     # Dossiers temporaires
     WORKSPACE_DIR: str = "workspace_temp"

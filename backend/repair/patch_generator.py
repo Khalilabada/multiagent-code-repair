@@ -75,6 +75,7 @@ class PatchGenerator:
         analysis: DefectAnalysis,
         source_code: str,
         patch_index: int = 1,
+        feedback: str = "",
     ) -> Optional[RepairPatch]:
         """
         Génère un RepairPatch complet pour un défaut donné.
@@ -111,6 +112,7 @@ class PatchGenerator:
             win_end=win_end,
             rag_context=rag_context,
             experience_context=experience_context,
+            feedback=feedback,
         )
         raw, actual_model = self.router.chat(prompt=prompt, temperature=0.1)
         if not raw:
@@ -212,7 +214,13 @@ class PatchGenerator:
         win_end: int,
         rag_context: str,
         experience_context: str = "",
+        feedback: str = "",
     ) -> str:
+        feedback_section = (
+            "\nTENTATIVE PRÉCÉDENTE ÉCHOUÉE — tiens-en compte, propose une approche corrigée :\n"
+            f"{feedback}\n"
+            if feedback else ""
+        )
         experience_section = (
             "\nCORRECTIONS DÉJÀ VALIDÉES SUR DES DÉFAUTS SIMILAIRES (RAG dynamique) :\n"
             "Inspire-toi de leur approche si elle s'applique, mais le search_block doit venir "
@@ -233,7 +241,7 @@ DÉFAUT :
 
 CONNAISSANCES RAG :
 {rag_context}
-{experience_section}
+{experience_section}{feedback_section}
 EXTRAIT DU FICHIER (lignes {win_start} à {win_end}) :
 ```
 {excerpt}

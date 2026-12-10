@@ -88,8 +88,12 @@ class DefectAnalyzer:
     # API publique
     # ------------------------------------------------------------------
 
-    def analyze(self, candidate: DefectCandidate) -> DefectAnalysis:
-        """Analyse complète d'un DefectCandidate -> DefectAnalysis."""
+    def analyze(self, candidate: DefectCandidate, feedback: str = "") -> DefectAnalysis:
+        """
+        Analyse complète d'un DefectCandidate -> DefectAnalysis.
+        `feedback` (US08, K4.3) : retour de l'itération précédente (patch refusé, trace pytest)
+        pour réviser le diagnostic au lieu de répéter le même.
+        """
         # 1. Contexte RAG (K1.2)
         rag_docs = self.retriever.retrieve(
             query=f"{candidate.defect_type.value} {candidate.description} {candidate.code_snippet[:200]}",
@@ -100,7 +104,7 @@ class DefectAnalyzer:
         rag_used = len(rag_docs) > 0
 
         # 2. Appel LLM pour RCA (retourne aussi la source réelle)
-        llm_result, actual_model = self._call_llm_for_rca(candidate, rag_context)
+        llm_result, actual_model = self._call_llm_for_rca(candidate, rag_context, feedback)
 
         # 3. Classification taxonomique (K1.3)
         taxonomy = TYPE_TO_TAXONOMY.get(candidate.defect_type, TaxonomyCategory.UNKNOWN)
@@ -155,9 +159,9 @@ class DefectAnalyzer:
     # ------------------------------------------------------------------
 
     def _call_llm_for_rca(
-        self, candidate: DefectCandidate, rag_context: str
+        self, candidate: DefectCandidate, rag_context: str, feedback: str = ""
     ) -> tuple[dict, str]:
-        prompt = self._build_rca_prompt(candidate, rag_context)
+        prompt = self._build_rca_prompt(candidate, rag_context, feedback)
         raw, source = self.router.chat(prompt=prompt)
         if not raw:
             return {}, "STATIC_FALLBACK [Non-LLM]"
@@ -167,7 +171,12 @@ class DefectAnalyzer:
             return {}, "STATIC_FALLBACK [JSON Invalide]"
         return parsed, source
 
-    def _build_rca_prompt(self, candidate: DefectCandidate, rag_context: str) -> str:
+    def _build_rca_prompt(self, candidate: DefectCandidate, rag_context: str, feedback: str = "") -> str:
+        feedback_section = (
+            "\nTENTATIVE PRÉCÉDENTE ÉCHOUÉE (révise ton diagnostic en conséquence) :\n"
+            f"{feedback}\n"
+            if feedback else ""
+        )
         return f"""Tu es un expert en ingénierie logicielle spécialisé en analyse de défauts (Root Cause Analysis).
 
 DÉFAUT DÉTECTÉ :
@@ -180,7 +189,7 @@ DÉFAUT DÉTECTÉ :
 
 CONTEXTE RAG :
 {rag_context}
-
+{feedback_section}
 Réponds UNIQUEMENT avec ce JSON (sans texte autour) :
 {{
   "root_cause": "<cause technique précise en 1 phrase>",
