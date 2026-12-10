@@ -26,12 +26,29 @@ SEVERITY_ORDER: dict[DefectType, int] = {
 DEFAULT_CONFIDENCE_THRESHOLD: float = 0.55
 
 
+def is_test_file(file_path: str) -> bool:
+    """
+    Vrai pour un fichier de tests (Python, JS, Java, Go). Les tests sont le juge de la
+    validation (US06) : on ne les « répare » pas, et leurs assert ne sont pas des défauts.
+    """
+    parts = file_path.replace("\\", "/").lower().split("/")
+    name = parts[-1]
+    if any(d in ("tests", "test", "__tests__", "testing") for d in parts[:-1]):
+        return True
+    return (
+        name.startswith("test_") or name.endswith(("_test.py", "_test.go", ".test.js", ".spec.js",
+                                                    ".test.ts", ".spec.ts", "test.java"))
+        or name == "conftest.py"
+    )
+
+
 class DefectFilter:
     """
     Filtre, déduplique et score la liste combinée de DefectCandidate
     provenant de l'analyseur statique (A3.2) et du LLM (A3.3).
 
     Algorithme :
+      0. Exclusion       — fichiers de tests ignorés (ils jugent les patchs, on ne les modifie pas)
       1. Déduplication   — même fichier + même ligne + même type → fusion
       2. Hybridisation   — candidat présent dans les deux sources → DetectionSource.HYBRID + bonus confiance
       3. Filtrage        — confidence < threshold → rejeté
@@ -39,8 +56,10 @@ class DefectFilter:
       5. Renumérotation  — IDs canoniques DEF-001, DEF-002, …
     """
 
-    def __init__(self, confidence_threshold: float = DEFAULT_CONFIDENCE_THRESHOLD):
+    def __init__(self, confidence_threshold: float = DEFAULT_CONFIDENCE_THRESHOLD,
+                 include_tests: bool = False):
         self.confidence_threshold = confidence_threshold
+        self.include_tests = include_tests
 
     # ------------------------------------------------------------------
     # API publique
@@ -68,6 +87,8 @@ class DefectFilter:
             all_candidates = list(candidates)
 
         # Pipeline de traitement
+        if not self.include_tests:
+            all_candidates = [c for c in all_candidates if not is_test_file(c.file_path)]
         merged   = self._deduplicate_and_merge(all_candidates)
         filtered = self._apply_threshold(merged)
         sorted_  = self._sort(filtered)
@@ -75,27 +96,42 @@ class DefectFilter:
 
         return numbered
 
-    # ------------------------------------------------------------------
-    # Étapes internes
-    # ------------------------------------------------------------------
-
+    
     def _deduplicate_and_merge(
         self, candidates: list[DefectCandidate]
     ) -> list[DefectCandidate]:
         """
-        Clé de déduplication : (file_path, line_start, defect_type).
-        Si deux candidats partagent la même clé, ils sont fusionnés :
-          - source → HYBRID
-          - confidence → max + bonus 0.05 (plafonné à 1.0)
-          - description, evidence → préférence LINTER > LLM pour la lisibilité
+        Deux candidats du même fichier désignent le même défaut si :
+          - même ligne et même type (quelle que soit la source) ;
+          - ou, dès qu'un LLM est impliqué : même ligne (le LLM et le linter peuvent
+            classer différemment, ex. F632 RUNTIME vs LOGIC), ou ligne voisine (±1)
+            avec le même type (le LLM se trompe parfois d'une ligne).
+        Fusion :
+          - source → HYBRID si linter + LLM, confidence → max + bonus 0.05 (plafonné à 1.0)
+          - position, type, règle, description → préférence LINTER (plus précis)
         """
-        buckets: dict[tuple, list[DefectCandidate]] = {}
+        def same_defect(a: DefectCandidate, b: DefectCandidate) -> bool:
+            if a.file_path != b.file_path:
+                return False
+            if a.line_start == b.line_start and a.defect_type == b.defect_type:
+                return True
+            llm_involved = DetectionSource.LLM in (a.detection_source, b.detection_source)
+            if not llm_involved:
+                return False
+            return a.line_start == b.line_start or (
+                abs(a.line_start - b.line_start) <= 1 and a.defect_type == b.defect_type
+            )
+
+        groups: list[list[DefectCandidate]] = []
         for c in candidates:
-            key = (c.file_path, c.line_start, c.defect_type)
-            buckets.setdefault(key, []).append(c)
+            target = next((g for g in groups if any(same_defect(c, m) for m in g)), None)
+            if target is None:
+                groups.append([c])
+            else:
+                target.append(c)
 
         merged: list[DefectCandidate] = []
-        for key, group in buckets.items():
+        for group in groups:
             if len(group) == 1:
                 merged.append(group[0])
                 continue
@@ -118,14 +154,22 @@ class DefectFilter:
             new_confidence   = min(1.0, best.confidence + confidence_boost)
             new_source       = DetectionSource.HYBRID if is_hybrid else best.detection_source
 
-            fused = best.model_copy(update={
+            update = {
                 "id":               best.id,
                 "confidence":       new_confidence,
                 "detection_source": new_source,
                 "description":      primary.description,
                 "evidence":         primary.evidence,
                 "linter_rule":      primary.linter_rule,
-            })
+            }
+            if linter_candidate is not None:  # localisation et type exacts du linter
+                update.update({
+                    "line_start":   linter_candidate.line_start,
+                    "line_end":     linter_candidate.line_end,
+                    "defect_type":  linter_candidate.defect_type,
+                    "code_snippet": linter_candidate.code_snippet,
+                })
+            fused = best.model_copy(update=update)
             merged.append(fused)
 
         return merged
