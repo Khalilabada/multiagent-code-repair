@@ -22,7 +22,7 @@ from analyzer.repo_loader import RepoLoader
 from analyzer.project_profiler import ProjectProfiler
 from analyzer.static_analyzer import StaticAnalyzer
 from analyzer.llm_detector import LLMDetector
-from analyzer.defect_filter import DefectFilter
+from analyzer.defect_filter import DefectFilter, is_test_file
 from rag.corpus_loader import CorpusLoader
 from rag.retriever import StaticRAGRetriever
 from repair.defect_analyzer import DefectAnalyzer
@@ -135,7 +135,15 @@ def run_full_pipeline(
         # A3.3 — Détection LLM + RAG (tout le repo si max_llm_files is None)
         detector = LLMDetector(retriever=retriever)
         mode = f"Cloud ({detector.model})" if detector.use_cloud else f"Ollama ({detector.model})"
-        target_files = profile.source_files if max_llm_files is None else profile.source_files[:max_llm_files]
+        # Fichiers de production uniquement (les tests jugent les patchs, on ne les répare pas).
+        # Priorité aux fichiers déjà signalés par le linter, puis aux plus gros (plus de code à auditer).
+        signal_count = {}
+        for c in static_candidates:
+            signal_count[c.file_path] = signal_count.get(c.file_path, 0) + 1
+        prod_files = [f for f in profile.source_files if not is_test_file(f)
+                      and (Path(local_path) / f).is_file() and (Path(local_path) / f).stat().st_size > 0]
+        prod_files.sort(key=lambda f: (-signal_count.get(f, 0), -(Path(local_path) / f).stat().st_size))
+        target_files = prod_files if max_llm_files is None else prod_files[:max_llm_files]
         scope_label = f"TOUS les {len(target_files)} fichier(s)" if max_llm_files is None else f"max {max_llm_files} fichier(s)"
         print(f" 🤖 [A3.3] Détection LLM ({mode}) sur {scope_label}...")
 
