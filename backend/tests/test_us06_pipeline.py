@@ -295,7 +295,7 @@ class _ScriptedRunner(SandboxRunner):
         from validation.sandbox_runner import InstallResult
         return InstallResult(success=True, deps_dir=deps_dir, message="simulé")
 
-    def run_pytest(self, workspace, deps_dir=None, targets=None, ignore=None):
+    def run_pytest(self, workspace, deps_dir=None, targets=None, ignore=None, timeout=None):
         if targets:   # test de repro : ROUGE avant patch, VERT après
             patched = "discount = 0.0" in (Path(workspace) / "pricing.py").read_text(encoding="utf-8")
             return TestRunResult(passed=int(patched), failed=int(not patched),

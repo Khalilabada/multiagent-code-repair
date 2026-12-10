@@ -229,11 +229,14 @@ class SandboxRunner:
         deps_dir: Optional[str] = None,
         targets: Optional[list[str]] = None,
         ignore: Optional[list[str]] = None,
+        timeout: Optional[int] = None,
     ) -> TestRunResult:
         """
         Lance pytest dans `workspace` (sur `targets` si fourni, sinon toute la suite,
         en excluant les fichiers `ignore`) et retourne un TestRunResult structuré.
+        `timeout` remplace SUITE_TIMEOUT pour cette exécution (sans jamais le dépasser).
         """
+        limit = min(timeout, self.suite_timeout) if timeout else self.suite_timeout
         ws = Path(workspace).resolve()
         junit_name = f".sandbox_junit_{uuid.uuid4().hex[:8]}.xml"
         junit_host = ws / junit_name
@@ -251,9 +254,9 @@ class SandboxRunner:
         start = time.time()
         if self.mode == "docker":
             self.ensure_ready()
-            exit_code, output, timed_out = self._run_docker(ws, deps_dir, pytest_args)
+            exit_code, output, timed_out = self._run_docker(ws, deps_dir, pytest_args, limit)
         else:
-            exit_code, output, timed_out = self._run_local(ws, deps_dir, pytest_args)
+            exit_code, output, timed_out = self._run_local(ws, deps_dir, pytest_args, limit)
         duration = time.time() - start
 
         result = self._parse_junit(junit_host)
@@ -281,7 +284,7 @@ class SandboxRunner:
             parts.append(deps_root)
         return sep.join(parts)
 
-    def _run_docker(self, ws: Path, deps_dir: Optional[str], pytest_args: list[str]):
+    def _run_docker(self, ws: Path, deps_dir: Optional[str], pytest_args: list[str], limit: int):
         name = f"mcr-test-{uuid.uuid4().hex[:8]}"
         cmd = [
             "docker", "run", "--rm", "--name", name,
@@ -302,15 +305,15 @@ class SandboxRunner:
         try:
             res = subprocess.run(
                 cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                text=True, encoding="utf-8", errors="replace", timeout=self.suite_timeout,
+                text=True, encoding="utf-8", errors="replace", timeout=limit,
             )
             return res.returncode, res.stdout, False
         except subprocess.TimeoutExpired as e:
             self._kill(name)
             out = e.stdout if isinstance(e.stdout, str) else ""
-            return -1, out + f"\n[TIMEOUT] Suite interrompue après {self.suite_timeout}s.", True
+            return -1, out + f"\n[TIMEOUT] Suite interrompue après {limit}s.", True
 
-    def _run_local(self, ws: Path, deps_dir: Optional[str], pytest_args: list[str]):
+    def _run_local(self, ws: Path, deps_dir: Optional[str], pytest_args: list[str], limit: int):
         args = [sys.executable, "-m", "pytest"]
         try:
             import pytest_timeout  # noqa: F401
@@ -324,12 +327,12 @@ class SandboxRunner:
             res = subprocess.run(
                 args + pytest_args, cwd=str(ws), env=env,
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                text=True, encoding="utf-8", errors="replace", timeout=self.suite_timeout,
+                text=True, encoding="utf-8", errors="replace", timeout=limit,
             )
             return res.returncode, res.stdout, False
         except subprocess.TimeoutExpired as e:
             out = e.stdout if isinstance(e.stdout, str) else ""
-            return -1, out + f"\n[TIMEOUT] Suite interrompue après {self.suite_timeout}s.", True
+            return -1, out + f"\n[TIMEOUT] Suite interrompue après {limit}s.", True
 
     @staticmethod
     def _kill(container_name: str) -> None:

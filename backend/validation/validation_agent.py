@@ -117,6 +117,11 @@ class ValidationAgent:
         finally:
             self.patcher.cleanup(iso)
 
+    @staticmethod
+    def suite_budget(baseline_seconds: float) -> int:
+        """5x la durée de la baseline + 60 s de marge (démarrage Docker), au moins 120 s."""
+        return max(120, int(baseline_seconds * 5) + 60)
+
     def release(self, baseline: Optional[TestBaseline]) -> None:
         """Supprime le dossier de dépendances partagé d'une baseline."""
         if baseline:
@@ -177,6 +182,9 @@ class ValidationAgent:
 
         has_repro = bool(patch.repro_test_code.strip() and patch.repro_test_file)
         iso = self.patcher.create_isolated_workspace(repo_path)
+        # Délai proportionnel à la baseline : un patch qui bloque (boucle infinie) est
+        # coupé vite au lieu d'attendre SUITE_TIMEOUT (600 s) pour une suite de 10 s.
+        budget = self.suite_budget(base_run.duration_seconds)
         try:
             # --- K3.3 (temps 1) : le test de repro doit être ROUGE sur le code d'origine ---
             repro_before = False
@@ -186,7 +194,7 @@ class ValidationAgent:
                 if repro_target is None:
                     has_repro = False
                 else:
-                    run_before = self.runner.run_pytest(iso, baseline.deps_dir, [repro_target])
+                    run_before = self.runner.run_pytest(iso, baseline.deps_dir, [repro_target], timeout=budget)
                     repro_before = run_before.all_passed
 
             # --- Application du patch dans la copie isolée ---
@@ -201,10 +209,10 @@ class ValidationAgent:
             repro_trace = ""
             repro_invalid = False
             if has_repro:
-                run_after = self.runner.run_pytest(iso, baseline.deps_dir, [repro_target])
+                run_after = self.runner.run_pytest(iso, baseline.deps_dir, [repro_target], timeout=budget)
                 if not run_after.all_passed and not run_after.timed_out:
                     # Relance de confirmation : un échec isolé peut venir d'un test instable
-                    run_after = self.runner.run_pytest(iso, baseline.deps_dir, [repro_target])
+                    run_after = self.runner.run_pytest(iso, baseline.deps_dir, [repro_target], timeout=budget)
                 repro_after = run_after.all_passed
                 repro_trace = run_after.output
                 # Erreur de collecte (import, syntaxe) et aucun test exécuté :
@@ -217,7 +225,8 @@ class ValidationAgent:
             # Le test de repro est exclu : s'il est défectueux (erreur d'import ou de
             # syntaxe), il ne doit pas casser la collecte et fausser la détection.
             after = self.runner.run_pytest(
-                iso, baseline.deps_dir, ignore=[repro_target] if repro_target else None
+                iso, baseline.deps_dir, ignore=[repro_target] if repro_target else None,
+                timeout=budget,
             )
             regressed = sorted(set(base_run.passed_tests) - set(after.passed_tests))
 
@@ -226,7 +235,8 @@ class ValidationAgent:
             flaky: list[str] = []
             if regressed and not after.timed_out:
                 rerun = self.runner.run_pytest(
-                    iso, baseline.deps_dir, ignore=[repro_target] if repro_target else None
+                    iso, baseline.deps_dir, ignore=[repro_target] if repro_target else None,
+                    timeout=budget,
                 )
                 if not rerun.timed_out:
                     confirmed = sorted(set(regressed) - set(rerun.passed_tests))
