@@ -1,4 +1,4 @@
-# 🤖 Multiagent Code Repair System
+# Multiagent Code Repair System
 
 **Système intelligent multi-agent de détection, d'analyse, de correction et de validation des défauts logiciels**
 
@@ -8,11 +8,11 @@
 | **Année** | 2026 – 2027 |
 | **Langages Supportés** | Python, JavaScript/TypeScript, Java, Go |
 | **Stack Principale** | FastAPI, React, Docker Sandboxes, ChromaDB, LangGraph |
-| **Statut** | 🚀 US01 Complète ✅ \| US02 Complète ✅ \| US03 Complète ✅ \| US04 en cours |
+| **Statut** | US01 à US07 implémentées \| US08 (orchestration) à venir |
 
 ---
 
-## 🎯 Description du Projet
+## Description du Projet
 
 Ce système automatise le cycle complet de correction des bugs logiciels sur n'importe quel dépôt GitHub compatible :
 
@@ -30,7 +30,7 @@ URL GitHub ──► Ingestion & Profilage ──► RAG Statique ──► Dét
 
 ---
 
-## 🏗️ Structure du Projet
+## Structure du Projet
 
 ```
 multiagent-code-repair/
@@ -78,7 +78,7 @@ multiagent-code-repair/
 
 ---
 
-## 🚀 Guide de Démarrage Rapide
+## Guide de Démarrage Rapide
 
 ### 1. Configurer l'environnement (`.env`)
 
@@ -92,7 +92,7 @@ cd backend
 copy .env.example .env
 ```
 
-> 💡 **Remarque importante :**
+> **Remarque importante :**
 > - Le fichier `.env` est strictement **ignoré par Git** pour protéger vos clés secrètes.
 > - Ouvrez `backend/.env` pour choisir votre fournisseur LLM : **Ollama** en local (gratuit par défaut) ou renseigner votre clé **OpenRouter** (`OPENROUTER_API_KEY`).
 
@@ -111,9 +111,10 @@ cd backend
 uvicorn main:app --reload --port 8000
 ```
 
-* 🌐 **API Home :** [http://localhost:8000](http://localhost:8000)
-* 📑 **Swagger API Docs :** [http://localhost:8000/docs](http://localhost:8000/docs)
-* 🩺 **Health Check :** [http://localhost:8000/health](http://localhost:8000/health)
+Accès aux services Backend :
+* **API Home :** [http://localhost:8000](http://localhost:8000)
+* **Swagger API Docs :** [http://localhost:8000/docs](http://localhost:8000/docs)
+* **Health Check :** [http://localhost:8000/health](http://localhost:8000/health)
 
 ---
 
@@ -127,34 +128,35 @@ cd frontend
 npm run dev
 ```
 
-* 🖥️ **Interface Web :** [http://localhost:5173](http://localhost:5173)
+Accès à l'application Web :
+* **Interface Web :** [http://localhost:5173](http://localhost:5173)
 
 ---
 
 ### 4. Exécuter les Pipelines de Tests des User Stories
 
-#### 🔹 Tester l'US01 (Ingestion & Profilage) :
+#### Tester l'US01 (Ingestion & Profilage) :
 ```powershell
 cd backend
 python tests/test_us01_pipeline.py
 ```
 > *(Clone, vérifie l'éligibilité, extrait les dépendances et profile la suite de tests du dépôt cible)*.
 
-#### 🔹 Tester l'US02 (RAG Statique & Recherche Vectorielle) :
+#### Tester l'US02 (RAG Statique & Recherche Vectorielle) :
 ```powershell
 cd backend
 python tests/test_us02_pipeline.py
 ```
 > *(Valide les contrats Pydantic, charge le corpus modulaire, indexe dans ChromaDB et teste la recherche sémantique multi-langages)*.
 
-#### 🔹 Tester l'US03 — Pipeline complet US01→US02→US03 (Détection) :
+#### Tester l'US03 — Pipeline complet US01→US02→US03 (Détection) :
 ```powershell
 cd backend
 python tests/test_us03_pipeline.py
 ```
 > *(11 tests : PreflightChecker, ProjectProfiler, RAG, StaticAnalyzer Ruff, LLMDetector failover, DefectFilter + intégration bout-en-bout)*.
 
-#### 🔹 Tester l'US03 avec de vrais dépôts GitHub :
+#### Tester l'US03 avec de vrais dépôts GitHub :
 ```powershell
 cd backend
 python tests/test_us03_pipeline.py --real-repos
@@ -163,7 +165,7 @@ python tests/test_us03_pipeline.py --real-repos
 
 ---
 
-## 🛠️ Stack Technique
+## Stack Technique
 
 | Rôle | Technologie |
 |---|---|
@@ -179,7 +181,23 @@ python tests/test_us03_pipeline.py --real-repos
 
 ---
 
-## 👥 Équipe Projet
+## Branches Git & Conventions
+
+* `main` : Code stable validé uniquement
+* `develop` : Développement quotidien
+
+### Format des commits
+```
+ID_TACHE: description courte en minuscules
+```
+*Exemples :*
+* `T0.3: definir les contrats de donnees pydantic`
+* `T3.1: configurer le backend fastapi`
+* `T3.2: initialiser l application react avec vite`
+
+---
+
+## Équipe Projet
 
 * **Azza Jaziri** — Ingestion & Profilage (US01), RAG Statique & Dynamique (US02), Agent de Détection
 * **Khalil Ben Abada** — Agent de Réparation, Agent de Validation (Docker), Orchestration, API & Frontend
