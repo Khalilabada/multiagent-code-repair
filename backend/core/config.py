@@ -22,6 +22,11 @@ class Settings(BaseSettings):
     CHROMA_STATIC_COLLECTION : str = "static_knowledge_base"
     CHROMA_DYNAMIC_COLLECTION: str = "dynamic_repair_memory"
 
+    # RAG dynamique (US07)
+    DYNAMIC_RAG_ENABLED     : bool  = True   # False pour l'étude d'ablation (F1.4)
+    DYNAMIC_RAG_TOP_K       : int   = 2      # expériences injectées dans le prompt de réparation
+    DYNAMIC_RAG_MAX_DISTANCE: float = 1.0    # distance L2 max (embeddings normalisés : 1.0 ~ similarité cosinus 0.5)
+
     # Sandbox & Tests (US06)
     INSTALL_TIMEOUT      : int = 300   # installation des dépendances du dépôt (s)
     TEST_TIMEOUT         : int = 30    # timeout strict PAR test (pytest-timeout)

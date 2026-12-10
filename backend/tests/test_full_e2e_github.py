@@ -22,7 +22,7 @@ from analyzer.repo_loader import RepoLoader
 from analyzer.project_profiler import ProjectProfiler
 from analyzer.static_analyzer import StaticAnalyzer
 from analyzer.llm_detector import LLMDetector
-from analyzer.defect_filter import DefectFilter
+from analyzer.defect_filter import DefectFilter, is_test_file
 from rag.corpus_loader import CorpusLoader
 from rag.retriever import StaticRAGRetriever
 from repair.defect_analyzer import DefectAnalyzer
@@ -30,6 +30,7 @@ from repair.patch_generator import PatchGenerator
 from repair.isolated_patcher import IsolatedPatcher
 from repair.patch_reviewer import PatchReviewer
 from validation.validation_agent import ValidationAgent
+from rag.dynamic_memory import DynamicRepairMemory
 
 SEP = "=" * 70
 SUB = "-" * 70
@@ -134,7 +135,15 @@ def run_full_pipeline(
         # A3.3 — Détection LLM + RAG (tout le repo si max_llm_files is None)
         detector = LLMDetector(retriever=retriever)
         mode = f"Cloud ({detector.model})" if detector.use_cloud else f"Ollama ({detector.model})"
-        target_files = profile.source_files if max_llm_files is None else profile.source_files[:max_llm_files]
+        # Fichiers de production uniquement (les tests jugent les patchs, on ne les répare pas).
+        # Priorité aux fichiers déjà signalés par le linter, puis aux plus gros (plus de code à auditer).
+        signal_count = {}
+        for c in static_candidates:
+            signal_count[c.file_path] = signal_count.get(c.file_path, 0) + 1
+        prod_files = [f for f in profile.source_files if not is_test_file(f)
+                      and (Path(local_path) / f).is_file() and (Path(local_path) / f).stat().st_size > 0]
+        prod_files.sort(key=lambda f: (-signal_count.get(f, 0), -(Path(local_path) / f).stat().st_size))
+        target_files = prod_files if max_llm_files is None else prod_files[:max_llm_files]
         scope_label = f"TOUS les {len(target_files)} fichier(s)" if max_llm_files is None else f"max {max_llm_files} fichier(s)"
         print(f" 🤖 [A3.3] Détection LLM ({mode}) sur {scope_label}...")
 
@@ -246,6 +255,8 @@ def run_full_pipeline(
                 print(f"\n {SUB}")
                 print(f"  🩹 {p.patch_id} -> {p.defect_id} ({p.file_path}) | Modèle: {p.model_used}")
                 print(f"  🎯 Stratégie : {p.strategy.value} | Syntaxe valide={p.is_syntax_valid}")
+                if p.experiences_used:
+                    print(f"  🧠 Guidé par : {', '.join(p.experiences_used)} (RAG dynamique)")
                 print(f"  🔍 Revue K2.4: {review.summary}")
                 if review.issues_found:
                     for issue in review.issues_found:
@@ -259,6 +270,7 @@ def run_full_pipeline(
         # US06 — VALIDATION PAR LES TESTS EN SANDBOX DOCKER
         # =====================================================================
         verdicts: dict[str, int] = {}
+        memorized = 0
         if approved_patches and validate:
             print(f"\n{SEP}")
             print(f" [US06] VALIDATION EN SANDBOX ({len(approved_patches)} patch(s) approuvé(s))")
@@ -291,6 +303,15 @@ def run_full_pipeline(
                         print(f"  🔻 Régressions : {', '.join(v.regressed_tests[:5])}")
                     if v.flaky_tests:
                         print(f"  🎲 Tests instables (ignorés) : {', '.join(v.flaky_tests[:5])}")
+
+                    # US07 (A4.2) : seule une correction certifiée devient une expérience
+                    if patch_gen.memory is not None:
+                        c = candidate_by_id[p.defect_id]
+                        a = next(x for x in analyses if x.defect_id == p.defect_id)
+                        exp, msg = patch_gen.memory.record(c, a, p, v, repo_url=repo_url)
+                        if exp:
+                            memorized += 1
+                        print(f"  🧠 RAG dynamique : {msg}")
             finally:
                 validator.release(baseline)
         elif approved_patches:
@@ -300,7 +321,7 @@ def run_full_pipeline(
         # RÉCAPITULATIF FINAL
         # =====================================================================
         print(f"\n{SEP}")
-        print(" ✅ PIPELINE COMPLET US01 -> US02 -> US03 -> US04 -> US05 -> US06 TERMINÉ")
+        print(" ✅ PIPELINE COMPLET US01 -> US07 TERMINÉ")
         print(SEP)
         print(f"  Dépôt analysé    : {repo_url}")
         print(f"  Langage / Docker : {profile.detected_language} / {profile.docker_image}")
@@ -310,6 +331,10 @@ def run_full_pipeline(
         print(f"  Patchs générés   : {len(patches)} | Approuvés={approved_count} | Appliqués={applied_count}")
         if verdicts:
             print(f"  Validation US06  : " + " | ".join(f"{k}={n}" for k, n in sorted(verdicts.items())))
+        if patch_gen is not None and patch_gen.memory is not None:
+            used = sum(1 for p in patches if p.experiences_used)
+            print(f"  RAG dynamique    : {used} patch(s) guidé(s) par une expérience | "
+                  f"{memorized} nouvelle(s) mémorisée(s) | mémoire={patch_gen.memory.count()}")
         print(f"{SEP}\n")
 
     finally:

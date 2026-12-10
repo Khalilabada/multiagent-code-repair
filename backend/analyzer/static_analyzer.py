@@ -69,12 +69,13 @@ class StaticAnalyzer:
     # =========================================================================
     def _analyze_python_ruff(self, path: Path) -> list[DefectCandidate]:
         """Exécute Ruff en sortie JSON et transforme les résultats en DefectCandidate."""
-        if not shutil.which("ruff"):
+        ruff_cmd = self._ruff_command()
+        if ruff_cmd is None:
             print("⚠️ Ruff n'est pas installé dans l'environnement. Lancez : pip install ruff")
             return []
 
         cmd = [
-            "ruff", "check",
+            *ruff_cmd, "check",
             "--output-format=json",
             "--select=E,F,B,SIM,S",
             str(path),
@@ -275,6 +276,24 @@ class StaticAnalyzer:
             if candidate in self.rule_type_map and (candidate == prefix or rule[length:].isdigit()):
                 return self.rule_type_map[candidate]
         return DefectType.STYLE_VIOLATION
+
+    @staticmethod
+    def _ruff_command() -> "list[str] | None":
+        """
+        Commande Ruff utilisable : d'abord via l'interpréteur courant (fonctionne même
+        si le venv n'est pas activé, cas où 'ruff' n'est pas dans le PATH), sinon le PATH.
+        """
+        try:
+            probe = subprocess.run(
+                [sys.executable, "-m", "ruff", "--version"],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30,
+            )
+            if probe.returncode == 0:
+                return [sys.executable, "-m", "ruff"]
+        except (OSError, subprocess.SubprocessError):
+            pass
+        exe = shutil.which("ruff")
+        return [exe] if exe else None
 
     @staticmethod
     def _ruff_prefix(rule: str) -> str:
