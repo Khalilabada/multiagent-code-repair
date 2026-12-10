@@ -70,6 +70,7 @@ class LLMDetector:
             file_path=file_path,
             language=language,
             rag_context=rag_context,
+            code=code,
         )
 
     def _build_detection_prompt(
@@ -81,11 +82,16 @@ class LLMDetector:
         rag_context: str,
     ) -> str:
         if static_signals:
-            signals_summary = "Signaux détectés par l'analyseur statique préliminaire :\n"
+            signals_summary = (
+                "DÉJÀ SIGNALÉS par le linter (inutile de les répéter, sauf pour corriger leur type) :\n"
+            )
             for s in static_signals:
                 signals_summary += f"- Ligne {s.line_start}: [{s.linter_rule}] {s.description}\n"
         else:
             signals_summary = "Aucun signal statique préliminaire."
+
+        # Lignes numérotées : le LLM ne compte plus les lignes lui-même (source d'erreurs ±1)
+        numbered = "\n".join(f"{i:>4} | {line}" for i, line in enumerate(code.splitlines(), start=1))
 
         return f"""Tu es un expert mondial en ingénierie logicielle et détection de défauts (APR).
 Analyse le code suivant pour identifier les anomalies logiques, de sécurité ou d'exécution.
@@ -98,10 +104,18 @@ CONNAISSANCES DE RÉFÉRENCE (RAG) :
 
 {signals_summary}
 
-CODE SOURCE :
+CODE SOURCE (chaque ligne est préfixée de son numéro et de " | ", qui ne font PAS partie du code) :
 ```
-{code}
+{numbered}
 ```
+
+MISSION : trouve surtout ce qu'un linter NE VOIT PAS, en suivant chaque chemin d'exécution :
+- variable utilisée sans être initialisée sur une branche (if/elif sans else, boucle vide) ;
+- erreurs de bornes (range(len(x) - 1), <= au lieu de <), division par zéro ou liste vide ;
+- None non géré, mauvaise condition, résultat incorrect pour une entrée valide ;
+- ressources non fermées, failles de sécurité (eval, injection, secrets en dur).
+Ne signale que des défauts AVÉRÉS, avec le numéro de ligne exact indiqué à gauche.
+"code_snippet" = la ligne fautive SANS son numéro.
 
 INSTRUCTIONS :
 Réponds UNIQUEMENT avec un tableau JSON valide (sans aucun texte d'accompagnement) :
@@ -131,8 +145,10 @@ Si aucun défaut avéré n'est présent, réponds : [].
         file_path: str,
         language: str,
         rag_context: str,
+        code: str = "",
     ) -> list[DefectCandidate]:
         candidates: list[DefectCandidate] = []
+        code_lines = code.splitlines()
         try:
             match = re.search(r"\[.*\]", raw_response, re.DOTALL)
             if not match:
@@ -142,6 +158,15 @@ Si aucun défaut avéré n'est présent, réponds : [].
             valid_types = {e.value for e in DefectType}
 
             for idx, item in enumerate(items, start=1):
+                if not isinstance(item, dict):
+                    continue
+                snippet = str(item.get("code_snippet") or "N/A")
+                line_start = max(1, int(item.get("line_start", 1)))
+                line_end = max(line_start, int(item.get("line_end", line_start)))
+                # Recaler la ligne sur l'extrait réel si le LLM s'est trompé de quelques lignes
+                fixed = self._snap_line(code_lines, snippet, line_start)
+                if fixed is not None and fixed != line_start:
+                    line_end, line_start = fixed + (line_end - line_start), fixed
                 raw_type = item.get("defect_type", "LOGIC_ERROR")
                 d_type = DefectType(raw_type) if raw_type in valid_types else DefectType.LOGIC_ERROR
 
@@ -150,9 +175,9 @@ Si aucun défaut avéré n'est présent, réponds : [].
                         id=f"DEF-LLM-{idx:03d}",
                         language=language,
                         file_path=file_path,
-                        line_start=max(1, int(item.get("line_start", 1))),
-                        line_end=max(1, int(item.get("line_end", item.get("line_start", 1)))),
-                        code_snippet=item.get("code_snippet", "N/A"),
+                        line_start=line_start,
+                        line_end=line_end,
+                        code_snippet=snippet,
                         defect_type=d_type,
                         linter_rule="LLM_DETECT",
                         description=item.get("description", "Anomalie logique détectée par LLM"),
@@ -166,3 +191,14 @@ Si aucun défaut avéré n'est présent, réponds : [].
             pass
 
         return candidates
+
+    @staticmethod
+    def _snap_line(code_lines: list[str], snippet: str, hint: int, radius: int = 5) -> Optional[int]:
+        """Ligne (1-indexée) la plus proche de `hint` dont le contenu correspond à la 1re ligne de l'extrait."""
+        first = next((l.strip() for l in snippet.splitlines() if l.strip()), "")
+        first = re.sub(r"^\d+\s*\|\s?", "", first)  # numéro recopié par erreur
+        if not first or first == "N/A" or not code_lines:
+            return None
+        matches = [i for i, l in enumerate(code_lines, start=1) if l.strip() == first]
+        close = [i for i in matches if abs(i - hint) <= radius]
+        return min(close, key=lambda i: abs(i - hint)) if close else None
