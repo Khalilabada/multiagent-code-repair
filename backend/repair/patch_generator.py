@@ -242,7 +242,7 @@ EXTRAIT DU FICHIER (lignes {win_start} à {win_end}) :
 RÈGLES STRICTES :
 1. "search_block" doit correspondre EXACTEMENT (caractère pour caractère, indentation incluse) à un bloc présent dans l'extrait ci-dessus.
 2. "replace_block" doit corriger uniquement le bug sans modifier le reste du fichier.
-3. Fournis aussi un petit test unitaire de reproduction ("repro_test_code").
+3. "repro_test_code" : {self._repro_test_rule(candidate)}
 
 Réponds UNIQUEMENT avec ce JSON valide :
 {{
@@ -399,6 +399,30 @@ Réponds UNIQUEMENT avec ce JSON valide :
                 return False
         # Pour JS/Java/Go : non vide et accolades équilibrées en pré-vérification
         return bool(code.strip()) and code.count("{") == code.count("}")
+
+    @staticmethod
+    def _python_module_path(file_path: str) -> str:
+        """'src/shop/pricing.py' -> 'shop.pricing' (le sandbox met /sandbox et /sandbox/src dans PYTHONPATH)."""
+        parts = list(Path(file_path.replace("\\", "/")).with_suffix("").parts)
+        if parts and parts[0] == "src" and len(parts) > 1:
+            parts = parts[1:]
+        if parts and parts[-1] == "__init__":
+            parts = parts[:-1]
+        return ".".join(parts)
+
+    def _repro_test_rule(self, candidate: DefectCandidate) -> str:
+        """Consigne du test de reproduction : il doit ÉCHOUER avant le patch et PASSER après (US06)."""
+        if candidate.language.lower() != "python":
+            return ("test unitaire qui ÉCHOUE sur le code actuel et PASSE avec ton correctif.")
+        module = self._python_module_path(candidate.file_path)
+        return (
+            "test pytest autonome qui ÉCHOUE sur le code actuel et PASSE avec ton correctif "
+            "(il sera exécuté AVANT puis APRÈS le patch, depuis la racine du dépôt).\n"
+            f"   - Importe le code testé ainsi : from {module} import <nom>\n"
+            "   - Appelle le vrai code (aucun mock de la fonction corrigée) et vérifie le comportement "
+            "attendu par une assertion précise (valeur, exception levée, état après plusieurs appels...).\n"
+            "   - Si le défaut n'a aucun effet observable à l'exécution (pur style/qualité), renvoie \"\"."
+        )
 
     def _default_repro_test_path(self, file_path: str, language: str) -> str:
         stem = Path(file_path).stem
