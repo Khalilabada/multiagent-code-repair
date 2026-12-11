@@ -53,7 +53,7 @@ class PatchGenerator:
         use_dynamic_rag: Optional[bool] = None,
     ):
         self.retriever = retriever or StaticRAGRetriever()
-        self.router = router or LLMRouter()
+        self.router = router or LLMRouter(task="patch")
         # RAG dynamique (US07) : désactivable pour l'étude d'ablation (F1.4)
         enabled = settings.DYNAMIC_RAG_ENABLED if use_dynamic_rag is None else use_dynamic_rag
         self.memory: Optional[DynamicRepairMemory] = None
