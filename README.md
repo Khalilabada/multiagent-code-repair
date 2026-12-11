@@ -116,6 +116,19 @@ Accès aux services Backend :
 * **Swagger API Docs :** [http://localhost:8000/docs](http://localhost:8000/docs)
 * **Health Check :** [http://localhost:8000/health](http://localhost:8000/health)
 
+Endpoints principaux :
+
+| Méthode | Route | Rôle |
+|---|---|---|
+| POST | `/analyze` | Lance une analyse (`repo_url` https GitHub/GitLab) et retourne un `job_id` |
+| GET | `/status/{job_id}` | Étape courante et progression |
+| GET | `/events/{job_id}` | Progression en direct (Server-Sent Events) |
+| GET | `/results/{job_id}` | Rapport final structuré (défauts, patchs, validation) |
+| GET | `/results/{job_id}/report.json` ou `report.md` | Rapport téléchargeable |
+
+Une seule analyse tourne à la fois (`API_MAX_CONCURRENT_JOBS`) ; les suivantes sont mises en file d'attente. Si le port 8000
+est déjà pris, lancer l'API sur un autre port et démarrer le front avec `VITE_API_TARGET=http://127.0.0.1:<port>`.
+
 ---
 
 ### 3. Démarrer le Frontend (React + Vite)
@@ -130,6 +143,10 @@ npm run dev
 
 Accès à l'application Web :
 * **Interface Web :** [http://localhost:5173](http://localhost:5173)
+
+Le front appelle `/api/*`, que Vite redirige vers FastAPI. Écrans : saisie de l'URL, suivi en direct des agents, tableau de
+bord des défauts (diff coloré avant/après, logs de tests, décision de validation) et export du rapport (JSON, Markdown, PDF via
+l'impression du navigateur). Vérification : `npm run lint` puis `npm run build`.
 
 ---
 

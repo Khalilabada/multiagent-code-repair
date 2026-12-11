@@ -141,8 +141,12 @@ def test_t31_api():
     check([e["stage"] for e in events] == ["STARTING", "INGESTION", "DETECTION", "REPAIR", "DONE"],
           "tous les événements de progression diffusés dans l'ordre")
     check("event: end" in body, "événement final 'end' envoyé")
-    _, part = stream_text(client, f"/events/{jid}?last_event_id=4")
+    _, part = stream_text(client, f"/events/{jid}?last_event_id=3")
     check('"stage": "REPAIR"' not in part and '"stage": "DONE"' in part, "reprise du flux après last_event_id")
+    with client.stream("GET", f"/events/{jid}", headers={"Last-Event-ID": "3"}) as resp:
+        part = "".join(resp.iter_text())
+    check('"stage": "DONE"' in part and '"stage": "REPAIR"' not in part,
+          "reprise automatique du navigateur (en-tête Last-Event-ID : dernier événement reçu)")
 
     # --- rapports exportables (T3.4) ---
     md = client.get(f"/results/{jid}/report.md")

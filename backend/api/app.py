@@ -17,7 +17,7 @@ import time
 from typing import Optional
 from urllib.parse import urlparse
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field, field_validator
@@ -120,11 +120,14 @@ def create_app(manager: Optional[JobManager] = None) -> FastAPI:
         return get_job(job_id).summary()
 
     @app.get("/events/{job_id}")
-    def events(job_id: str, last_event_id: int = 0):
+    def events(job_id: str, last_event_id: int = -1,
+               header_last_id: Optional[str] = Header(None, alias="Last-Event-ID")):
         job = get_job(job_id)
+        # Le navigateur renvoie Last-Event-ID tout seul apres une coupure : on reprend apres cet evenement
+        start = int(header_last_id) + 1 if header_last_id and header_last_id.isdigit() else last_event_id + 1
 
         def stream():
-            seq = max(0, last_event_id)
+            seq = max(0, start)
             idle = 0.0
             while True:
                 batch = job.events_since(seq)
