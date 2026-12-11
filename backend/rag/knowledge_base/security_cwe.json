@@ -1,0 +1,22 @@
+[
+  {
+    "doc_id": "KB-SEC-001",
+    "language": "universal",
+    "defect_type": "SECURITY",
+    "linter_rule": "CWE-89",
+    "title": "Concaténation brute dans une requête SQL (SQL Injection)",
+    "cause": "Interpolation directe de chaînes d'entrée utilisateur non vérifiées dans une requête SQL.",
+    "symptoms": ["Extraction non autorisée de données", "Contournement d'authentification"],
+    "fix_rule": "Employer des requêtes préparées avec paramètres typés (Prepared Statements / ORM).",
+    "examples": [
+      {
+        "description": "Recherche par nom d'utilisateur",
+        "buggy_code": "query = f\"SELECT * FROM users WHERE name = '{user_input}'\"",
+        "fixed_code": "query = \"SELECT * FROM users WHERE name = %s\"\ncursor.execute(query, (user_input,))",
+        "explanation": "Séparation stricte de la logique SQL et des données transmises."
+      }
+    ],
+    "source": "MITRE CWE-89 / OWASP Top 10 A03:2021",
+    "tags": ["security", "sql-injection", "cwe-89", "owasp"]
+  }
+]

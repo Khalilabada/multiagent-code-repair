@@ -17,20 +17,60 @@ class Settings(BaseSettings):
     OPENROUTER_BASE_URL: str = "https://openrouter.ai/api/v1"
     OPENROUTER_MODEL   : str = "nom du model"  # Remplacez par le nom du modèle que vous souhaitez utiliser 
 
+    # Fournisseurs gratuits préconfigurés : renseigner uniquement la clé pour activer.
+    # Ordre d'essai : Gemini, Groq (2 modèles), Mistral, NVIDIA, OpenRouter (:free).
+    GEMINI_API_KEY : str = ""
+    GEMINI_MODEL   : str = "gemini-3.5-flash-lite"
+    GEMINI_MODEL2  : str = "gemini-3-flash-preview"   # quota distinct du premier
+    GROQ_API_KEY   : str = ""
+    GROQ_MODEL     : str = "openai/gpt-oss-120b"
+    GROQ_MODEL2    : str = "qwen/qwen3.8-27b"   # quota Groq distinct (limites par modèle)
+    MISTRAL_API_KEY: str = ""
+    MISTRAL_MODEL  : str = "mistral-small-latest"
+    NVIDIA_API_KEY : str = ""
+    NVIDIA_MODEL   : str = "meta/llama-3.3-70b-instruct"
+    OPENROUTER_FREE_API_KEY: str = ""
+    OPENROUTER_FREE_MODEL  : str = ""   # obligatoire : un modèle dont le nom finit par :free
+
+    # Fournisseurs cloud de secours (API compatibles OpenAI), essayés dans l'ordre
+    # si le principal est épuisé (quota / 429). Laisser la clé vide pour désactiver.
+    CLOUD2_API_KEY : str = ""
+    CLOUD2_BASE_URL: str = ""
+    CLOUD2_MODEL   : str = ""
+    CLOUD3_API_KEY : str = ""
+    CLOUD3_BASE_URL: str = ""
+    CLOUD3_MODEL   : str = ""
+    CLOUD_COOLDOWN : int = 60   # secondes pendant lesquelles un fournisseur épuisé est évité
+
     # ChromaDB
     CHROMA_PERSIST_DIR       : str = ".chroma"
     CHROMA_STATIC_COLLECTION : str = "static_knowledge_base"
     CHROMA_DYNAMIC_COLLECTION: str = "dynamic_repair_memory"
 
-    # Sandbox & Tests
-    INSTALL_TIMEOUT      : int = 60
-    TEST_TIMEOUT         : int = 30
-    MAX_REPAIR_ITERATIONS: int = 3
+    # RAG dynamique (US07)
+    DYNAMIC_RAG_ENABLED     : bool  = True   # False pour l'étude d'ablation (F1.4)
+    DYNAMIC_RAG_TOP_K       : int   = 2      # expériences injectées dans le prompt de réparation
+    DYNAMIC_RAG_MAX_DISTANCE: float = 1.0    # distance L2 max (embeddings normalisés : 1.0 ~ similarité cosinus 0.5)
+
+    # Sandbox & Tests (US06)
+    INSTALL_TIMEOUT      : int = 300   # installation des dépendances du dépôt (s)
+    TEST_TIMEOUT         : int = 30    # timeout strict PAR test (pytest-timeout)
+    SUITE_TIMEOUT        : int = 600   # timeout global d'une exécution pytest (s)
+    MAX_REPAIR_ITERATIONS: int = 3     # boucle Analysis/Repair/Validation par défaut (Anti-Piège 4)
+    SANDBOX_MODE         : str = "docker"   # docker (isolé, CdC §12) | local (dev uniquement)
+    SANDBOX_MEMORY       : str = "1g"
+    SANDBOX_CPUS         : str = "1"
+
+    # Orchestration (US08)
+    PIPELINE_TIMEOUT: int = 3600   # budget global d'une exécution (s) ; au-delà, défauts restants SKIPPED
+    MAX_DEFECTS     : int = 10     # défauts traités par exécution (les plus prioritaires) ; 0 = tous
+    MAX_LLM_FILES   : int = 0      # fichiers envoyés au détecteur LLM ; 0 = tous
 
     # Dossiers temporaires
     WORKSPACE_DIR: str = "workspace_temp"
 
     class Config:
         env_file = ".env"
+        extra = "ignore"   # une variable inconnue dans .env ne doit pas faire planter l'application
 
 settings = Settings()

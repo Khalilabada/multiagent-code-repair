@@ -1,0 +1,22 @@
+[
+  {
+    "doc_id": "KB-GO-001",
+    "language": "go",
+    "defect_type": "LOGIC_ERROR",
+    "linter_rule": "errcheck",
+    "title": "Omission du contrôle de la valeur d'erreur retournée",
+    "cause": "En Go, les erreurs sont explicites ; ignorer une erreur masque les défaillances réelles.",
+    "symptoms": ["Panique tardive sur pointeur nil", "Corruption silencieuse de données"],
+    "fix_rule": "Vérifier obligatoirement 'if err != nil' et agir en conséquence.",
+    "examples": [
+      {
+        "description": "Ouverture d'un fichier",
+        "buggy_code": "f, _ := os.Open(\"conf.json\")\ndefer f.Close()",
+        "fixed_code": "f, err := os.Open(\"conf.json\")\nif err != nil {\n    return fmt.Errorf(\"impossible d'ouvrir conf.json: %w\", err)\n}\ndefer f.Close()",
+        "explanation": "Intercepte l'erreur avant de tenter d'invoquer Close() sur un f potentiellement nil."
+      }
+    ],
+    "source": "Golangci-lint errcheck / Effective Go",
+    "tags": ["go", "golang", "errcheck", "error-handling"]
+  }
+]

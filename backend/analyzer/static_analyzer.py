@@ -1,0 +1,314 @@
+import sys
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+# Ajouter backend au path pour importer core
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from core.schemas import DefectCandidate, DefectType, DetectionSource
+
+
+class StaticAnalyzer:
+    """
+    Exécute et extrait les défauts logiciels via analyseurs statiques.
+    """
+
+    def __init__(self):
+        # Mappage des règles de linter vers DefectType
+        self.rule_type_map = {
+            # Python (Ruff / Flake8 / Bandit)
+            "B006": DefectType.LOGIC_ERROR,      # Mutable default argument
+            "B": DefectType.LOGIC_ERROR,         # Bugbear logic issues
+            "F821": DefectType.RUNTIME_ERROR,    # Undefined name
+            "F401": DefectType.STYLE_VIOLATION,  # Unused import
+            "F841": DefectType.STYLE_VIOLATION,  # Unused local variable
+            "F": DefectType.RUNTIME_ERROR,       # Pyflakes runtime/syntax
+            "SIM115": DefectType.RESOURCE_LEAK,  # Unclosed file
+            "SIM": DefectType.STYLE_VIOLATION,   # Simplifications (pas des bugs)
+            "S101": DefectType.STYLE_VIOLATION,  # assert (normal dans les tests)
+            "S": DefectType.SECURITY,            # Bandit security flaws
+            "E": DefectType.STYLE_VIOLATION,     # PEP 8 errors
+            "W": DefectType.STYLE_VIOLATION,     # PEP 8 warnings
+
+            # JavaScript (ESLint)
+            "eqeqeq": DefectType.TYPE_ERROR,
+            "no-undef": DefectType.RUNTIME_ERROR,
+            "no-unused-vars": DefectType.STYLE_VIOLATION,
+
+            # Java & Go
+            "NullPointerException": DefectType.RUNTIME_ERROR,
+            "errcheck": DefectType.LOGIC_ERROR,
+            "govet": DefectType.LOGIC_ERROR,
+            "staticcheck": DefectType.LOGIC_ERROR,
+            "gosec": DefectType.SECURITY,
+        }
+
+    def analyze(self, repo_path: str, language: str = "python") -> list[DefectCandidate]:
+        """
+        Lance l'analyse statique sur le dépôt et retourne les DefectCandidate identifiés.
+        """
+        path = Path(repo_path).resolve()
+        lang = language.lower()
+
+        if lang == "python":
+            return self._analyze_python_ruff(path)
+        elif lang == "javascript":
+            return self._analyze_javascript_eslint(path)
+        elif lang == "java":
+            return self._analyze_java_checkstyle(path)
+        elif lang == "go":
+            return self._analyze_go_golangci(path)
+        else:
+            print(f"⚠️ Langage '{language}' non supporté par l'analyseur statique.")
+            return []
+
+    # =========================================================================
+    # LINTER PYTHON : RUFF
+    # =========================================================================
+    def _analyze_python_ruff(self, path: Path) -> list[DefectCandidate]:
+        """Exécute Ruff en sortie JSON et transforme les résultats en DefectCandidate."""
+        ruff_cmd = self._ruff_command()
+        if ruff_cmd is None:
+            print("⚠️ Ruff n'est pas installé dans l'environnement. Lancez : pip install ruff")
+            return []
+
+        cmd = [
+            *ruff_cmd, "check",
+            "--output-format=json",
+            "--select=E,F,B,SIM,S",
+            str(path),
+        ]
+
+        try:
+            res = subprocess.run(
+                cmd,
+                cwd=str(path),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="ignore",
+                timeout=60,
+            )
+
+            raw_json = res.stdout.strip()
+            if not raw_json:
+                return []
+
+            issues = json.loads(raw_json)
+            candidates = []
+
+            for idx, issue in enumerate(issues, start=1):
+                rule_code = issue.get("code", "UNKNOWN")
+                file_abs = Path(issue.get("filename", ""))
+                try:
+                    file_rel = str(file_abs.relative_to(path))
+                except Exception:
+                    file_rel = file_abs.name
+
+                loc = issue.get("location", {})
+                end_loc = issue.get("end_location", {})
+                line_start = loc.get("row", 1)
+                line_end = end_loc.get("row", line_start)
+
+                snippet = self._extract_snippet(file_abs, line_start, line_end)
+                defect_type = self._map_rule_to_type(rule_code)
+                confidence = self._compute_confidence(rule_code)
+
+                candidates.append(
+                    DefectCandidate(
+                        id=f"DEF-PY-{idx:03d}",
+                        language="python",
+                        file_path=file_rel,
+                        line_start=line_start,
+                        line_end=line_end,
+                        code_snippet=snippet,
+                        defect_type=defect_type,
+                        linter_rule=rule_code,
+                        description=issue.get("message", "Anomalie détectée par linter"),
+                        evidence=f"Ruff [{rule_code}] ligne {line_start}: {issue.get('message')}",
+                        confidence=confidence,
+                        detection_source=DetectionSource.LINTER,
+                    )
+                )
+
+            return candidates
+
+        except Exception as e:
+            print(f"❌ Erreur lors de l'exécution de Ruff : {e}")
+            return []
+
+    # =========================================================================
+    # LINTER JAVASCRIPT : ESLINT
+    # =========================================================================
+    def _analyze_javascript_eslint(self, path: Path) -> list[DefectCandidate]:
+        """Exécute ESLint en sortie JSON si npx/eslint est disponible."""
+        if not shutil.which("npx"):
+            return []
+        try:
+            res = subprocess.run(
+                ["npx", "--no-install", "eslint", ".", "--format", "json"],
+                cwd=str(path),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="ignore",
+                timeout=60,
+            )
+            if not res.stdout.strip():
+                return []
+
+            files_report = json.loads(res.stdout)
+            candidates: list[DefectCandidate] = []
+            idx = 1
+            for file_entry in files_report:
+                file_abs = Path(file_entry.get("filePath", ""))
+                try:
+                    file_rel = str(file_abs.relative_to(path))
+                except Exception:
+                    file_rel = file_abs.name
+
+                for msg in file_entry.get("messages", []):
+                    rule = msg.get("ruleId") or "eslint"
+                    line = max(1, int(msg.get("line", 1)))
+                    end_line = max(line, int(msg.get("endLine", line)))
+                    candidates.append(
+                        DefectCandidate(
+                            id=f"DEF-JS-{idx:03d}",
+                            language="javascript",
+                            file_path=file_rel,
+                            line_start=line,
+                            line_end=end_line,
+                            code_snippet=self._extract_snippet(file_abs, line, end_line),
+                            defect_type=self._map_rule_to_type(rule),
+                            linter_rule=rule,
+                            description=msg.get("message", "Anomalie ESLint"),
+                            evidence=f"ESLint [{rule}] ligne {line}: {msg.get('message')}",
+                            confidence=0.90 if msg.get("severity") == 2 else 0.70,
+                            detection_source=DetectionSource.LINTER,
+                        )
+                    )
+                    idx += 1
+            return candidates
+        except Exception:
+            return []
+
+    # =========================================================================
+    # LINTER JAVA & GO
+    # =========================================================================
+    def _analyze_java_checkstyle(self, path: Path) -> list[DefectCandidate]:
+        """Support prêt pour Checkstyle / SpotBugs dans le sandbox Java."""
+        return []
+
+    def _analyze_go_golangci(self, path: Path) -> list[DefectCandidate]:
+        """Exécute golangci-lint (JSON) si installé dans l'environnement."""
+        if not shutil.which("golangci-lint"):
+            return []
+        try:
+            res = subprocess.run(
+                ["golangci-lint", "run", "--out-format", "json"],
+                cwd=str(path),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="ignore",
+                timeout=60,
+            )
+            if not res.stdout.strip():
+                return []
+
+            data = json.loads(res.stdout)
+            candidates: list[DefectCandidate] = []
+            for idx, issue in enumerate(data.get("Issues", []), start=1):
+                pos = issue.get("Pos", {})
+                file_rel = pos.get("Filename", "unknown.go")
+                line = max(1, int(pos.get("Line", 1)))
+                linter = issue.get("FromLinter", "golangci-lint")
+                candidates.append(
+                    DefectCandidate(
+                        id=f"DEF-GO-{idx:03d}",
+                        language="go",
+                        file_path=file_rel,
+                        line_start=line,
+                        line_end=line,
+                        code_snippet=self._extract_snippet(path / file_rel, line, line),
+                        defect_type=self._map_rule_to_type(linter),
+                        linter_rule=linter,
+                        description=issue.get("Text", "Anomalie Go"),
+                        evidence=f"golangci-lint [{linter}] ligne {line}: {issue.get('Text')}",
+                        confidence=0.90,
+                        detection_source=DetectionSource.LINTER,
+                    )
+                )
+            return candidates
+        except Exception:
+            return []
+
+    # =========================================================================
+    # UTILITAIRES D'EXTRACTION ET DE MAPPAGE
+    # =========================================================================
+    def _extract_snippet(self, file_path: Path, start: int, end: int) -> str:
+        """Lit les lignes de code affectées avec une marge de contexte."""
+        if not file_path.exists() or not file_path.is_file():
+            return "N/A"
+        try:
+            lines = file_path.read_text(encoding="utf-8", errors="ignore").splitlines()
+            s_idx = max(0, start - 1)
+            e_idx = min(len(lines), end)
+            selected = lines[s_idx:e_idx]
+            return "\n".join(selected) if selected else "N/A"
+        except Exception:
+            return "N/A"
+
+    def _map_rule_to_type(self, rule: str) -> DefectType:
+        """Associe une règle de linter à un type de défaut normalisé."""
+        if rule in self.rule_type_map:
+            return self.rule_type_map[rule]
+        # Préfixe le plus long d'abord, et uniquement si la suite est numérique :
+        # "S" doit capturer "S608" mais jamais "SIM102".
+        prefix = self._ruff_prefix(rule)
+        for length in range(len(rule), 0, -1):
+            candidate = rule[:length]
+            if candidate in self.rule_type_map and (candidate == prefix or rule[length:].isdigit()):
+                return self.rule_type_map[candidate]
+        return DefectType.STYLE_VIOLATION
+
+    @staticmethod
+    def _ruff_command() -> "list[str] | None":
+        """
+        Commande Ruff utilisable : d'abord via l'interpréteur courant (fonctionne même
+        si le venv n'est pas activé, cas où 'ruff' n'est pas dans le PATH), sinon le PATH.
+        """
+        try:
+            probe = subprocess.run(
+                [sys.executable, "-m", "ruff", "--version"],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30,
+            )
+            if probe.returncode == 0:
+                return [sys.executable, "-m", "ruff"]
+        except (OSError, subprocess.SubprocessError):
+            pass
+        exe = shutil.which("ruff")
+        return [exe] if exe else None
+
+    @staticmethod
+    def _ruff_prefix(rule: str) -> str:
+        """Partie alphabétique d'un code Ruff (ex: 'SIM102' -> 'SIM', 'S608' -> 'S')."""
+        i = 0
+        while i < len(rule) and rule[i].isalpha():
+            i += 1
+        return rule[:i] if i < len(rule) and rule[i:].isdigit() else ""
+
+    def _compute_confidence(self, rule: str) -> float:
+        """Calcule la confiance : très élevée pour erreurs de runtime/logique/sécurité."""
+        if rule in ("SIM115",):
+            return 0.95
+        if self._map_rule_to_type(rule) == DefectType.STYLE_VIOLATION:
+            return 0.70
+        if self._ruff_prefix(rule) in ("F", "B", "S"):
+            return 0.95
+        return 0.85

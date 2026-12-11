@@ -1,0 +1,452 @@
+"""
+backend/repair/patch_generator.py
+Tâche K2.2 (US05) : Génération de patchs minimaux (Search/Replace + Diff unifié)
+et de tests unitaires de reproduction (TDD) via LLMRouter + RAG.
+US07 (A4.3) : le prompt est enrichi par les corrections déjà validées (RAG dynamique).
+Responsable : Khalil Ben Abada
+"""
+
+import ast
+import difflib
+import json
+import re
+import sys
+from pathlib import Path
+from typing import Optional
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from core.schemas import (
+    DefectAnalysis,
+    DefectCandidate,
+    DefectType,
+    RepairPatch,
+    RepairStrategy,
+)
+from core.config import settings
+from llm.llm_router import LLMRouter
+from rag.dynamic_memory import DynamicRepairMemory
+from rag.retriever import StaticRAGRetriever
+
+
+DEFAULT_STRATEGY_BY_TYPE: dict[DefectType, RepairStrategy] = {
+    DefectType.SECURITY:        RepairStrategy.SECURITY_HARDENING,
+    DefectType.RESOURCE_LEAK:   RepairStrategy.RESOURCE_CONTEXT,
+    DefectType.RUNTIME_ERROR:   RepairStrategy.GUARD_CONDITION,
+    DefectType.LOGIC_ERROR:     RepairStrategy.MINIMAL_REPLACE,
+    DefectType.TYPE_ERROR:      RepairStrategy.GUARD_CONDITION,
+    DefectType.STYLE_VIOLATION: RepairStrategy.MINIMAL_REPLACE,
+}
+
+
+class PatchGenerator:
+    """
+    Génère un RepairPatch minimal et ciblé à partir d'un DefectCandidate
+    et de son DefectAnalysis (US04), enrichi par le RAG statique (US02).
+    """
+
+    def __init__(
+        self,
+        retriever: Optional[StaticRAGRetriever] = None,
+        router: Optional[LLMRouter] = None,
+        memory: Optional[DynamicRepairMemory] = None,
+        use_dynamic_rag: Optional[bool] = None,
+    ):
+        self.retriever = retriever or StaticRAGRetriever()
+        self.router = router or LLMRouter()
+        # RAG dynamique (US07) : désactivable pour l'étude d'ablation (F1.4)
+        enabled = settings.DYNAMIC_RAG_ENABLED if use_dynamic_rag is None else use_dynamic_rag
+        self.memory: Optional[DynamicRepairMemory] = None
+        if enabled:
+            try:
+                self.memory = memory or DynamicRepairMemory(
+                    persist_dir=str(getattr(self.retriever, "persist_dir", "")) or None
+                )
+            except Exception as exc:  # mémoire indisponible : on répare sans elle
+                print(f"⚠️ RAG dynamique indisponible : {exc}")
+
+    # ------------------------------------------------------------------
+    # API publique
+    # ------------------------------------------------------------------
+
+    def generate(
+        self,
+        candidate: DefectCandidate,
+        analysis: DefectAnalysis,
+        source_code: str,
+        patch_index: int = 1,
+        feedback: str = "",
+    ) -> Optional[RepairPatch]:
+        """
+        Génère un RepairPatch complet pour un défaut donné.
+        Retourne None si aucun LLM ne répond ou si le bloc search est introuvable.
+        """
+        # 1. Contexte RAG ciblé
+        rag_docs = self.retriever.retrieve(
+            query=f"{candidate.defect_type.value} {analysis.root_cause} {analysis.suggested_fix}",
+            language=candidate.language,
+            n_results=2,
+        )
+        rag_context = self.retriever.format_context_for_prompt(rag_docs)
+
+        # 1b. Expériences validées similaires (RAG dynamique US07)
+        experiences = []
+        if self.memory is not None:
+            try:
+                experiences = self.memory.retrieve_for_defect(candidate, analysis)
+            except Exception as exc:
+                print(f"⚠️ Recherche d'expériences impossible : {exc}")
+        experience_context = DynamicRepairMemory.format_context_for_prompt(experiences)
+
+        # 2. Fenêtre de code autour du défaut (+/- 20 lignes)
+        excerpt, win_start, win_end = self._extract_window(
+            source_code, candidate.line_start, candidate.line_end, radius=20
+        )
+
+        # 3. Appel LLM via routeur centralisé (Cloud -> Ollama)
+        prompt = self._build_repair_prompt(
+            candidate=candidate,
+            analysis=analysis,
+            excerpt=excerpt,
+            win_start=win_start,
+            win_end=win_end,
+            rag_context=rag_context,
+            experience_context=experience_context,
+            feedback=feedback,
+        )
+        raw, actual_model = self.router.chat(prompt=prompt, temperature=0.1)
+        if not raw:
+            return None
+
+        parsed = self._parse_llm_json(raw)
+        if not parsed:
+            return None
+
+        source_code = source_code.replace("\r\n", "\n")
+        search_block = str(parsed.get("search_block") or "").replace("\r\n", "\n")
+        replace_block = str(parsed.get("replace_block") or "").replace("\r\n", "\n")
+        if not search_block.strip():
+            return None
+
+        # Localiser le bloc (tolérance aux espaces en fin de ligne), puis le rendre
+        # unique dans le fichier en l'élargissant autour de la ligne du défaut.
+        # Pas de repli sur candidate.code_snippet : le replace_block du LLM a été
+        # écrit pour SON search_block, l'associer à un autre bloc casserait le code.
+        located = self._locate_block(source_code, search_block, replace_block, candidate.line_start)
+        if located is None:
+            return None
+        search_block, replace_block = located
+
+        # 4. Vérifier la syntaxe après simulation d'application
+        patched_code = source_code.replace(search_block, replace_block, 1)
+        is_valid = self._check_syntax(patched_code, candidate.language)
+
+        # 5. Générer le diff unifié lisible
+        unified_diff = self._compute_unified_diff(
+            original=source_code,
+            patched=patched_code,
+            file_path=candidate.file_path,
+        )
+
+        # 6. Stratégie et test de reproduction
+        raw_strategy = parsed.get("strategy", "")
+        try:
+            strategy = RepairStrategy(raw_strategy)
+        except ValueError:
+            strategy = DEFAULT_STRATEGY_BY_TYPE.get(
+                candidate.defect_type, RepairStrategy.MINIMAL_REPLACE
+            )
+
+        repro_file = self._default_repro_test_path(candidate.file_path, candidate.language)
+
+        return RepairPatch(
+            patch_id        = f"PATCH-{patch_index:03d}",
+            defect_id       = candidate.id,
+            file_path       = candidate.file_path,
+            line_start      = candidate.line_start,
+            line_end        = candidate.line_end,
+            search_block    = search_block,
+            replace_block   = replace_block,
+            unified_diff    = unified_diff,
+            explanation     = str(parsed.get("explanation") or analysis.suggested_fix),
+            strategy        = strategy,
+            confidence      = self._safe_confidence(parsed.get("confidence"), analysis.confidence),
+            repro_test_code = str(parsed.get("repro_test_code") or ""),
+            repro_test_file = str(parsed.get("repro_test_file") or repro_file),
+            model_used      = actual_model,
+            is_syntax_valid = is_valid,
+            experiences_used = [exp.experience_id for exp, _ in experiences],
+        )
+
+    def generate_batch(
+        self,
+        items: list[tuple[DefectCandidate, DefectAnalysis]],
+        repo_path: str,
+    ) -> list[RepairPatch]:
+        """Génère les patchs pour une liste de (DefectCandidate, DefectAnalysis)."""
+        root = Path(repo_path).resolve()
+        patches: list[RepairPatch] = []
+        for idx, (candidate, analysis) in enumerate(items, start=1):
+            target_file = root / candidate.file_path
+            if not target_file.is_file():
+                continue
+            code = target_file.read_text(encoding="utf-8", errors="ignore")
+            patch = self.generate(
+                candidate=candidate,
+                analysis=analysis,
+                source_code=code,
+                patch_index=idx,
+            )
+            if patch:
+                patches.append(patch)
+        return patches
+
+    # ------------------------------------------------------------------
+    # Utilitaires internes
+    # ------------------------------------------------------------------
+
+    def _build_repair_prompt(
+        self,
+        candidate: DefectCandidate,
+        analysis: DefectAnalysis,
+        excerpt: str,
+        win_start: int,
+        win_end: int,
+        rag_context: str,
+        experience_context: str = "",
+        feedback: str = "",
+    ) -> str:
+        feedback_section = (
+            "\nTENTATIVE PRÉCÉDENTE ÉCHOUÉE — tiens-en compte, propose une approche corrigée :\n"
+            f"{feedback}\n"
+            if feedback else ""
+        )
+        experience_section = (
+            "\nCORRECTIONS DÉJÀ VALIDÉES SUR DES DÉFAUTS SIMILAIRES (RAG dynamique) :\n"
+            "Inspire-toi de leur approche si elle s'applique, mais le search_block doit venir "
+            "de l'extrait ci-dessous, jamais de ces exemples.\n"
+            f"{experience_context}\n"
+            if experience_context else ""
+        )
+        return f"""Tu es un expert en réparation automatique de code (APR).
+Génère une correction MINIMALE et chirurgicale pour le défaut ci-dessous.
+
+DÉFAUT :
+  ID          : {candidate.id}
+  Fichier     : {candidate.file_path} (lignes {candidate.line_start}-{candidate.line_end})
+  Langage     : {candidate.language}
+  Type        : {candidate.defect_type.value} ({analysis.cwe_id or 'N/A'})
+  Cause racine: {analysis.root_cause}
+  Fix suggéré : {analysis.suggested_fix}
+
+CONNAISSANCES RAG :
+{rag_context}
+{experience_section}{feedback_section}
+EXTRAIT DU FICHIER (lignes {win_start} à {win_end}) :
+```
+{excerpt}
+```
+
+RÈGLES STRICTES :
+1. "search_block" doit correspondre EXACTEMENT (caractère pour caractère, indentation incluse) à un bloc présent dans l'extrait ci-dessus.
+2. "replace_block" doit corriger uniquement le bug sans modifier le reste du fichier.
+3. "repro_test_code" : {self._repro_test_rule(candidate)}
+
+Réponds UNIQUEMENT avec ce JSON valide :
+{{
+  "search_block": "<bloc exact du code original>",
+  "replace_block": "<bloc corrigé>",
+  "explanation": "<explication courte du correctif>",
+  "strategy": "minimal_replace" | "guard_condition" | "resource_context" | "security_hardening" | "refactor_local",
+  "confidence": <float entre 0.5 et 1.0>,
+  "repro_test_code": "<code du test unitaire vérifiant le fix>"
+}}"""
+
+    def _locate_block(
+        self, source: str, search: str, replace: str, line_hint: int
+    ) -> Optional[tuple[str, str]]:
+        """
+        Retourne (search, replace) où `search` apparaît EXACTEMENT une fois dans
+        `source`, au plus près de `line_hint`. None si le bloc est introuvable.
+        """
+        src_lines = source.split("\n")
+        search_lines = search.strip("\n").split("\n")
+        replace_lines = replace.strip("\n").split("\n") if replace.strip() else []
+        # Retirer les lignes identiques en tête et en fin (search == replace) :
+        # le patch reste minimal, et une ligne de contexte inventée par le LLM
+        # (ex: '}' alors que le fichier contient '} catch (...) {') ne bloque plus.
+        while (
+            len(search_lines) > 1 and len(replace_lines) > 1
+            and search_lines[-1].strip() == replace_lines[-1].strip()
+        ):
+            search_lines, replace_lines = search_lines[:-1], replace_lines[:-1]
+        while (
+            len(search_lines) > 1 and len(replace_lines) > 1
+            and search_lines[0].strip() == replace_lines[0].strip()
+        ):
+            search_lines, replace_lines = search_lines[1:], replace_lines[1:]
+
+        n = len(search_lines)
+        wanted = [l.rstrip() for l in search_lines]
+
+        # Positions (0-indexées) où le bloc correspond, espaces de fin ignorés
+        matches = [
+            i for i in range(len(src_lines) - n + 1)
+            if [l.rstrip() for l in src_lines[i:i + n]] == wanted
+        ]
+        if not matches:
+            # 2e passe : les LLM (surtout les petits modèles) perdent souvent
+            # l'indentation d'origine (tabulations, espaces mélangés). On compare
+            # sans indentation, puis on réindente le replace_block.
+            wanted_stripped = [l.strip() for l in search_lines]
+            matches = [
+                i for i in range(len(src_lines) - n + 1)
+                if [l.strip() for l in src_lines[i:i + n]] == wanted_stripped
+            ]
+            if not matches:
+                return None
+            first = min(matches, key=lambda i: abs((i + 1) - line_hint))
+            replace_lines = self._reindent(
+                replace_lines, search_lines, src_lines[first:first + n]
+            )
+
+        # Occurrence la plus proche de la ligne du défaut (1-indexée)
+        orig_start = min(matches, key=lambda i: abs((i + 1) - line_hint))
+        start, end = orig_start, orig_start + n  # end exclusif
+
+        # Élargir avec le contexte voisin jusqu'à unicité dans le fichier.
+        # On compte les sous-chaînes (et pas seulement les lignes entières) car
+        # IsolatedPatcher applique le patch par str.replace(..., 1).
+        while True:
+            block = "\n".join(src_lines[start:end])
+            if source.count(block) == 1:
+                break
+            if start == 0 and end == len(src_lines):
+                return None  # impossible à rendre unique
+            if start > 0:
+                start -= 1
+            if end < len(src_lines):
+                end += 1
+
+        before = src_lines[start:orig_start]
+        after = src_lines[orig_start + n:end]
+        new_search = "\n".join(src_lines[start:end])
+        new_replace = "\n".join(before + replace_lines + after)
+        return new_search, new_replace
+
+    @staticmethod
+    def _reindent(
+        replace_lines: list[str], llm_search: list[str], original: list[str]
+    ) -> list[str]:
+        """
+        Réapplique l'indentation réelle du fichier au replace_block du LLM.
+        - Ligne inchangée par rapport au search_block -> ligne d'origine exacte.
+        - Ligne nouvelle/modifiée -> indentation de base du fichier + indentation
+          relative proposée par le LLM.
+        """
+        def indent(s: str) -> str:
+            return s[: len(s) - len(s.lstrip())]
+
+        non_empty = [l for l in llm_search if l.strip()]
+        llm_base = min((indent(l) for l in non_empty), key=len, default="")
+        orig_non_empty = [l for l in original if l.strip()]
+        orig_base = indent(orig_non_empty[0]) if orig_non_empty else ""
+
+        by_content: dict[str, str] = {}
+        for llm_line, orig_line in zip(llm_search, original):
+            by_content.setdefault(llm_line.strip(), orig_line)
+
+        result = []
+        for idx, line in enumerate(replace_lines):
+            key = line.strip()
+            if not key:
+                # Ligne vide : conserver l'originale (avec ses espaces) si elle l'était
+                keep = idx < len(original) and not original[idx].strip()
+                result.append(original[idx] if keep else "")
+            elif idx < len(llm_search) and llm_search[idx].strip() == key:
+                result.append(original[idx])          # même position, inchangée
+            elif key in by_content:
+                result.append(by_content[key])        # ligne déplacée, inchangée
+            else:
+                rel = line[len(llm_base):] if line.startswith(llm_base) else line.lstrip()
+                result.append(orig_base + rel)
+        return result
+
+    @staticmethod
+    def _safe_confidence(value, default: float) -> float:
+        """Convertit la confiance du LLM en float borné ; valeur par défaut si invalide."""
+        try:
+            conf = float(value)
+        except (TypeError, ValueError):
+            conf = float(default)
+        return min(1.0, max(0.0, conf))
+
+    def _extract_window(
+        self, code: str, line_start: int, line_end: int, radius: int = 20
+    ) -> tuple[str, int, int]:
+        lines = code.splitlines()
+        start = max(1, line_start - radius)
+        end = min(len(lines), line_end + radius)
+        return "\n".join(lines[start - 1 : end]), start, end
+
+    def _compute_unified_diff(self, original: str, patched: str, file_path: str) -> str:
+        diff = difflib.unified_diff(
+            original.splitlines(keepends=True),
+            patched.splitlines(keepends=True),
+            fromfile=f"a/{file_path}",
+            tofile=f"b/{file_path}",
+        )
+        return "".join(diff)
+
+    def _check_syntax(self, code: str, language: str) -> bool:
+        if language.lower() == "python":
+            try:
+                ast.parse(code)
+                return True
+            except SyntaxError:
+                return False
+        # Pour JS/Java/Go : non vide et accolades équilibrées en pré-vérification
+        return bool(code.strip()) and code.count("{") == code.count("}")
+
+    @staticmethod
+    def _python_module_path(file_path: str) -> str:
+        """'src/shop/pricing.py' -> 'shop.pricing' (le sandbox met /sandbox et /sandbox/src dans PYTHONPATH)."""
+        parts = list(Path(file_path.replace("\\", "/")).with_suffix("").parts)
+        if parts and parts[0] == "src" and len(parts) > 1:
+            parts = parts[1:]
+        if parts and parts[-1] == "__init__":
+            parts = parts[:-1]
+        return ".".join(parts)
+
+    def _repro_test_rule(self, candidate: DefectCandidate) -> str:
+        """Consigne du test de reproduction : il doit ÉCHOUER avant le patch et PASSER après (US06)."""
+        if candidate.language.lower() != "python":
+            return ("test unitaire qui ÉCHOUE sur le code actuel et PASSE avec ton correctif.")
+        module = self._python_module_path(candidate.file_path)
+        return (
+            "test pytest autonome qui ÉCHOUE sur le code actuel et PASSE avec ton correctif "
+            "(il sera exécuté AVANT puis APRÈS le patch, depuis la racine du dépôt).\n"
+            f"   - Importe le code testé ainsi : from {module} import <nom>\n"
+            "   - Appelle le vrai code (aucun mock de la fonction corrigée) et vérifie le comportement "
+            "attendu par une assertion précise (valeur, exception levée, état après plusieurs appels...).\n"
+            "   - Si le défaut n'a aucun effet observable à l'exécution (pur style/qualité), renvoie \"\"."
+        )
+
+    def _default_repro_test_path(self, file_path: str, language: str) -> str:
+        stem = Path(file_path).stem
+        ext_map = {
+            "python":     f"tests/test_repro_{stem}.py",
+            "javascript": f"tests/repro_{stem}.test.js",
+            "java":       f"src/test/java/Repro{stem.capitalize()}Test.java",
+            "go":         f"{stem}_repro_test.go",
+        }
+        return ext_map.get(language.lower(), f"tests/test_repro_{stem}.py")
+
+    def _parse_llm_json(self, raw: str) -> dict:
+        try:
+            match = re.search(r"\{.*\}", raw, re.DOTALL)
+            if match:
+                return json.loads(match.group(0))
+        except Exception:
+            pass
+        return {}

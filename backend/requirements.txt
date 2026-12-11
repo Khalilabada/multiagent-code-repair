@@ -2,6 +2,10 @@
 
 # Contrats de données entre agents
 pydantic>=2.0.0
+pydantic-settings>=2.0.0
+
+# Lecture des contraintes de version Python (validation US06)
+packaging>=23.0
 
 # Analyse statique déterministe
 ruff>=0.4.0

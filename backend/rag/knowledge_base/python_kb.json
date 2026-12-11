@@ -1,0 +1,62 @@
+[
+  {
+    "doc_id": "KB-PY-001",
+    "language": "python",
+    "defect_type": "LOGIC_ERROR",
+    "linter_rule": "B006",
+    "title": "Argument mutable utilisé comme valeur par défaut",
+    "cause": "Les valeurs par défaut sont évaluées à la compilation de la fonction et partagées entre tous les appels.",
+    "symptoms": ["Données résiduelles persistantes entre appels successifs"],
+    "fix_rule": "Utiliser None comme sentinelle par défaut et instancier dans la fonction.",
+    "examples": [
+      {
+        "description": "Liste d'éléments cumulée par erreur",
+        "buggy_code": "def append_item(val, target=[]):\n    target.append(val)\n    return target",
+        "fixed_code": "def append_item(val, target=None):\n    if target is None:\n        target = []\n    target.append(val)\n    return target",
+        "explanation": "Création d'une nouvelle liste vierge à chaque exécution."
+      }
+    ],
+    "source": "Ruff Rule B006 / PEP 20",
+    "tags": ["python", "mutable-default", "logic-error", "B006"]
+  },
+  {
+    "doc_id": "KB-PY-002",
+    "language": "python",
+    "defect_type": "RESOURCE_LEAK",
+    "linter_rule": "SIM115",
+    "title": "Descripteur de fichier non libéré",
+    "cause": "Ouverture d'un flux sans bloc 'with', risquant la saturation des descripteurs sous forte charge.",
+    "symptoms": ["ResourceWarning: unclosed file", "OSError: [Errno 24] Too many open files"],
+    "fix_rule": "Employer systématiquement le gestionnaire de contexte 'with open(...)'.",
+    "examples": [
+      {
+        "description": "Lecture d'un fichier texte",
+        "buggy_code": "f = open('data.txt')\ncontent = f.read()",
+        "fixed_code": "with open('data.txt', 'r', encoding='utf-8') as f:\n    content = f.read()",
+        "explanation": "Garantit la fermeture du fichier même en cas d'exception."
+      }
+    ],
+    "source": "PEP 343 / CWE-775",
+    "tags": ["python", "resource-leak", "io", "SIM115"]
+  },
+  {
+    "doc_id": "KB-PY-003",
+    "language": "python",
+    "defect_type": "STYLE_VIOLATION",
+    "linter_rule": "E711",
+    "title": "Comparaison avec None via l'opérateur d'égalité ==",
+    "cause": "L'opérateur '==' appelle __eq__() qui peut être surchargé et fausser la vérification.",
+    "symptoms": ["Comportement conditionnel faux sur les objets surchargeant __eq__"],
+    "fix_rule": "Toujours utiliser l'opérateur d'identité 'is None' ou 'is not None'.",
+    "examples": [
+      {
+        "description": "Vérification de présence d'un objet",
+        "buggy_code": "if user == None:\n    return False",
+        "fixed_code": "if user is None:\n    return False",
+        "explanation": "Vérification stricte de l'adresse mémoire du singleton None."
+      }
+    ],
+    "source": "PEP 8 Programming Recommendations / Ruff E711",
+    "tags": ["python", "style", "identity", "E711"]
+  }
+]
