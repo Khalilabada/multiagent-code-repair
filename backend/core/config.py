@@ -77,6 +77,13 @@ class Settings(BaseSettings):
     MAX_DEFECTS     : int = 10     # défauts traités par exécution (les plus prioritaires) ; 0 = tous
     MAX_LLM_FILES   : int = 0      # fichiers envoyés au détecteur LLM ; 0 = tous
 
+    # API web (US11)
+    API_ALLOWED_HOSTS       : str  = "github.com,gitlab.com"   # hotes git autorises pour /analyze
+    API_ALLOW_LOCAL_PATHS   : bool = False   # dev uniquement : accepter un chemin local comme depot
+    API_MAX_CONCURRENT_JOBS : int  = 1       # analyses simultanees (protege Docker et les quotas LLM)
+    API_MAX_JOBS_KEPT       : int  = 50      # historique en memoire
+    API_CORS_ORIGINS        : str  = "http://localhost:5173,http://localhost:3000"
+
     # Dossiers temporaires
     WORKSPACE_DIR: str = "workspace_temp"
 
