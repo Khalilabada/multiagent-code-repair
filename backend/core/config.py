@@ -17,6 +17,31 @@ class Settings(BaseSettings):
     OPENROUTER_BASE_URL: str = "https://openrouter.ai/api/v1"
     OPENROUTER_MODEL   : str = "nom du model"  # Remplacez par le nom du modèle que vous souhaitez utiliser 
 
+    # Fournisseurs gratuits préconfigurés : renseigner uniquement la clé pour activer.
+    # Ordre d'essai : Gemini, Groq (2 modèles), Mistral, NVIDIA, OpenRouter (:free).
+    GEMINI_API_KEY : str = ""
+    GEMINI_MODEL   : str = "gemini-3.5-flash-lite"
+    GEMINI_MODEL2  : str = "gemini-3-flash-preview"   # quota distinct du premier
+    GROQ_API_KEY   : str = ""
+    GROQ_MODEL     : str = "openai/gpt-oss-120b"
+    GROQ_MODEL2    : str = "qwen/qwen3.8-27b"   # quota Groq distinct (limites par modèle)
+    MISTRAL_API_KEY: str = ""
+    MISTRAL_MODEL  : str = "mistral-small-latest"
+    NVIDIA_API_KEY : str = ""
+    NVIDIA_MODEL   : str = "meta/llama-3.3-70b-instruct"
+    OPENROUTER_FREE_API_KEY: str = ""
+    OPENROUTER_FREE_MODEL  : str = ""   # obligatoire : un modèle dont le nom finit par :free
+
+    # Fournisseurs cloud de secours (API compatibles OpenAI), essayés dans l'ordre
+    # si le principal est épuisé (quota / 429). Laisser la clé vide pour désactiver.
+    CLOUD2_API_KEY : str = ""
+    CLOUD2_BASE_URL: str = ""
+    CLOUD2_MODEL   : str = ""
+    CLOUD3_API_KEY : str = ""
+    CLOUD3_BASE_URL: str = ""
+    CLOUD3_MODEL   : str = ""
+    CLOUD_COOLDOWN : int = 60   # secondes pendant lesquelles un fournisseur épuisé est évité
+
     # ChromaDB
     CHROMA_PERSIST_DIR       : str = ".chroma"
     CHROMA_STATIC_COLLECTION : str = "static_knowledge_base"
@@ -46,5 +71,6 @@ class Settings(BaseSettings):
 
     class Config:
         env_file = ".env"
+        extra = "ignore"   # une variable inconnue dans .env ne doit pas faire planter l'application
 
 settings = Settings()
