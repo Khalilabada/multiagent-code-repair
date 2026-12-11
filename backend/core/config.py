@@ -11,6 +11,7 @@ class Settings(BaseSettings):
     OLLAMA_BASE_URL   : str = "http://localhost:11434"
     OLLAMA_MODEL_LIGHT: str = "qwen2.5-coder:7b"
     OLLAMA_EMBED_MODEL: str = "nomic-embed-text"
+    OLLAMA_NUM_CTX    : int = 8192   # fenetre de contexte demandee (0 = defaut du modele, souvent 32k : gourmand en RAM/VRAM)
 
     # LLM Cloud (OpenRouter)
     OPENROUTER_API_KEY : str = ""
@@ -41,6 +42,16 @@ class Settings(BaseSettings):
     CLOUD3_BASE_URL: str = ""
     CLOUD3_MODEL   : str = ""
     CLOUD_COOLDOWN : int = 60   # secondes pendant lesquelles un fournisseur épuisé est évité
+
+    # IA frugale : Model Router (US10)
+    # quality    : cloud d'abord, local en secours (comportement historique)
+    # frugal     : taches simples en LOCAL d'abord (0 token cloud), taches complexes en cloud
+    # local_only : jamais de cloud (confidentialite / hors ligne) ; cloud_only : jamais de local
+    ROUTING_POLICY          : str   = "quality"
+    CLOUD_PRICE_IN_PER_M    : float = 0.0    # $ payes par million de tokens d'entree (0 = paliers gratuits)
+    CLOUD_PRICE_OUT_PER_M   : float = 0.0
+    REFERENCE_PRICE_IN_PER_M : float = 3.0   # prix de reference d'un modele cloud payant (comparaison T2.2)
+    REFERENCE_PRICE_OUT_PER_M: float = 15.0
 
     # ChromaDB
     CHROMA_PERSIST_DIR       : str = ".chroma"

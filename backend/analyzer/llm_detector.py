@@ -31,7 +31,7 @@ class LLMDetector:
         router: Optional[LLMRouter] = None,
     ):
         self.retriever = retriever or StaticRAGRetriever()
-        self.router = router or LLMRouter()
+        self.router = router or LLMRouter(task="detection")
         self.use_cloud = self.router.use_cloud
         self.model = self.router.cloud_model if self.use_cloud else self.router.ollama_model
 
