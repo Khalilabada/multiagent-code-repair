@@ -250,6 +250,8 @@ def build(verdicts=None, script=None, n_defects=1, validator=None, generator=Non
         validator=validator or FakeValidator(verdicts or [ValidationVerdict.ACCEPTED]), memory=FakeMemory(),
     )
     kw.setdefault("on_event", quiet)
+    kw.setdefault("max_iterations", 3)   # indépendant du .env (réglages de rapidité de l'utilisateur)
+    kw.setdefault("max_defects", 10)
     return RepairOrchestrator(**parts, **kw), parts
 
 
