@@ -65,6 +65,27 @@ class UsageTracker:
                 (t["tokens_in"] * price_in_per_m + t["tokens_out"] * price_out_per_m) / 1_000_000, 6)
         return out
 
+    def breakdown(self) -> dict:
+        """Totaux par tâche (détection, analyse, patch...) et par modèle : où part le budget LLM ?"""
+        with self._lock:
+            snapshot = list(self.calls)
+        out: dict[str, dict] = {"by_task": {}, "by_model": {}}
+        for key, field_name in (("by_task", "task"), ("by_model", "provider")):
+            for c in snapshot:
+                t = out[key].setdefault(getattr(c, field_name) or "?", {
+                    "calls": 0, "failed": 0, "tokens_in": 0, "tokens_out": 0, "latency_s": 0.0})
+                t["calls"] += 1
+                t["failed"] += int(not c.ok)
+                t["tokens_in"] += c.tokens_in
+                t["tokens_out"] += c.tokens_out
+                t["latency_s"] = round(t["latency_s"] + c.latency_s, 2)
+        out["totals"] = {"calls": len(snapshot), "failed": sum(1 for c in snapshot if not c.ok),
+                         "tokens_in": sum(c.tokens_in for c in snapshot),
+                         "tokens_out": sum(c.tokens_out for c in snapshot),
+                         "latency_s": round(sum(c.latency_s for c in snapshot), 2),
+                         "tokens_estimated": any(c.estimated for c in snapshot)}
+        return out
+
 
 usage_tracker = UsageTracker()
 

@@ -42,6 +42,12 @@ FREE_PRESETS = [
 class LLMRouter:
     """Client LLM unifie pour tous les agents (Detection, Analyse, Reparation)."""
 
+    # Mesures partagées par tous les routeurs du processus (detecteur, analyse, patch, tri) :
+    # (url, modele) -> {"n": appels, "fails": echecs, "ema": latence moyenne lissee des appels reussis}
+    _STATS: dict = {}
+    _NEUTRAL_LATENCY = 8.0      # a priori pour un fournisseur encore peu mesure (s)
+    _MIN_SAMPLES = 2
+
     def __init__(self, task: str = "complex", policy: Optional[str] = None,
                  tracker: Optional[UsageTracker] = None):
         self.task = task
@@ -130,11 +136,43 @@ class LLMRouter:
                 return out
         return None, "STATIC_FALLBACK [Non-LLM]"
 
+    @staticmethod
+    def _key(conn):
+        return (getattr(conn, "url", ""), getattr(conn, "model", "") or getattr(conn, "label", ""))
+
+    @classmethod
+    def _note(cls, conn, res) -> None:
+        st = cls._STATS.setdefault(cls._key(conn), {"n": 0, "fails": 0, "ema": None})
+        st["n"] += 1
+        if getattr(res, "ok", False):
+            lat = float(getattr(res, "latency_s", 0.0) or 0.0)
+            st["ema"] = lat if st["ema"] is None else 0.6 * st["ema"] + 0.4 * lat
+        else:
+            st["fails"] += 1
+
+    @classmethod
+    def _cost(cls, conn) -> float:
+        """Cout attendu d'un appel : latence mesuree (ou a priori neutre) + penalite proportionnelle aux echecs."""
+        st = cls._STATS.get(cls._key(conn))
+        if not st or st["n"] < cls._MIN_SAMPLES:
+            return cls._NEUTRAL_LATENCY
+        lat = st["ema"] if st["ema"] is not None else cls._NEUTRAL_LATENCY * 4
+        return lat + 30.0 * (st["fails"] / st["n"])
+
+    def _ordered_cloud(self) -> list:
+        """Ordre d'essai : le fournisseur le plus rapide et le plus fiable d'abord (ordre configure en cas d'egalite)."""
+        if not getattr(settings, "ROUTER_ADAPTIVE", True):
+            return list(self.cloud)
+        return sorted(self.cloud, key=self._cost)   # tri stable : l'ordre de configuration departage
+
     def _try_cloud(self, messages: list, temperature: float):
-        for conn in self.cloud:
+        for conn in self._ordered_cloud():
             if time.monotonic() < conn.until:
                 continue  # fournisseur recemment epuise : on ne perd pas de temps dessus
+            # Un autre fournisseur est disponible : sur quota (429) ou timeout, on bascule sans réessayer ici
+            conn.fast_fail = any(c is not conn and time.monotonic() >= c.until for c in self.cloud)
             res = conn.chat(messages, temperature)
+            self._note(conn, res)
             self._record("cloud", conn.label, res)
             if res.ok:
                 return res.content, conn.name
