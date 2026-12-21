@@ -116,6 +116,7 @@ def classify_validation(
     validation: ValidationResult,
     patch: RepairPatch,
     environment_ok: bool,
+    install_ok: bool = True,
 ) -> tuple[bool, str]:
     """
     Retourne (retryable, feedback) pour une validation non ACCEPTED.
@@ -150,8 +151,13 @@ def classify_validation(
                 "Écris un test qui ÉCHOUE sur le code actuel (il exerce précisément le défaut) "
                 f"et PASSE avec la correction.{trace_part}\n" + _patch_summary(patch)
             )
+        if not install_ok and "invalide" in (validation.reason or ""):
+            # Test non importable parce que des dépendances du dépôt manquent : réessayer ne change rien
+            return False, ("Test de reproduction non exécutable : dépendances du dépôt non installées "
+                           f"dans la sandbox. {validation.reason}")
         return True, (
             f"Ton test de reproduction est invalide ({validation.reason}). "
+            "N'écrase jamais le module testé dans sys.modules. "
             f"Vérifie les imports et la syntaxe.{trace_part}\n" + _patch_summary(patch)
         )
 

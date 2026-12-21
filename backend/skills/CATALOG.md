@@ -169,6 +169,7 @@ Execute pytest dans la sandbox Docker (sans reseau) avec timeout et retourne le 
 | `timed_out` | boolean | non |  |
 | `mode` | string | non | docker | local |
 | `duration_seconds` | number | non |  |
+| `progress_percent` | integer | null | non | Avancement de la suite à l'interruption (timeout), si connu |
 | `output` | string | non | Fin de la sortie pytest (traces) |
 
 ## Utilisation

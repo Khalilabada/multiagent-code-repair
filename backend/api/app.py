@@ -11,19 +11,23 @@ API REST du systeme (T3.1) :
 
 from __future__ import annotations
 
+import hmac
 import json
 import re
 import time
-from typing import Optional
+from typing import Literal, Optional
 from urllib.parse import urlparse
 
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
+
 from pydantic import BaseModel, Field, field_validator
 
+from api.github_pr import GitHubError, GitHubPR, build_body
 from api.jobs import JobManager
 from core.config import settings
+from orchestrator.evidence import evidence_level
 from orchestrator.report import render_markdown
 
 SCP_LIKE = re.compile(r"^[\w.-]+@[\w.-]+:")
@@ -45,6 +49,8 @@ def validate_repo_url(url: str, allow_local: bool, allowed_hosts: list[str]) -> 
         raise ValueError("URL attendue : https://hote/proprietaire/depot")
     if parsed.username or parsed.password or parsed.query or parsed.fragment:
         raise ValueError("L'URL ne doit contenir ni identifiants ni paramètres")
+    if not re.fullmatch(r"/[A-Za-z0-9._\-]+/[A-Za-z0-9._\-]+(?:\.git)?/?", parsed.path):
+        raise ValueError("Chemin de dépôt invalide : seuls lettres, chiffres, . _ - sont acceptés")
     return url
 
 
@@ -53,12 +59,40 @@ class AnalyzeRequest(BaseModel):
     max_defects: Optional[int] = Field(None, ge=0, le=100, description="Défauts traités (0 = tous)")
     max_iterations: Optional[int] = Field(None, ge=1, le=10, description="Itérations de réparation par défaut")
     validate_patches: bool = Field(True, description="Valider chaque patch dans la sandbox Docker")
+    review_defects: bool = Field(False, description="Pause humaine après la détection : vous choisissez les défauts à réparer")
 
     @field_validator("repo_url")
     @classmethod
     def _check_url(cls, v: str) -> str:
         hosts = [h.strip().lower() for h in settings.API_ALLOWED_HOSTS.split(",") if h.strip()]
         return validate_repo_url(v, settings.API_ALLOW_LOCAL_PATHS, hosts)
+
+
+class SelectionItem(BaseModel):
+    defect_id: str = Field(..., min_length=1, max_length=40)
+    hint: str = Field("", max_length=500, description="Indication au système pour guider la réparation")
+
+
+class SelectionRequest(BaseModel):
+    selected: list[SelectionItem] = Field(default_factory=list, description="Défauts à réparer (liste vide = aucun)")
+
+
+class DecisionRequest(BaseModel):
+    defect_id: str = Field(..., min_length=1, max_length=40)
+    decision: Literal["accepted", "rejected", "pending"]
+    comment: str = Field("", max_length=500)
+
+
+class PullRequestRequest(BaseModel):
+    title: Optional[str] = Field(None, max_length=200)
+    base_branch: Optional[str] = Field(None, max_length=100)
+
+
+def require_api_key(x_api_key: Optional[str] = Header(None)) -> None:
+    """Protège l'API quand API_KEY est définie (sinon accès libre, usage local)."""
+    expected = settings.API_KEY
+    if expected and not hmac.compare_digest(x_api_key or "", expected):
+        raise HTTPException(status_code=401, detail="Clé d'API manquante ou invalide (en-tête X-API-Key)")
 
 
 def create_app(manager: Optional[JobManager] = None) -> FastAPI:
@@ -78,6 +112,7 @@ def create_app(manager: Optional[JobManager] = None) -> FastAPI:
     )
     jobs = manager or JobManager()
     app.state.jobs = jobs
+    app.state.github_factory = None   # injectable pour les tests
 
     def get_job(job_id: str):
         job = jobs.get(job_id)
@@ -101,9 +136,11 @@ def create_app(manager: Optional[JobManager] = None) -> FastAPI:
     def health():
         return {"status": "healthy"}
 
-    @app.post("/analyze", status_code=202)
+    @app.post("/analyze", status_code=202, dependencies=[Depends(require_api_key)])
     def analyze(req: AnalyzeRequest):
         options = {"validate": req.validate_patches}
+        if req.review_defects:
+            options["review"] = True
         if req.max_defects is not None:
             options["max_defects"] = req.max_defects
         if req.max_iterations is not None:
@@ -114,6 +151,30 @@ def create_app(manager: Optional[JobManager] = None) -> FastAPI:
     @app.get("/jobs")
     def list_jobs():
         return [j.summary() for j in jobs.list()]
+
+    @app.post("/jobs/{job_id}/cancel", dependencies=[Depends(require_api_key)])
+    def cancel_job(job_id: str):
+        job = jobs.cancel(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail=f"Analyse inconnue : {job_id}")
+        return job.summary()
+
+    @app.get("/jobs/{job_id}/candidates")
+    def candidates(job_id: str):
+        """Défauts détectés proposés à la sélection humaine (points de contrôle human-in-the-loop)."""
+        job = get_job(job_id)
+        return {"awaiting_review": job.status.value == "awaiting_review", "candidates": job.candidates,
+                "timeout_seconds": jobs.review_timeout}
+
+    @app.post("/jobs/{job_id}/selection", dependencies=[Depends(require_api_key)])
+    def selection(job_id: str, req: SelectionRequest):
+        """Valide le choix humain : seuls les défauts sélectionnés seront réparés, avec vos indications."""
+        get_job(job_id)
+        try:
+            job = jobs.submit_selection(job_id, {i.defect_id: i.hint for i in req.selected})
+        except ValueError as e:
+            raise HTTPException(status_code=409, detail=str(e)) from e
+        return job.summary()
 
     @app.get("/status/{job_id}")
     def status(job_id: str):
@@ -151,8 +212,71 @@ def create_app(manager: Optional[JobManager] = None) -> FastAPI:
 
     @app.get("/results/{job_id}")
     def results(job_id: str):
+        job = get_job(job_id)
         report = get_report(job_id)
-        return JSONResponse(json.loads(report.model_dump_json()))
+        data = json.loads(report.model_dump_json())
+        for raw, outcome in zip(data["outcomes"], report.outcomes):
+            raw["evidence"] = evidence_level(outcome)                       # échelle de preuve L0..L3
+            raw["decision"] = job.decisions.get(outcome.defect.id)          # décision humaine éventuelle
+        return JSONResponse(data)
+
+    def accepted_patches(job):
+        report = get_report(job.id)
+        out = []
+        for o in report.outcomes:
+            d = job.decisions.get(o.defect.id)
+            if d and d["decision"] == "accepted" and o.final_patch is not None:
+                out.append(o)
+        return out
+
+    @app.post("/results/{job_id}/decisions", dependencies=[Depends(require_api_key)])
+    def decide(job_id: str, req: DecisionRequest):
+        job = get_job(job_id)
+        report = get_report(job_id)
+        outcome = next((o for o in report.outcomes if o.defect.id == req.defect_id), None)
+        if outcome is None:
+            raise HTTPException(status_code=404, detail=f"Défaut inconnu : {req.defect_id}")
+        if req.decision == "accepted" and outcome.final_patch is None:
+            raise HTTPException(status_code=422, detail="Aucun patch à accepter pour ce défaut")
+        job.decisions[req.defect_id] = {"decision": req.decision, "comment": req.comment, "ts": round(time.time(), 3)}
+        jobs.save(job)   # la décision humaine survit à un redémarrage
+        return {"defect_id": req.defect_id, **job.decisions[req.defect_id]}
+
+    @app.get("/results/{job_id}/decisions")
+    def list_decisions(job_id: str):
+        return get_job(job_id).decisions
+
+    @app.get("/results/{job_id}/patches.diff")
+    def patches_diff(job_id: str):
+        """Diff unifié des corrections ACCEPTÉES, applicable avec `git apply`."""
+        job = get_job(job_id)
+        chunks = []
+        for o in accepted_patches(job):
+            chunks.append(f"# {o.defect.id} - preuve {evidence_level(o)['level'] or '-'}\n{o.final_patch.unified_diff}")
+        if not chunks:
+            raise HTTPException(status_code=422, detail="Aucune correction acceptée : acceptez-en au moins une.")
+        return Response("\n".join(chunks), media_type="text/x-diff; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="corrections-{job_id}.diff"'})
+
+    @app.post("/results/{job_id}/pull-request", dependencies=[Depends(require_api_key)])
+    def pull_request(job_id: str, req: PullRequestRequest):
+        """Crée une Pull Request (nouvelle branche) avec les corrections acceptées. La fusion reste humaine."""
+        job = get_job(job_id)
+        if not settings.GITHUB_TOKEN:
+            raise HTTPException(status_code=503, detail="Création de Pull Request désactivée : GITHUB_TOKEN non configuré")
+        accepted = accepted_patches(job)
+        if not accepted:
+            raise HTTPException(status_code=422, detail="Aucune correction acceptée : acceptez-en au moins une.")
+        items = [{"defect_id": o.defect.id, "file": o.final_patch.file_path.replace("\\", "/"),
+                  "level": evidence_level(o)["level"], "explanation": o.final_patch.explanation} for o in accepted]
+        try:
+            gh = (app.state.github_factory or GitHubPR)(settings.GITHUB_TOKEN)
+            return gh.create_pull_request(
+                job.repo_url, [o.final_patch for o in accepted],
+                title=req.title or f"Corrections automatiques ({len(accepted)}) - analyse {job_id}",
+                body=build_body(job_id, items), base=req.base_branch)
+        except GitHubError as e:
+            raise HTTPException(status_code=502, detail=str(e)) from e
 
     @app.get("/results/{job_id}/report.json")
     def report_json(job_id: str):
