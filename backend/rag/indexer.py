@@ -1,7 +1,6 @@
 
 import sys
 from pathlib import Path
-from typing import Optional
 import chromadb
 from chromadb.config import Settings as ChromaSettings
 
@@ -18,7 +17,7 @@ class StaticRAGIndexer:
     Gère l'indexation et la persistance des fiches de connaissances dans ChromaDB.
     """
 
-    def __init__(self, persist_dir: Optional[str] = None):
+    def __init__(self, persist_dir: str | None = None):
         # Utiliser le dossier configuré dans core/config.py ou un chemin fourni
         if persist_dir:
             self.persist_dir = Path(persist_dir).resolve()

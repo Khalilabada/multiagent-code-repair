@@ -20,19 +20,18 @@ import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Optional
+from collections.abc import Callable
+import contextlib
 
 for _stream in (sys.stdout, sys.stderr):   # console Windows cp1252 : les emojis des journaux ne doivent pas planter
-    try:
+    with contextlib.suppress(Exception):
         _stream.reconfigure(encoding="utf-8", errors="replace")
-    except Exception:
-        pass
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from core.config import settings
-from llm.llm_router import LLMRouter
-from llm.usage import UsageTracker
+from core.config import settings  # noqa: E402
+from llm.llm_router import LLMRouter  # noqa: E402
+from llm.usage import UsageTracker  # noqa: E402
 
 CATEGORIES = ["NULL_DEREFERENCE", "SECURITY_VULNERABILITY", "RESOURCE_LEAK", "LOGIC_ERROR", "STYLE_VIOLATION"]
 
@@ -87,7 +86,7 @@ TASKS: list[BenchTask] = [
 ]
 
 
-def _extract_json(raw: str) -> Optional[dict]:
+def _extract_json(raw: str) -> dict | None:
     if not raw:
         return None
     raw = re.sub(r"^```(?:json)?|```$", "", raw.strip(), flags=re.M).strip()
@@ -115,7 +114,7 @@ def _run_code(code: str, checks: str, timeout: int = 10) -> bool:
             return False
 
 
-def evaluate(task: BenchTask, raw: Optional[str]) -> bool:
+def evaluate(task: BenchTask, raw: str | None) -> bool:
     data = _extract_json(raw or "")
     if not isinstance(data, dict):
         return False
@@ -125,7 +124,7 @@ def evaluate(task: BenchTask, raw: Optional[str]) -> bool:
     return isinstance(code, str) and bool(code.strip()) and _run_code(code, task.check_code)
 
 
-def run_tier(tier: str, tasks: list[BenchTask], router_factory: Optional[Callable[..., LLMRouter]] = None) -> dict:
+def run_tier(tier: str, tasks: list[BenchTask], router_factory: Callable[..., LLMRouter] | None = None) -> dict:
     """Execute toutes les taches sur un seul palier ('local' ou 'cloud') et agrege les mesures."""
     policy = "local_only" if tier == "local" else "cloud_only"
     tracker = UsageTracker()
@@ -140,7 +139,6 @@ def run_tier(tier: str, tasks: list[BenchTask], router_factory: Optional[Callabl
         results.append({"id": t.id, "kind": t.kind, "ok": evaluate(t, raw), "source": source,
                         "seconds": round(time.perf_counter() - t0, 2)})
     summary = tracker.summary(settings.CLOUD_PRICE_IN_PER_M, settings.CLOUD_PRICE_OUT_PER_M).get(tier, {})
-    ref = tracker.summary(settings.REFERENCE_PRICE_IN_PER_M, settings.REFERENCE_PRICE_OUT_PER_M).get(tier, {})
     # pour le local, le cout "equivalent" est ce que couteraient les memes tokens chez un cloud payant
     tin, tout = summary.get("tokens_in", 0), summary.get("tokens_out", 0)
     equivalent = round((tin * settings.REFERENCE_PRICE_IN_PER_M + tout * settings.REFERENCE_PRICE_OUT_PER_M) / 1e6, 6)

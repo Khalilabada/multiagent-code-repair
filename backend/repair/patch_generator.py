@@ -12,7 +12,6 @@ import json
 import re
 import sys
 from pathlib import Path
-from typing import Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -48,16 +47,16 @@ class PatchGenerator:
 
     def __init__(
         self,
-        retriever: Optional[StaticRAGRetriever] = None,
-        router: Optional[LLMRouter] = None,
-        memory: Optional[DynamicRepairMemory] = None,
-        use_dynamic_rag: Optional[bool] = None,
+        retriever: StaticRAGRetriever | None = None,
+        router: LLMRouter | None = None,
+        memory: DynamicRepairMemory | None = None,
+        use_dynamic_rag: bool | None = None,
     ):
         self.retriever = retriever or StaticRAGRetriever()
         self.router = router or LLMRouter(task="patch")
         # RAG dynamique (US07) : désactivable pour l'étude d'ablation (F1.4)
         enabled = settings.DYNAMIC_RAG_ENABLED if use_dynamic_rag is None else use_dynamic_rag
-        self.memory: Optional[DynamicRepairMemory] = None
+        self.memory: DynamicRepairMemory | None = None
         if enabled:
             try:
                 self.memory = memory or DynamicRepairMemory(
@@ -77,8 +76,8 @@ class PatchGenerator:
         source_code: str,
         patch_index: int = 1,
         feedback: str = "",
-        fixed_test: Optional[str] = None,
-    ) -> Optional[RepairPatch]:
+        fixed_test: str | None = None,
+    ) -> RepairPatch | None:
         """
         Génère un RepairPatch complet pour un défaut donné.
         Retourne None si aucun LLM ne répond ou si le bloc search est introuvable.
@@ -226,7 +225,7 @@ class PatchGenerator:
         analysis: DefectAnalysis,
         source_code: str,
         feedback: str = "",
-    ) -> Optional[tuple[str, str]]:
+    ) -> tuple[str, str] | None:
         """
         TDD d'abord : écrit SEULEMENT le test de reproduction (avant tout patch), pour qu'il soit
         vérifié ROUGE sur le code d'origine. Retourne (code, chemin) ou None (défaut non testable).
@@ -306,7 +305,7 @@ Réponds UNIQUEMENT avec ce JSON valide :
         rag_context: str,
         experience_context: str = "",
         feedback: str = "",
-        fixed_test: Optional[str] = None,
+        fixed_test: str | None = None,
     ) -> str:
         if fixed_test is None:
             test_rule = f'3. "repro_test_code" : {self._repro_test_rule(candidate)}'
@@ -362,7 +361,7 @@ Réponds UNIQUEMENT avec ce JSON valide :
 }}"""
 
     @staticmethod
-    def _deterministic_fix(candidate: DefectCandidate, source_code: str) -> Optional[dict]:
+    def _deterministic_fix(candidate: DefectCandidate, source_code: str) -> dict | None:
         """Nom courant de la stdlib non importé (F821) : correctif connu, sans LLM (rapide, reproductible)."""
         if candidate.language.lower() != "python":
             return None
@@ -380,7 +379,7 @@ Réponds UNIQUEMENT avec ce JSON valide :
 
     def _locate_block(
         self, source: str, search: str, replace: str, line_hint: int
-    ) -> Optional[tuple[str, str]]:
+    ) -> tuple[str, str] | None:
         """
         Retourne (search, replace) où `search` apparaît EXACTEMENT une fois dans
         `source`, au plus près de `line_hint`. None si le bloc est introuvable.

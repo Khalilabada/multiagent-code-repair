@@ -1,7 +1,6 @@
 
 from pydantic import BaseModel, Field
 from enum import Enum
-from typing import Optional
 from datetime import datetime
 
 # Eumérations pour les différents types de données
@@ -47,11 +46,11 @@ class ProjectProfile(BaseModel):
     commit_hash         : str
     python_version      : str
     preflight_status    : PreflightStatus
-    preflight_message   : Optional[str] = None
+    preflight_message   : str | None = None
     # --- Champs multi-langages (A1.2) ---
     detected_language   : str = "python"
     docker_image        : str = "sandbox-python:latest"
-    build_file          : Optional[str] = None
+    build_file          : str | None = None
     # ------------------------------------
     source_files        : list[str]
     dependencies        : list[str]
@@ -89,7 +88,7 @@ class DefectAnalysis(BaseModel):
     impact             : str   = Field(...,  description="Conséquence concrète sur l'exécution ou la sécurité")
     # K1.3 — Classification
     taxonomy           : TaxonomyCategory = Field(..., description="Catégorie taxonomique du défaut")
-    cwe_id             : Optional[str] = Field(None, description="Identifiant CWE associé (ex: CWE-476)")
+    cwe_id             : str | None = Field(None, description="Identifiant CWE associé (ex: CWE-476)")
     # K1.4 — Priorisation
     severity           : Severity = Field(..., description="Niveau de sévérité : LOW / MEDIUM / HIGH / CRITICAL")
     priority           : int      = Field(..., ge=1, le=10, description="Priorité de correction de 1 (urgent) à 10 (faible)")
@@ -176,7 +175,7 @@ class TestRunResult(BaseModel):
     timed_out     : bool = False
     mode          : str = Field(default="docker", description="docker | local")
     duration_seconds : float = 0.0
-    progress_percent : Optional[int] = Field(default=None, description="Avancement de la suite à l'interruption (timeout), si connu")
+    progress_percent : int | None = Field(default=None, description="Avancement de la suite à l'interruption (timeout), si connu")
     output        : str = Field(default="", description="Fin de la sortie pytest (traces)")
 
     @property
@@ -214,7 +213,7 @@ class ValidationResult(BaseModel):
     sandbox_mode         : str = Field(default="docker", description="docker | local")
     sandbox_image        : str = Field(default="", description="Image utilisée, ex: sandbox-python:3.12")
     reason               : str = Field(default="", description="Explication lisible du verdict")
-    error_output         : Optional[str] = Field(None, description="Traces pytest utiles en cas d'échec")
+    error_output         : str | None = Field(None, description="Traces pytest utiles en cas d'échec")
 
 # RAG Dynamique
 
@@ -228,8 +227,8 @@ class RepairExperience(BaseModel):
     # Le défaut
     language           : str = Field(default="python")
     defect_type        : DefectType
-    linter_rule        : Optional[str] = Field(None, description="Règle linter d'origine (ex: F821)")
-    cwe_id             : Optional[str] = None
+    linter_rule        : str | None = Field(None, description="Règle linter d'origine (ex: F821)")
+    cwe_id             : str | None = None
     defect_description : str = Field(default="", description="Description du défaut détecté (US03)")
     root_cause         : str = Field(..., description="Cause racine (US04)")
     file_path          : str = Field(default="", description="Fichier corrigé, relatif au dépôt")
@@ -272,7 +271,7 @@ class BuggyFixedExample(BaseModel):
     description   : str = Field(..., description="Description du cas d'exemple")
     buggy_code    : str = Field(..., description="Extrait de code contenant le bug")
     fixed_code    : str = Field(..., description="Extrait de code après correction")
-    explanation   : Optional[str] = Field(None, description="Explication du correctif apporté")
+    explanation   : str | None = Field(None, description="Explication du correctif apporté")
 
 
 class KnowledgeDocument(BaseModel):
@@ -283,7 +282,7 @@ class KnowledgeDocument(BaseModel):
     doc_id        : str = Field(..., description="Identifiant unique (ex: KB-PY-TYPE-001)")
     language      : str = Field(..., description="Langage ciblé (python, javascript, java, go, universal)")
     defect_type   : DefectType = Field(..., description="Type de défaut catégorisé")
-    linter_rule   : Optional[str] = Field(None, description="Règle linter associée (ex: F821, E711, TS2322)")
+    linter_rule   : str | None = Field(None, description="Règle linter associée (ex: F821, E711, TS2322)")
     title         : str = Field(..., description="Titre explicite de la vulnérabilité/erreur")
     cause         : str = Field(..., description="Cause racine théorique du défaut")
     symptoms      : list[str] = Field(..., description="Liste des messages d'erreur ou comportements observés")
@@ -337,14 +336,14 @@ class DefectCandidate(BaseModel):
     line_end         : int = Field(..., ge=1, description="Ligne de fin de l'anomalie")
     code_snippet     : str = Field(..., description="Extrait de code exact contenant le problème")
     defect_type      : DefectType = Field(..., description="Type de défaut catégorisé")
-    linter_rule      : Optional[str] = Field(None, description="Règle linter associée (ex: B006, eqeqeq)")
+    linter_rule      : str | None = Field(None, description="Règle linter associée (ex: B006, eqeqeq)")
     description      : str = Field(..., description="Description concise du problème détecté")
     evidence         : str = Field(..., description="Preuve concrète (message d'erreur linter ou déduction LLM)")
     confidence       : float = Field(ge=0.0, le=1.0, description="Score de confiance entre 0.0 et 1.0")
     detection_source : DetectionSource = Field(default=DetectionSource.LINTER, description="Origine du signal")
-    rag_context      : Optional[str] = Field(None, description="Connaissance RAG associée pour guider la réparation")
-    triage_verdict   : Optional[str] = Field(None, description="Vérification IA : REAL (bug confirmé) | NOISE (bruit) | UNSURE")
-    triage_reason    : Optional[str] = Field(None, description="Justification du verdict de la vérification IA")
+    rag_context      : str | None = Field(None, description="Connaissance RAG associée pour guider la réparation")
+    triage_verdict   : str | None = Field(None, description="Vérification IA : REAL (bug confirmé) | NOISE (bruit) | UNSURE")
+    triage_reason    : str | None = Field(None, description="Justification du verdict de la vérification IA")
 
 
 # =============================================================================
@@ -390,9 +389,9 @@ class PipelineStatus(str, Enum):
 class RepairAttempt(BaseModel):
     """Une itération Analysis -> Repair -> Review -> Validation pour un défaut."""
     iteration        : int = Field(..., ge=1)
-    patch_id         : Optional[str] = None
-    review_status    : Optional[str] = None
-    verdict          : Optional[ValidationVerdict] = None
+    patch_id         : str | None = None
+    review_status    : str | None = None
+    verdict          : ValidationVerdict | None = None
     outcome          : str = Field(..., description="Résumé lisible de l'itération")
     retryable        : bool = Field(default=False, description="Un nouvel essai a du sens (échec imputable au patch ou au test)")
     feedback         : str = Field(default="", description="Retour transmis à l'itération suivante (erreur pytest, revue...)")
@@ -403,12 +402,12 @@ class RepairAttempt(BaseModel):
 class DefectOutcome(BaseModel):
     """Résultat final du traitement d'un défaut."""
     defect      : DefectCandidate
-    analysis    : Optional[DefectAnalysis] = None
+    analysis    : DefectAnalysis | None = None
     status      : DefectStatus
     attempts    : list[RepairAttempt] = Field(default_factory=list)
-    final_patch : Optional[RepairPatch] = None
-    validation  : Optional[ValidationResult] = None
-    experience_id : Optional[str] = Field(None, description="Expérience mémorisée par le RAG dynamique (US07)")
+    final_patch : RepairPatch | None = None
+    validation  : ValidationResult | None = None
+    experience_id : str | None = Field(None, description="Expérience mémorisée par le RAG dynamique (US07)")
     reason      : str = Field(default="")
 
 
@@ -421,13 +420,13 @@ class PipelineReport(BaseModel):
     status            : PipelineStatus
     stage_reached     : PipelineStage
     started_at        : datetime
-    finished_at       : Optional[datetime] = None
+    finished_at       : datetime | None = None
     duration_seconds  : float = 0.0
     stage_durations   : dict[str, float] = Field(default_factory=dict)
     max_iterations    : int = 3
     defects_detected  : int = 0
-    baseline_passed   : Optional[int] = None
-    baseline_failed   : Optional[int] = None
+    baseline_passed   : int | None = None
+    baseline_failed   : int | None = None
     diagnostics       : list[str] = Field(default_factory=list, description="Constats du pré-diagnostic du dépôt (tests absents, venv commité...)")
     baseline_failures : list[str] = Field(default_factory=list, description="Tests DÉJÀ en échec avant toute modification (20 max)")
     python_info       : str = ""

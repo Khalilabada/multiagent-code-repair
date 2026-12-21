@@ -11,7 +11,6 @@ Responsable : Khalil Ben Abada
 import re
 import sys
 from pathlib import Path
-from typing import Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -48,7 +47,9 @@ def touches_defect_line(search_block: str, snippet: str, rule: str = "", descrip
     lines = [ln.strip() for ln in search_block.splitlines() if ln.strip()]
     if not first or not lines:
         return True
-    is_import = lambda ln: bool(re.match(r"(from\s+\S+\s+import\s|import\s)", ln))
+    def is_import(ln: str) -> bool:
+        return bool(re.match(r"(from\s+\S+\s+import\s|import\s)", ln))
+
     return is_import(first) or not all(is_import(ln) for ln in lines)
 
 
@@ -65,7 +66,7 @@ class PatchReviewer:
         self,
         patch: RepairPatch,
         analysis: DefectAnalysis,
-        candidate: Optional[DefectCandidate] = None,
+        candidate: DefectCandidate | None = None,
     ) -> PatchReview:
         """Évalue un RepairPatch et retourne un PatchReview structuré."""
         issues: list[str] = []
@@ -106,7 +107,7 @@ class PatchReviewer:
             score -= 0.30
 
         if candidate is not None and not touches_defect_line(patch.search_block, candidate.code_snippet,
-                                                         candidate.linter_rule, candidate.description):
+                                                         candidate.linter_rule or "", candidate.description):
             is_coherent = False
             issues.append("Le patch ne modifie pas la ligne signalée (il touche un autre endroit du fichier) : "
                           "le défaut resterait présent.")

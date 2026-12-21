@@ -17,7 +17,6 @@ import re
 import shutil
 import subprocess
 import sys
-from typing import Optional
 
 _BUILTINS = set(dir(builtins)) | {"__file__", "__name__", "__doc__", "__spec__", "__path__", "__class__"}
 
@@ -117,7 +116,7 @@ STDLIB_SYMBOLS = {
 }
 
 
-def stdlib_import_fix(source: str, snippet: str) -> Optional[tuple[str, str, list[str]]]:
+def stdlib_import_fix(source: str, snippet: str) -> tuple[str, str, list[str]] | None:
     """Correctif déterministe d'un nom courant de la stdlib non importé : (search_block, replace_block, noms).
     Étend la ligne `from <module> import ...` existante, sinon ajoute l'import après le dernier import de tête.
     None si le cas n'est pas clair (le LLM prend alors le relais) : aucun import en tête, ligne multiple, etc."""
@@ -157,7 +156,7 @@ def stdlib_import_fix(source: str, snippet: str) -> Optional[tuple[str, str, lis
     return anchor, anchor + "\n" + new, missing
 
 
-def _ruff_command() -> Optional[list[str]]:
+def _ruff_command() -> list[str] | None:
     try:
         r = subprocess.run([sys.executable, "-m", "ruff", "--version"], capture_output=True, timeout=10)
         if r.returncode == 0:
@@ -168,7 +167,7 @@ def _ruff_command() -> Optional[list[str]]:
     return [exe] if exe else None
 
 
-def _flagged_lines(code: str, rule: str) -> Optional[list[tuple[int, str]]]:
+def _flagged_lines(code: str, rule: str) -> list[tuple[int, str]] | None:
     """[(ligne, texte de la ligne)] signalés par Ruff pour `rule` ; None si Ruff est indisponible."""
     cmd = _ruff_command()
     if cmd is None:
@@ -191,7 +190,7 @@ def _flagged_lines(code: str, rule: str) -> Optional[list[tuple[int, str]]]:
     return out
 
 
-def unresolved_linter_defect(original: str, patched: str, rule: str, line: int) -> Optional[str]:
+def unresolved_linter_defect(original: str, patched: str, rule: str, line: int) -> str | None:
     """Message si le diagnostic Ruff exact (même règle, même texte de ligne) est toujours présent
     après le patch : le défaut annoncé n'est PAS corrigé (ex. le patch a modifié une autre ligne).
     None si corrigé, ou si la vérification est impossible (Ruff absent, ligne non signalée)."""
@@ -233,10 +232,8 @@ def real_symbols(source: str, line: int) -> str:
 
     imports = []
     for node in tree.body:
-        if isinstance(node, ast.Import):
+        if isinstance(node, ast.Import) or isinstance(node, ast.ImportFrom):
             imports += [(a.asname or a.name) for a in node.names]
-        elif isinstance(node, ast.ImportFrom):
-            imports += [a.asname or a.name for a in node.names]
     lines = []
     if imports:
         lines.append("Noms importés dans le module : " + ", ".join(dict.fromkeys(imports)))
@@ -250,9 +247,10 @@ def real_symbols(source: str, line: int) -> str:
                                                      if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))))
     inner = None
     for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.lineno <= line <= (node.end_lineno or node.lineno):
-            if inner is None or node.lineno >= inner.lineno:
-                inner = node
+        if (isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and node.lineno <= line <= (node.end_lineno or node.lineno)
+                and (inner is None or node.lineno >= inner.lineno)):
+            inner = node
     if inner is not None:
         lines.append(f"Fonction contenante : {sig(inner)}")
     return "\n".join(lines)

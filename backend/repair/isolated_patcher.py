@@ -12,7 +12,6 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Optional
 from pydantic import BaseModel
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -26,8 +25,8 @@ class PatchApplicationResult(BaseModel):
     patch_id           : str
     defect_id          : str
     isolated_repo_path : str
-    modified_file      : Optional[str] = None
-    repro_test_path    : Optional[str] = None
+    modified_file      : str | None = None
+    repro_test_path    : str | None = None
     message            : str
 
 
@@ -63,7 +62,7 @@ class IsolatedPatcher:
     # ------------------------------------------------------------------
 
     def create_isolated_workspace(
-        self, source_repo_path: str, branch_name: Optional[str] = None
+        self, source_repo_path: str, branch_name: str | None = None
     ) -> str:
         """
         Crée une copie isolée du dépôt source dans workspace_temp.
@@ -86,8 +85,7 @@ class IsolatedPatcher:
             target_branch = branch_name or f"repair/{isolated_dir.name}"
             subprocess.run(
                 ["git", "-C", str(isolated_dir), "checkout", "-b", target_branch],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
+                capture_output=True,
                 text=True,
             )
 
@@ -197,7 +195,7 @@ class IsolatedPatcher:
             new_content = new_content.replace("\n", eol)
         target_file.write_bytes(new_content.encode("utf-8"))
 
-        repro_created: Optional[str] = None
+        repro_created: str | None = None
         if write_repro_test and patch.repro_test_code.strip() and patch.repro_test_file:
             repro_path = (root / patch.repro_test_file).resolve()
             try:

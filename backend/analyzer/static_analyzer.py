@@ -87,8 +87,7 @@ class StaticAnalyzer:
             res = subprocess.run(
                 cmd,
                 cwd=str(path),
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
+                capture_output=True,
                 text=True,
                 encoding="utf-8",
                 errors="ignore",
@@ -172,7 +171,7 @@ class StaticAnalyzer:
                  "--show-column-numbers", "--show-error-codes", "--cache-dir=nul" if sys.platform == "win32"
                  else "--cache-dir=/dev/null", "--exclude", r"(^|/)(venv|\.venv|node_modules|tests?|build|dist)(/|$)",
                  str(path)],
-                cwd=str(path), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                cwd=str(path), capture_output=True, text=True,
                 encoding="utf-8", errors="ignore", timeout=getattr(settings, "MYPY_TIMEOUT", 120),
             )
         except Exception as exc:   # mypy absent, délai dépassé... : la détection se poursuit sans cette passe
@@ -232,7 +231,7 @@ class StaticAnalyzer:
                 [exe, "scan", "--config", str(rules), "--json", "--metrics=off", "--disable-version-check", "--quiet",
                  "--exclude", "venv", "--exclude", ".venv", "--exclude", "node_modules", "--exclude", "tests",
                  "--exclude", "test_*.py", "--exclude", "examples", "--exclude", "docs", str(path)],
-                cwd=str(path), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                cwd=str(path), capture_output=True, text=True, encoding="utf-8",
                 errors="ignore", timeout=getattr(settings, "SEMGREP_TIMEOUT", 120),
                 env={**os.environ, "SEMGREP_SEND_METRICS": "off", "PYTHONUTF8": "1"},
             )
@@ -282,8 +281,7 @@ class StaticAnalyzer:
             res = subprocess.run(
                 ["npx", "--no-install", "eslint", ".", "--format", "json"],
                 cwd=str(path),
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
+                capture_output=True,
                 text=True,
                 encoding="utf-8",
                 errors="ignore",
@@ -342,8 +340,7 @@ class StaticAnalyzer:
             res = subprocess.run(
                 ["golangci-lint", "run", "--out-format", "json"],
                 cwd=str(path),
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
+                capture_output=True,
                 text=True,
                 encoding="utf-8",
                 errors="ignore",
@@ -417,7 +414,7 @@ class StaticAnalyzer:
         try:
             probe = subprocess.run(
                 [sys.executable, "-m", "ruff", "--version"],
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30,
+                capture_output=True, timeout=30,
             )
             if probe.returncode == 0:
                 return [sys.executable, "-m", "ruff"]

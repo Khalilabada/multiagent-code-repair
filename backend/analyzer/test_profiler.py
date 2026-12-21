@@ -8,7 +8,6 @@ Responsable : Khalil Ben Abada & Azza Jaziri
 import re
 import sys
 from pathlib import Path
-from typing import Optional
 
 # Ajouter backend au path pour importer core
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -123,7 +122,7 @@ class TestProfiler:
 
         return total
 
-    def _is_ignored(self, p: Path, root: Optional[Path] = None) -> bool:
+    def _is_ignored(self, p: Path, root: Path | None = None) -> bool:
         """Ignore les répertoires parasites internes au projet."""
         ignored = {
             "venv", ".venv", "env", "__pycache__", ".git",

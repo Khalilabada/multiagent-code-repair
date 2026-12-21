@@ -12,12 +12,11 @@ import subprocess
 import platform
 from pathlib import Path
 from datetime import datetime
-from typing import Optional
 
 # Ajouter backend au path pour importer core
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from core.schemas import ProjectProfile, TestProfile, PreflightStatus
+from core.schemas import ProjectProfile
 from analyzer.preflight_checker import PreflightChecker, PreflightReport
 from analyzer.test_profiler import TestProfiler
 
@@ -191,7 +190,7 @@ class ProjectProfiler:
         """Retourne la version Python du système."""
         return platform.python_version()
 
-    def _is_ignored(self, p: Path, root: Optional[Path] = None) -> bool:
+    def _is_ignored(self, p: Path, root: Path | None = None) -> bool:
         """Vérifie si le fichier est dans un dossier ignoré à l'intérieur du dépôt."""
         parts_to_check = p.relative_to(root).parts if root else p.parts
         return any(part in IGNORED_DIRS for part in parts_to_check)

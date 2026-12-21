@@ -17,7 +17,6 @@ import json
 import re
 import sys
 from pathlib import Path
-from typing import Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -120,7 +119,7 @@ CANDIDATS :
 
 
 class DefectTriager:
-    def __init__(self, router=None, max_candidates: Optional[int] = None, batch_size: Optional[int] = None):
+    def __init__(self, router=None, max_candidates: int | None = None, batch_size: int | None = None):
         self._router = router
         self.max_candidates = settings.TRIAGE_MAX_CANDIDATES if max_candidates is None else max_candidates
         self.batch_size = max(1, settings.TRIAGE_BATCH if batch_size is None else batch_size)
@@ -174,7 +173,7 @@ class DefectTriager:
             return c.code_snippet
 
     @staticmethod
-    def _parse(raw: Optional[str], allowed: set[str]) -> dict[str, tuple[str, str]]:
+    def _parse(raw: str | None, allowed: set[str]) -> dict[str, tuple[str, str]]:
         if not raw:
             return {}
         m = re.search(r"\{.*\}", raw, re.DOTALL)

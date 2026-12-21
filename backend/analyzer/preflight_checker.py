@@ -5,10 +5,8 @@ Supporte les 4 langages officiels du projet : Python, JavaScript/TypeScript, Jav
 Responsable : Azza Jaziri
 """
 
-import os
 import sys
 from pathlib import Path
-from typing import Optional
 from pydantic import BaseModel
 
 # Ajouter backend au path pour importer core
@@ -66,11 +64,11 @@ class PreflightReport(BaseModel):
     is_eligible        : bool
     detected_language  : str
     docker_image       : str
-    build_file         : Optional[str] = None
+    build_file         : str | None = None
     test_command       : str
     linter_command     : str
     total_source_files : int = 0
-    message            : Optional[str] = None
+    message            : str | None = None
 
 
 # =============================================================================
@@ -141,7 +139,7 @@ class PreflightChecker:
 
         # --- 3. Vérifier la présence d'un fichier de build/dépendances ---
         cfg = LANGUAGE_CONFIGS[detected_lang]
-        build_file: Optional[str] = None
+        build_file: str | None = None
         for b_candidate in cfg["build_files"]:
             if (path / b_candidate).is_file():
                 build_file = b_candidate
@@ -181,7 +179,7 @@ class PreflightChecker:
             )
         )
 
-    def _is_ignored_path(self, p: Path, root: Optional[Path] = None) -> bool:
+    def _is_ignored_path(self, p: Path, root: Path | None = None) -> bool:
         """Ignore les dossiers de dépendances, caches et artéfacts de build."""
         ignored = {
             "venv", ".venv", "env", "__pycache__", ".git",

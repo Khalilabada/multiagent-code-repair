@@ -31,7 +31,7 @@ class SkillRegistry:
     def names(self) -> list[str]:
         return list(self._skills)
 
-    def invoke(self, name: str, payload: "dict[str, Any] | Any") -> SkillResult:
+    def invoke(self, name: str, payload: dict[str, Any] | Any) -> SkillResult:
         """Execute une skill par nom. Une skill inconnue donne un SkillResult en echec."""
         if name not in self._skills:
             return SkillResult(skill=name, ok=False, error_kind="unknown_skill",
