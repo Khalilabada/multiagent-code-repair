@@ -490,3 +490,144 @@ def test_rapport_junit_valide_est_lu_et_rapport_piege_est_refuse(tmp_path):
     huge = tmp_path / "huge.xml"
     huge.write_bytes(b"<testsuites>" + b" " * (21 * 1024 * 1024) + b"</testsuites>")
     assert SandboxRunner._parse_junit(huge).total == 0     # trop gros : refusé
+
+
+# ---------------- étape 12 : réparation en parallèle ----------------
+
+def test_reparation_parallele_plus_rapide_ordre_conserve(monkeypatch):
+    import time as _t
+    from core.config import settings
+    from core.schemas import ValidationVerdict
+    from test_us08_pipeline import FakeValidator, build
+
+    def run(workers):
+        monkeypatch.setattr(settings, "REPAIR_WORKERS", workers)
+        orch, _ = build(n_defects=3, validator=FakeValidator([ValidationVerdict.ACCEPTED], delay=0.5))
+        t0 = _t.time()
+        report = orch.run("x")
+        return report, _t.time() - t0
+
+    seq, t_seq = run(1)
+    par, t_par = run(3)
+    assert [o.defect.id for o in par.outcomes] == [o.defect.id for o in seq.outcomes]   # ordre de priorité gardé
+    assert all(o.status.value == "FIXED" for o in par.outcomes)
+    assert t_par < t_seq - 0.6                     # 3 validations de 0,5 s en même temps au lieu de l'une après l'autre
+
+
+def test_un_defaut_qui_plante_ne_fait_pas_perdre_les_autres(monkeypatch):
+    from core.config import settings
+    from test_us08_pipeline import build
+    monkeypatch.setattr(settings, "REPAIR_WORKERS", 3)
+    orch, _ = build(n_defects=3)
+    real = orch._repair_defect
+
+    def flaky(idx, candidate, *a, **k):
+        if idx == 2:
+            raise RuntimeError("panne inattendue")
+        return real(idx, candidate, *a, **k)
+
+    orch._repair_defect = flaky
+    report = orch.run("x")
+    assert [o.status.value for o in report.outcomes] == ["FIXED", "FAILED", "FIXED"]
+    assert "panne inattendue" in report.outcomes[1].reason
+# ---------------- étape 5 : même cause = un seul défaut ; étape 6 : présélection courte ----------------
+
+def _cand(i, line, rule="F821", desc="Undefined name `timedelta`", path="services/weather.py"):
+    return DefectCandidate(id=f"DEF-PY-{i:03d}", language="python", file_path=path, line_start=line, line_end=line,
+                           code_snippet="x", defect_type=DefectType.RUNTIME_ERROR, linter_rule=rule,
+                           description=desc, evidence=f"Ruff {rule}", confidence=0.9)
+
+
+def test_meme_nom_non_defini_a_plusieurs_lignes_devient_un_seul_defaut():
+    from analyzer.defect_filter import DefectFilter
+    out = DefectFilter().filter_and_score(candidates=[
+        _cand(1, 45), _cand(2, 63),                                  # même cause : un seul import à ajouter
+        _cand(3, 70, desc="Undefined name `requests`"),              # autre nom : défaut distinct
+        _cand(4, 12, path="services/flights.py"),                   # autre fichier : défaut distinct
+    ])
+    assert len(out) == 3
+    tdelta = [c for c in out if "timedelta" in c.description and c.file_path == "services/weather.py"]
+    assert len(tdelta) == 1 and tdelta[0].line_start == 45
+    assert "63" in tdelta[0].description and "63" in tdelta[0].evidence
+
+
+def test_regles_differentes_ne_sont_pas_fusionnees():
+    from analyzer.defect_filter import DefectFilter
+    out = DefectFilter().filter_and_score(candidates=[
+        _cand(1, 10, rule="B006", desc="Do not use mutable data structures `items`"),
+        _cand(2, 20, rule="B006", desc="Do not use mutable data structures `items`"),
+    ])
+    assert len(out) == 2                         # seule la famille « nom non défini » partage un correctif
+
+
+def test_presélection_limitee_avec_humain_mais_pas_en_mode_automatique(monkeypatch):
+    from core.config import settings
+    from test_us08_pipeline import build
+    monkeypatch.setattr(settings, "PRESELECT_MAX", 2)
+    seen = {}
+
+    def select(defects, preselected_ids):
+        seen["pre"] = list(preselected_ids)
+        return None                              # pas de réponse : la présélection est appliquée
+
+    orch, _ = build(n_defects=4, select_defects=select)
+    report = orch.run("x")
+    assert len(seen["pre"]) == 2 and len(report.outcomes) == 2
+
+    orch, _ = build(n_defects=4)                 # sans humain (benchmark, CLI) : max_defects s'applique
+    assert len(orch.run("x").outcomes) == 4
+
+
+# ---------------- limites corrigées : LLM sans règle, présélection auto, dépôts privés ----------------
+
+def test_signalement_llm_sans_regle_rejoint_le_meme_nom_non_defini():
+    from analyzer.defect_filter import DefectFilter
+    llm = _cand(9, 80, rule=None, desc="Le nom `timedelta` est utilisé mais non importé")
+    out = DefectFilter().filter_and_score(candidates=[_cand(1, 45), llm])
+    assert len(out) == 1 and "80" in out[0].description
+
+
+def test_preselection_automatique_deux_lots_de_reparations(monkeypatch):
+    from core.config import settings
+    from test_us08_pipeline import build
+    monkeypatch.setattr(settings, "PRESELECT_MAX", 0)
+    monkeypatch.setattr(settings, "REPAIR_WORKERS", 2)
+    seen = {}
+    orch, _ = build(n_defects=7, select_defects=lambda d, pre: seen.setdefault("pre", list(pre)) and None)
+    orch.run("x")
+    assert len(seen["pre"]) == 4
+
+
+def test_jeton_github_seulement_si_active_et_vers_github(monkeypatch):
+    from types import SimpleNamespace as NS
+    from analyzer.repo_loader import token_env, token_for
+    on = NS(CLONE_WITH_TOKEN=True, GITHUB_TOKEN="ghp_secret")
+    assert token_for("https://github.com/org/prive", on) == "ghp_secret"
+    assert token_for("https://github.com.evil.io/x", on) == ""          # jamais envoyé à un autre hôte
+    assert token_for("http://github.com/org/x", on) == ""               # jamais en clair
+    assert token_for("https://github.com/org/x", NS(CLONE_WITH_TOKEN=False, GITHUB_TOKEN="ghp_secret")) == ""
+    env = token_env("ghp_secret")
+    assert "ghp_secret" not in "".join(env.values())                    # encodé dans l'en-tête, pas en clair
+
+
+def test_clone_prive_jeton_hors_ligne_de_commande_et_masque(monkeypatch, tmp_path):
+    import subprocess
+    from types import SimpleNamespace as NS
+    from analyzer.repo_loader import RepoLoader, RepoLoaderError
+    from core.config import settings
+    monkeypatch.setattr(settings, "CLONE_WITH_TOKEN", True)
+    monkeypatch.setattr(settings, "GITHUB_TOKEN", "ghp_secret")
+    seen = {}
+
+    def fake_run(cmd, **kw):
+        seen["cmd"], seen["env"] = cmd, kw["env"]
+        return NS(returncode=128, stdout="", stderr="fatal: Authentication failed for ghp_secret")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    try:
+        RepoLoader(base_workspace_dir=str(tmp_path)).clone_repository("https://github.com/org/prive")
+        raise AssertionError("le clone aurait dû échouer")
+    except RepoLoaderError as exc:
+        assert "ghp_secret" not in str(exc) and "CLONE_WITH_TOKEN" in str(exc)
+    assert not any("ghp_secret" in part for part in seen["cmd"])
+    assert seen["env"]["GIT_CONFIG_KEY_0"] == "http.https://github.com/.extraheader"

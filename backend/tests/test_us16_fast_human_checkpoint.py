@@ -141,7 +141,8 @@ def make_api(tmp_path=None, review_timeout=30, **kw):
 URL = {"repo_url": "https://github.com/octo/demo"}
 
 
-def test_api_pause_selection_puis_reprise():
+def test_api_pause_selection_puis_reprise(monkeypatch):
+    monkeypatch.setattr(settings, "PRESELECT_MAX", 10)   # les 3 défauts présélectionnés (limite testée ailleurs)
     mgr, client = make_api()
     job_id = client.post("/analyze", json={**URL, "review_defects": True}).json()["job_id"]
     assert wait_for(lambda: client.get(f"/status/{job_id}").json()["status"] == "awaiting_review")
