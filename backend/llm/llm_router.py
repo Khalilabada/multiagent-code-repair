@@ -73,12 +73,12 @@ class LLMRouter:
             model = getattr(settings, model_field, "").strip()
             if key and model:
                 self._add_cloud(f"{name}/{model}", f"{url}/chat/completions", key, model)
-        for n in ("CLOUD2", "CLOUD3"):
+        for n in ("CLOUD2", "CLOUD3", "CLOUD4", "CLOUD5"):
             key = getattr(settings, f"{n}_API_KEY", "").strip()
             base = getattr(settings, f"{n}_BASE_URL", "").strip().rstrip("/")
             model = getattr(settings, f"{n}_MODEL", "").strip()
             if key and base and model:
-                self._add_cloud(model, f"{base}/chat/completions", key, model)
+                self._add_cloud(f"{n}/{model}", f"{base}/chat/completions", key, model)
         self.cooldown = getattr(settings, "CLOUD_COOLDOWN", 60)
         self.use_cloud = bool(self.cloud) and self.policy != "local_only"
         self.cloud_model = self.cloud[0].model if self.cloud else ""
@@ -137,7 +137,10 @@ class LLMRouter:
 
     @staticmethod
     def _key(conn):
-        return (getattr(conn, "url", ""), getattr(conn, "model", "") or getattr(conn, "label", ""))
+        # Le compte compte aussi : deux clés du même fournisseur ont des quotas (et des pannes) distincts
+        import hashlib
+        account = hashlib.sha256((getattr(conn, "api_key", "") or "").encode()).hexdigest()[:8]
+        return (getattr(conn, "url", ""), getattr(conn, "model", "") or getattr(conn, "label", ""), account)
 
     @classmethod
     def _note(cls, conn, res) -> None:

@@ -41,6 +41,12 @@ class Settings(BaseSettings):
     CLOUD3_API_KEY : str = ""
     CLOUD3_BASE_URL: str = ""
     CLOUD3_MODEL   : str = ""
+    CLOUD4_API_KEY : str = ""      # ex. un 2e compte du même fournisseur : quota gratuit distinct
+    CLOUD4_BASE_URL: str = ""
+    CLOUD4_MODEL   : str = ""
+    CLOUD5_API_KEY : str = ""
+    CLOUD5_BASE_URL: str = ""
+    CLOUD5_MODEL   : str = ""
     CLOUD_COOLDOWN : int = 60   # secondes pendant lesquelles un fournisseur épuisé est évité
 
     # IA frugale : Model Router (US10)
