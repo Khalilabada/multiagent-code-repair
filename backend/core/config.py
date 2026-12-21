@@ -86,6 +86,7 @@ class Settings(BaseSettings):
     MAX_REPO_FILES  : int = 30000  # préflight : au-delà, dépôt refusé (venv, node_modules, .git exclus) ; 0 = sans limite
     MAX_REPO_MB     : int = 500    # idem, taille totale en Mo ; 0 = sans limite
     PIPELINE_TIMEOUT: int = 3600   # budget global d'une exécution (s) ; au-delà, défauts restants SKIPPED
+    PRESELECT_MAX   : int = 5      # défauts présélectionnés au point de contrôle humain (0 = MAX_DEFECTS)
     MAX_DEFECTS     : int = 10     # défauts traités par exécution (les plus prioritaires) ; 0 = tous
     MAX_LLM_FILES   : int = 0      # fichiers envoyés au détecteur LLM ; 0 = tous
     LLM_CHUNK_CHARS : int = 6000   # taille max d'un morceau de fichier envoyé au détecteur LLM
