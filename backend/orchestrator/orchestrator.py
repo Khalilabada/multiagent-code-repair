@@ -448,17 +448,35 @@ class RepairOrchestrator:
             takes_context = "file_context" in inspect.signature(self.detector.detect_in_code).parameters
         except (TypeError, ValueError):
             takes_context = False
-        tasks: list[tuple[str, int, str, list, str]] = []
+        # Python : morceaux alignés sur les fonctions ; ailleurs : par lignes. Le budget d'appels va aux morceaux
+        # les plus RISQUÉS de tout le dépôt (signalés par le linter, puis motifs de bornes/None/comparaisons),
+        # pas aux premiers de chaque fichier : un bug ligne 4 000 d'un gros fichier n'est plus jamais ignoré d'office.
+        from analyzer.code_units import risk_score, split_units
+        ranked: list[tuple[tuple, int, tuple[str, int, str, list, str]]] = []
         for rel in files:
             code = (root / rel).read_text(encoding="utf-8", errors="ignore")
             file_signals = [c for c in static if c.file_path == rel]
-            chunks = split_code(code, settings.LLM_CHUNK_CHARS, settings.LLM_MAX_CHUNKS_PER_FILE)
+            if profile.detected_language == "python" and rel.endswith(".py"):
+                chunks = split_units(code, settings.LLM_DETECT_UNIT_CHARS)
+            else:
+                chunks = split_code(code, settings.LLM_CHUNK_CHARS)
             # Fichier découpé : chaque morceau reçoit les imports/noms définis ailleurs (évite les faux « non défini »)
             ctx = file_context(code) if takes_context and len(chunks) > 1 else ""
+            per_file = []
             for offset, chunk in chunks:
                 signals_in_chunk = [c for c in file_signals
                                     if offset < c.line_start <= offset + chunk.count("\n") + 1]
-                tasks.append((rel, offset, chunk, signals_in_chunk, ctx))
+                priority = (-len(signals_in_chunk), -risk_score(chunk))
+                per_file.append((priority, len(ranked) + len(per_file), (rel, offset, chunk, signals_in_chunk, ctx)))
+            per_file.sort(key=lambda x: x[0])
+            if settings.LLM_MAX_CHUNKS_PER_FILE > 0:
+                per_file = per_file[: settings.LLM_MAX_CHUNKS_PER_FILE]
+            ranked += per_file
+        ranked.sort(key=lambda x: x[0])
+        if settings.LLM_MAX_DETECT_CALLS > 0 and len(ranked) > settings.LLM_MAX_DETECT_CALLS:
+            print(f"   Détection LLM : {settings.LLM_MAX_DETECT_CALLS} morceaux les plus risqués sur {len(ranked)}")
+            ranked = ranked[: settings.LLM_MAX_DETECT_CALLS]
+        tasks = [task for _, _, task in sorted(ranked, key=lambda x: x[1])]   # ordre du dépôt : résultats stables
 
         def detect_one(task) -> list[DefectCandidate]:
             rel, offset, chunk, chunk_signals, ctx = task

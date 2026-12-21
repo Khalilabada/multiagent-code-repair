@@ -44,3 +44,14 @@ def _sequential_repair_by_default(monkeypatch):
     except Exception:
         pass
     yield
+
+
+@pytest.fixture(autouse=True)
+def _no_detection_cache(monkeypatch):
+    """Le cache de détection écrit sur disque : désactivé par défaut pour que les tests restent indépendants."""
+    try:
+        from core.config import settings
+        monkeypatch.setattr(settings, "DETECT_CACHE", False)
+    except Exception:
+        pass
+    yield

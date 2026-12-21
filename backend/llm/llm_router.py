@@ -73,12 +73,12 @@ class LLMRouter:
             model = getattr(settings, model_field, "").strip()
             if key and model:
                 self._add_cloud(f"{name}/{model}", f"{url}/chat/completions", key, model)
-        for n in ("CLOUD2", "CLOUD3"):
+        for n in ("CLOUD2", "CLOUD3", "CLOUD4", "CLOUD5"):
             key = getattr(settings, f"{n}_API_KEY", "").strip()
             base = getattr(settings, f"{n}_BASE_URL", "").strip().rstrip("/")
             model = getattr(settings, f"{n}_MODEL", "").strip()
             if key and base and model:
-                self._add_cloud(model, f"{base}/chat/completions", key, model)
+                self._add_cloud(f"{n}/{model}", f"{base}/chat/completions", key, model)
         self.cooldown = getattr(settings, "CLOUD_COOLDOWN", 60)
         self.use_cloud = bool(self.cloud) and self.policy != "local_only"
         self.cloud_model = self.cloud[0].model if self.cloud else ""
@@ -137,7 +137,10 @@ class LLMRouter:
 
     @staticmethod
     def _key(conn):
-        return (getattr(conn, "url", ""), getattr(conn, "model", "") or getattr(conn, "label", ""))
+        # Le compte compte aussi : deux clés du même fournisseur ont des quotas (et des pannes) distincts
+        import hashlib
+        account = hashlib.sha256((getattr(conn, "api_key", "") or "").encode()).hexdigest()[:8]
+        return (getattr(conn, "url", ""), getattr(conn, "model", "") or getattr(conn, "label", ""), account)
 
     @classmethod
     def _note(cls, conn, res) -> None:
@@ -160,9 +163,16 @@ class LLMRouter:
 
     def _ordered_cloud(self) -> list:
         """Ordre d'essai : le fournisseur le plus rapide et le plus fiable d'abord (ordre configure en cas d'egalite)."""
-        if not getattr(settings, "ROUTER_ADAPTIVE", True):
-            return list(self.cloud)
-        return sorted(self.cloud, key=self._cost)   # tri stable : l'ordre de configuration departage
+        ordered = sorted(self.cloud, key=self._cost) if getattr(settings, "ROUTER_ADAPTIVE", True) else list(self.cloud)
+        if getattr(self, "task", "") == "detection":
+            # Rapide n'est pas bon : un modele qui repond « [] » tout de suite gagnerait le tri par latence
+            wanted = [w.strip().lower() for w in getattr(settings, "DETECT_PREFERRED_MODELS", "").split(",") if w.strip()]
+
+            def rank(conn) -> int:
+                model = (getattr(conn, "model", "") or "").lower()
+                return next((i for i, w in enumerate(wanted) if w in model), len(wanted))
+            ordered.sort(key=rank)   # tri stable : l'ordre adaptatif departage le reste
+        return ordered
 
     def _try_cloud(self, messages: list, temperature: float):
         for conn in self._ordered_cloud():
