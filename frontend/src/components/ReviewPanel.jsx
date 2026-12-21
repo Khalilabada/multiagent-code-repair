@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { errorMessage, submitSelection } from '../api.js'
 
 const SEVERITY_HINT = 'Indication facultative : où regarder, comportement attendu...'
+// Au-delà, prévenir du temps : cas réel (click) 17 défauts cochés, 25 min, 8 jamais traités
+const MANY_DEFECTS = 6   // = présélection par défaut (2 lots de 3 réparations parallèles)
 
 /**
  * Point de contrôle humain (human-in-the-loop) : les défauts sont détectés, MAIS rien n'est réparé
@@ -121,6 +123,14 @@ export default function ReviewPanel({ jobId, candidates, timeoutSeconds, onDone 
           </li>
         ))}
       </ul>
+
+      {chosen.size > MANY_DEFECTS && (
+        <p className="mt-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          {chosen.size} défauts cochés : chaque défaut est réparé puis testé séparément. D'après les analyses mesurées,
+          comptez de 20 s à 2 min 30 par défaut selon le dépôt. Au-delà du budget de temps, les derniers ne seront pas
+          traités.
+        </p>
+      )}
 
       {error && (
         <p role="alert" className="alert-error mt-3">

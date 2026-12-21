@@ -5,6 +5,8 @@ import stat
 import subprocess
 import sys
 import tempfile
+from base64 import b64encode
+from urllib.parse import urlparse
 
 
 class RepoLoaderError(Exception):
@@ -18,7 +20,8 @@ def explain_clone_error(stderr: str) -> str:
     low = err.lower()
     if any(k in low for k in ("repository not found", "authentication failed", "could not read username",
                               "terminal prompts disabled", "403", "permission denied")):
-        reason = "Dépôt introuvable ou privé : vérifiez l'URL, ou rendez le dépôt public."
+        reason = ("Dépôt introuvable ou privé : vérifiez l'URL, rendez le dépôt public, "
+                  "ou activez CLONE_WITH_TOKEN avec un GITHUB_TOKEN qui a accès au dépôt.")
     elif any(k in low for k in ("could not resolve host", "failed to connect", "unable to access", "timed out")):
         reason = "GitHub est injoignable : vérifiez la connexion réseau."
     elif "remote branch" in low and "not found" in low:
@@ -26,6 +29,25 @@ def explain_clone_error(stderr: str) -> str:
     else:
         reason = "Échec du clone Git."
     return f"{reason} (git : {err[:300]})" if err else reason
+
+
+def token_for(url: str, settings) -> str:
+    """Jeton à utiliser : seulement si activé, et seulement vers github.com en HTTPS (jamais envoyé ailleurs)."""
+    if not (getattr(settings, "CLONE_WITH_TOKEN", False) and getattr(settings, "GITHUB_TOKEN", "")):
+        return ""
+    parsed = urlparse(url)
+    return settings.GITHUB_TOKEN if parsed.scheme == "https" and parsed.hostname == "github.com" else ""
+
+
+def token_env(token: str) -> dict[str, str]:
+    """Le jeton passe par l'environnement de Git (en-tête HTTP), pas par la ligne de commande ni l'URL :
+    il n'apparaît ni dans la liste des processus, ni dans .git/config du clone, ni dans les journaux."""
+    basic = b64encode(f"x-access-token:{token}".encode()).decode()
+    return {
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
+        "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {basic}",
+    }
 
 
 class RepoLoader:
@@ -56,6 +78,9 @@ class RepoLoader:
                 env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never")
                 cmd = [cmd[0], "-c", "credential.helper=", *cmd[1:]]
                 from core.config import settings
+                token = token_for(repo_url_or_path, settings)
+                if token:
+                    env.update(token_env(token))
                 result = subprocess.run(
                     cmd,
                     capture_output=True,
@@ -65,7 +90,8 @@ class RepoLoader:
                 )
 
                 if result.returncode != 0:
-                    raise RepoLoaderError(explain_clone_error(result.stderr))
+                    stderr = result.stderr.replace(token, "***") if token else result.stderr
+                    raise RepoLoaderError(explain_clone_error(stderr))
 
             # Cas 2 : Dossier local (très pratique pour tester rapidement)
             elif os.path.isdir(repo_url_or_path):
