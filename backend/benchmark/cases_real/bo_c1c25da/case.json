@@ -1,0 +1,12 @@
+{
+  "id": "bo_c1c25da",
+  "file": "boltons/mathutils.py",
+  "bug_line": 164,
+  "description": "Fix off-by-one in Bits length check",
+  "source_commit": "c1c25da365cf14878cf5317147e7a09b5d124df5",
+  "origin": "git history (avant/après correctif)",
+  "reference_fix": {
+    "search_block": "        if val > 2 ** len_:",
+    "replace_block": "        if val >= 2 ** len_:"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "id": "c02_pagination",
+  "file": "paging.py",
+  "bug_line": 8,
+  "description": "Pagination : page 1-indexée traitée comme 0-indexée",
+  "reference_fix": {
+    "search_block": "    start = page * page_size",
+    "replace_block": "    start = (page - 1) * page_size"
+  }
+}
