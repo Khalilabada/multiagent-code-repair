@@ -33,6 +33,25 @@ DANGEROUS_PATTERNS: list[tuple[str, str]] = [
 ]
 
 
+def touches_defect_line(search_block: str, snippet: str, rule: str = "", description: str = "") -> bool:
+    """
+    Garde-fou déterministe contre le patch « décoratif » : un bloc fait UNIQUEMENT de lignes d'import, alors que la
+    ligne signalée n'est pas un import, ne peut pas corriger le défaut (il laisse le code fautif intact).
+    Sans extrait exploitable, on ne juge pas.
+    """
+    # Un nom non défini / non importé se corrige justement en ajoutant un import : ce patch est légitime
+    if (rule or "").upper() in {"F821", "F822", "F823"} or re.search(
+            r"undefined name|non défini|non importé|pas importé|not defined|not imported|NameError",
+            description or "", re.IGNORECASE):
+        return True
+    first = next((ln.strip() for ln in (snippet or "").splitlines() if ln.strip()), "")
+    lines = [ln.strip() for ln in search_block.splitlines() if ln.strip()]
+    if not first or not lines:
+        return True
+    is_import = lambda ln: bool(re.match(r"(from\s+\S+\s+import\s|import\s)", ln))
+    return is_import(first) or not all(is_import(ln) for ln in lines)
+
+
 class PatchReviewer:
     """
     Auditeur automatique statique de RepairPatch (K2.4).
@@ -85,6 +104,18 @@ class PatchReviewer:
                 f"Fichier ciblé différent : patch={patch.file_path}, candidate={candidate.file_path}"
             )
             score -= 0.30
+
+        if candidate is not None and not touches_defect_line(patch.search_block, candidate.code_snippet,
+                                                         candidate.linter_rule, candidate.description):
+            is_coherent = False
+            issues.append("Le patch ne modifie pas la ligne signalée (il touche un autre endroit du fichier) : "
+                          "le défaut resterait présent.")
+            score -= 0.40
+
+        for problem in patch.static_issues:          # garde-fous déterministes (patch_guards)
+            is_coherent = False
+            issues.append(problem)
+            score -= 0.40
 
         # --------------------------------------------------------------
         # 2. Portée minimale
