@@ -23,6 +23,9 @@ une copie isolée créée par IsolatedPatcher (CdC §1, §8, §12).
 Responsable : Khalil Ben Abada
 """
 
+import os
+import hashlib
+import re
 import sys
 import time
 from pathlib import Path
@@ -32,9 +35,11 @@ from pydantic import BaseModel
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from core.config import settings
 from core.schemas import RepairPatch, TestRunResult, ValidationResult, ValidationVerdict
 from repair.isolated_patcher import IsolatedPatcher
 from validation.sandbox_runner import (
+    REQUIREMENT_FILES,
     SandboxRunner,
     SandboxUnavailableError,
     make_temp_dir,
@@ -56,6 +61,7 @@ class TestBaseline(BaseModel):
     sandbox_error   : Optional[str] = None
     sandbox_image   : str = ""
     python_info     : str = ""
+    deps_shared     : bool = False   # dossier de dépendances en cache : ne pas le supprimer
 
     @property
     def has_tests(self) -> bool:
@@ -67,7 +73,11 @@ class TestBaseline(BaseModel):
         if self.sandbox_error:
             return True
         run = self.test_run
-        return run.passed == 0 and (run.errors > 0 or run.exit_code in (2, 3, 4) or run.timed_out)
+        if run.timed_out:
+            # Suite trop longue ≠ environnement cassé : la validation ciblée (tests liés au module) prend le relais.
+            # Seule une installation échouée rend l'environnement suspect.
+            return not self.install_ok
+        return run.passed == 0 and (run.errors > 0 or run.exit_code in (2, 3, 4))
 
 
 class ValidationAgent:
@@ -102,10 +112,28 @@ class ValidationAgent:
                                 sandbox_image=self.runner.image, python_info=python_info)
 
         iso = self.patcher.create_isolated_workspace(repo_path)
-        deps_dir = make_temp_dir("deps_", self.workspace_dir)
+        # Cache : mêmes fichiers de dépendances + même image = mêmes paquets. On évite ainsi de
+        # réinstaller (plusieurs minutes) à chaque analyse d'un dépôt déjà vu.
+        cache_dir = self._deps_cache_dir(iso)
+        cached = cache_dir is not None and (cache_dir / ".ok").is_file()
+        deps_dir = str(cache_dir) if cache_dir is not None else make_temp_dir("deps_", self.workspace_dir)
         try:
-            install = self.runner.prepare_dependencies(iso, deps_dir)
-            run = self.runner.run_pytest(iso, deps_dir=deps_dir)
+            if cached:
+                from validation.sandbox_runner import InstallResult
+                install = InstallResult(success=True, deps_dir=deps_dir,
+                                        message="Dépendances réutilisées depuis le cache.")
+            else:
+                if cache_dir is not None:
+                    cache_dir.mkdir(parents=True, exist_ok=True)
+                # Sans aucun test dans le dépôt, l'installation ne sert qu'aux tests de reproduction générés :
+                # on ne lui laisse pas 5 minutes (cas réel : 300 s perdus sur un dépôt Flask/celery sans test).
+                if self._repo_has_tests(iso):
+                    install = self.runner.prepare_dependencies(iso, deps_dir)
+                else:
+                    install = self.runner.prepare_dependencies(iso, deps_dir, timeout=settings.NO_TESTS_INSTALL_TIMEOUT)
+                if install.success and cache_dir is not None:
+                    (cache_dir / ".ok").write_text("ok", encoding="utf-8")
+            run = self.runner.run_pytest(iso, deps_dir=deps_dir, timeout=settings.BASELINE_TIMEOUT)
             return TestBaseline(
                 test_run=run,
                 deps_dir=deps_dir,
@@ -113,9 +141,99 @@ class ValidationAgent:
                 install_message=install.message,
                 sandbox_image=self.runner.image,
                 python_info=python_info,
+                deps_shared=cache_dir is not None and install.success,
             )
         finally:
             self.patcher.cleanup(iso)
+
+    @staticmethod
+    def _repo_has_tests(path: str) -> bool:
+        skip = {"node_modules", "venv", ".venv", ".git", "site-packages", "__pycache__"}
+        for root, dirs, files in os.walk(path):
+            dirs[:] = [d for d in dirs if d not in skip]
+            if any((f.startswith("test_") or f.endswith("_test.py")) and f.endswith(".py") for f in files):
+                return True
+        return False
+
+    def check_repro_red(self, repo_path: str, test_code: str, test_file: str,
+                        baseline: TestBaseline) -> tuple[str, str]:
+        """
+        TDD d'abord : exécute le test de reproduction sur le code d'ORIGINE (aucun patch).
+        Retourne (statut, détail) avec statut :
+          RED      le test échoue pour de bon : il reproduit le défaut (le seul cas utilisable)
+          GREEN    le test passe déjà : il ne prouve rien
+          INVALID  erreur d'import ou de syntaxe à la collecte
+          SKIPPED  vérification impossible (sandbox indisponible, langage non supporté)
+        """
+        if baseline is None or baseline.sandbox_error:
+            return "SKIPPED", "Sandbox indisponible."
+        if baseline.sandbox_image and self.runner.mode == "docker":
+            self.runner.image = baseline.sandbox_image
+        iso = self.patcher.create_isolated_workspace(repo_path)
+        try:
+            target = self._write_test_file(iso, test_file, test_code)
+            if target is None:
+                return "SKIPPED", "Chemin de test interdit."
+            run = self.runner.run_pytest(iso, baseline.deps_dir, [target], timeout=settings.SCOPED_TIMEOUT)
+            if run.all_passed:
+                return "GREEN", "Le test PASSE déjà sur le code bogué : il ne reproduit pas le défaut."
+            if getattr(run, "skipped", 0) > 0 and run.failed == 0 and run.passed == 0 and run.errors == 0:
+                return "INVALID", ("Le test de reproduction a été SAUTÉ (pytest.skip) : il n'exécute rien et ne prouve rien. "
+                                   "Écris un test qui appelle réellement le code, sans pytest.skip.")
+            invalid = run.failed == 0 and run.passed == 0 and (run.errors > 0 or run.exit_code in (2, 4, 5))
+            if invalid or run.timed_out:
+                return "INVALID", (run.output or "")[-1200:]
+            # Un test qui plante sur un nom indéfini ou un import cassé est mal écrit : il n'est « rouge » que par accident
+            broken = re.search(r"^E\s+(NameError|ModuleNotFoundError|ImportError|SyntaxError|IndentationError)\b",
+                               run.output or "", re.MULTILINE)
+            if broken and not re.search(r"^E\s+(AssertionError|assert )", run.output or "", re.MULTILINE):
+                return "INVALID", f"Le test échoue pour une mauvaise raison ({broken.group(1)}), pas à cause du défaut.\n" + (run.output or "")[-800:]
+            return "RED", (run.output or "")[-600:]
+        finally:
+            self.patcher.cleanup(iso)
+
+    @staticmethod
+    def _related_tests(workspace: str, file_path: str, limit: int = 10) -> list[str]:
+        """Fichiers de test qui importent le module modifié (validation ciblée)."""
+        stem = Path(file_path).stem
+        if stem == "__init__":
+            stem = Path(file_path).parent.name
+        pattern = re.compile(rf"^\s*(?:from|import)\s+[\w.]*\b{re.escape(stem)}\b", re.MULTILINE)
+        root = Path(workspace)
+        related: list[str] = []
+        for f in sorted(root.rglob("*.py")):
+            name = f.name
+            if not (name.startswith("test_") or name.endswith("_test.py")) or name.startswith("test_repro_"):
+                continue
+            rel = f.relative_to(root)
+            if any(part in {"node_modules", ".git", "venv", ".venv"} for part in rel.parts):
+                continue
+            try:
+                text = f.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            if pattern.search(text) or name in (f"test_{stem}.py", f"{stem}_test.py"):
+                related.append(rel.as_posix())
+            if len(related) >= limit:
+                break
+        return related
+
+    def _deps_cache_dir(self, workspace: str) -> Optional[Path]:
+        """Dossier de cache des dépendances, clé = image + contenu des fichiers de dépendances.
+        None si le dépôt n'a aucun fichier de dépendances ou en mode local (rien à installer)."""
+        if self.runner.mode != "docker":
+            return None
+        h = hashlib.sha256(self.runner.image.encode())
+        found = False
+        for name in sorted([*REQUIREMENT_FILES, "pyproject.toml", "setup.py", "setup.cfg"]):
+            f = Path(workspace) / name
+            if f.is_file():
+                h.update(name.encode())
+                h.update(f.read_bytes())
+                found = True
+        if not found:
+            return None
+        return Path(self.workspace_dir).resolve() / ".deps_cache" / h.hexdigest()[:16]
 
     @staticmethod
     def suite_budget(baseline_seconds: float) -> int:
@@ -124,7 +242,7 @@ class ValidationAgent:
 
     def release(self, baseline: Optional[TestBaseline]) -> None:
         """Supprime le dossier de dépendances partagé d'une baseline."""
-        if baseline:
+        if baseline and not baseline.deps_shared:
             remove_dir(baseline.deps_dir)
 
     # ------------------------------------------------------------------
@@ -197,6 +315,28 @@ class ValidationAgent:
                     run_before = self.runner.run_pytest(iso, baseline.deps_dir, [repro_target], timeout=budget)
                     repro_before = run_before.all_passed
 
+            # --- Suite trop longue : validation ciblée (tests liés au module modifié) ---
+            scoped = base_run.timed_out or base_run.duration_seconds > settings.SCOPED_SUITE_THRESHOLD
+            scoped_targets: list[str] = self._related_tests(iso, patch.file_path) if scoped else []
+            scoped_before = TestRunResult(mode=self.runner.mode)
+            if scoped and scoped_targets:
+                scoped_before = self.runner.run_pytest(iso, baseline.deps_dir, scoped_targets,
+                                                       timeout=settings.SCOPED_TIMEOUT)
+            if scoped:
+                # Ciblée : 2x la durée mesurée sur le code d'origine (+ marge), jamais plus de SCOPED_TIMEOUT.
+                # Cas réel (click) : un patch de testing.py a bloqué une suite 9 min au lieu de ~2.
+                budget = min(self.suite_budget(scoped_before.duration_seconds),
+                             max(120, int(scoped_before.duration_seconds * 2) + 60),
+                             settings.SCOPED_TIMEOUT)
+
+            def run_suite() -> TestRunResult:
+                if scoped:
+                    if not scoped_targets:
+                        return TestRunResult(mode=self.runner.mode)
+                    return self.runner.run_pytest(iso, baseline.deps_dir, scoped_targets, timeout=budget)
+                return self.runner.run_pytest(
+                    iso, baseline.deps_dir, ignore=[repro_target] if repro_target else None, timeout=budget)
+
             # --- Application du patch dans la copie isolée ---
             applied = self.patcher.apply_patch(iso, patch, write_repro_test=False)
             if not applied.success:
@@ -219,25 +359,21 @@ class ValidationAgent:
                 # c'est le TEST généré qui est invalide, pas forcément le patch.
                 repro_invalid = (not repro_after and run_after.failed == 0
                                  and run_after.passed == 0
-                                 and (run_after.errors > 0 or run_after.exit_code in (2, 4, 5)))
+                                 and (run_after.errors > 0 or run_after.exit_code in (2, 4, 5)
+                                      or getattr(run_after, "skipped", 0) > 0))   # test sauté : le TEST est invalide, pas le patch
 
             # --- K3.4 : suite EXISTANTE (sans le test de repro) comparée à la baseline ---
             # Le test de repro est exclu : s'il est défectueux (erreur d'import ou de
             # syntaxe), il ne doit pas casser la collecte et fausser la détection.
-            after = self.runner.run_pytest(
-                iso, baseline.deps_dir, ignore=[repro_target] if repro_target else None,
-                timeout=budget,
-            )
-            regressed = sorted(set(base_run.passed_tests) - set(after.passed_tests))
+            after = run_suite()
+            reference = scoped_before if scoped else base_run
+            regressed = sorted(set(reference.passed_tests) - set(after.passed_tests))
 
             # Relance de confirmation : seul un échec REPRODUIT est une régression.
             # Un test qui échoue puis réussit est instable (flaky) et seulement signalé.
             flaky: list[str] = []
             if regressed and not after.timed_out:
-                rerun = self.runner.run_pytest(
-                    iso, baseline.deps_dir, ignore=[repro_target] if repro_target else None,
-                    timeout=budget,
-                )
+                rerun = run_suite()
                 if not rerun.timed_out:
                     confirmed = sorted(set(regressed) - set(rerun.passed_tests))
                     flaky = sorted(set(regressed) - set(confirmed))
@@ -246,7 +382,18 @@ class ValidationAgent:
             flaky_note = (f" {len(flaky)} test(s) instable(s) ignoré(s) (échec non reproduit) : "
                           f"{', '.join(flaky[:3])}." if flaky else "")
 
+            if scoped:
+                flaky_note += (f" Suite complète trop longue : régressions vérifiées sur {len(scoped_targets)} "
+                               "fichier(s) de test associé(s) au module modifié." if scoped_targets else
+                               " Suite complète trop longue et aucun test associé trouvé : "
+                               "régressions NON vérifiées.")
+
             # --- Décision ---
+            if after.timed_out and (scoped_before.timed_out if scoped else base_run.timed_out):
+                return result(ValidationVerdict.AUDIT_ONLY,
+                              "La suite de tests dépassait déjà le délai AVANT le patch : "
+                              "impossible de conclure sur les régressions (revue humaine).",
+                              repro_before=repro_before, repro_after=repro_after, after=after, flaky=flaky)
             if after.timed_out:
                 return result(ValidationVerdict.REJECTED,
                               "La suite de tests ne se termine plus après le patch (timeout) : "
@@ -300,12 +447,16 @@ class ValidationAgent:
     @staticmethod
     def _write_repro_test(iso: str, patch: RepairPatch) -> Optional[str]:
         """Écrit le test de repro dans la copie isolée (anti path traversal). Retourne son chemin relatif."""
+        return ValidationAgent._write_test_file(iso, patch.repro_test_file, patch.repro_test_code)
+
+    @staticmethod
+    def _write_test_file(iso: str, rel_path: str, code: str) -> Optional[str]:
         root = Path(iso).resolve()
-        target = (root / patch.repro_test_file).resolve()
+        target = (root / rel_path).resolve()
         try:
             rel = target.relative_to(root)
         except ValueError:
             return None
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(patch.repro_test_code, encoding="utf-8", newline="\n")
+        target.write_text(code, encoding="utf-8", newline="\n")
         return rel.as_posix()

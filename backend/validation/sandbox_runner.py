@@ -1,21 +1,7 @@
-"""
-backend/validation/sandbox_runner.py
-Tâche K3.2 (US06) : Exécution de Pytest en sandbox Docker avec timeout strict.
-
-Principes (CdC §12 « Sécurité : exécuter le code analysé dans un environnement isolé ») :
-  - Les tests du dépôt analysé s'exécutent dans le conteneur `sandbox-python`,
-    SANS réseau, avec CPU / mémoire / nombre de processus limités, sans privilèges.
-  - Timeout strict PAR test (pytest-timeout) + timeout GLOBAL de l'exécution :
-    une boucle infinie dans le code patché ne bloque jamais le système.
-  - Les dépendances du dépôt sont installées UNE fois (conteneur avec réseau)
-    dans un dossier dédié, puis montées en lecture seule pour chaque exécution.
-  - Les résultats sont lus depuis le rapport JUnit XML de pytest (aucun plugin requis).
-
-Responsable : Khalil Ben Abada
-"""
 
 import os
 import shutil
+import re
 import subprocess
 import sys
 import time
@@ -141,7 +127,7 @@ class SandboxRunner:
     # Installation des dépendances (une fois par dépôt)
     # ------------------------------------------------------------------
 
-    def prepare_dependencies(self, workspace: str, deps_dir: str) -> InstallResult:
+    def prepare_dependencies(self, workspace: str, deps_dir: str, timeout: Optional[int] = None) -> InstallResult:
         """
         Installe les dépendances du dépôt dans `deps_dir` (pip --target).
         Seule étape exécutée AVEC réseau ; les tests tournent ensuite sans réseau.
@@ -174,16 +160,17 @@ class SandboxRunner:
             self.image, "sh", "-c", f"FAIL=0 ; {script}",
         ]
         start = time.time()
+        install_timeout = timeout or self.install_timeout
         try:
             res = subprocess.run(
                 cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                text=True, encoding="utf-8", errors="replace", timeout=self.install_timeout,
+                text=True, encoding="utf-8", errors="replace", timeout=install_timeout,
             )
         except subprocess.TimeoutExpired:
             self._kill(name)
             return InstallResult(
                 success=False, deps_dir=str(deps),
-                message=f"Installation interrompue après {self.install_timeout}s (INSTALL_TIMEOUT).",
+                message=f"Installation interrompue après {install_timeout}s (INSTALL_TIMEOUT).",
             )
         ok = res.returncode == 0
         return InstallResult(
@@ -210,7 +197,14 @@ class SandboxRunner:
         steps = []
         for req in REQUIREMENT_FILES:
             if (ws / req).is_file():
-                steps.append(f"pip install -q --target /deps -r {req} || FAIL=1")
+                # pip -r est atomique : un seul paquet en échec n'installe rien. En repli,
+                # on installe ligne par ligne pour récupérer un maximum de dépendances.
+                steps.append(
+                    f"pip install -q --target /deps -r {req} || {{ FAIL=1 ; "
+                    f"sed -e 's/\\r$//' -e 's/[[:space:]]#.*$//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' {req} "
+                    f"| grep -vE '^(#|-|$)' | while IFS= read -r l ; do "
+                    f"pip install -q --target /deps \"$l\" || true ; done ; }}"
+                )
         if (ws / "pyproject.toml").is_file() or (ws / "setup.py").is_file():
             # Extras de test usuels ; pip ignore (avec un avertissement) ceux qui n'existent pas
             steps.append(
@@ -269,11 +263,36 @@ class SandboxRunner:
         result.timed_out = timed_out
         result.mode = self.mode
         result.duration_seconds = round(duration, 2)
+        if timed_out and result.total == 0:
+            # Le rapport junit n'est écrit qu'à la fin : sur timeout on récupère ce qui s'est déjà exécuté
+            # (points de progression de pytest) au lieu d'annoncer « 0 test » pour une suite saine mais lente.
+            partial = self._parse_progress(output)
+            result.passed, result.failed, result.errors = partial.passed, partial.failed, partial.errors
+            result.skipped, result.progress_percent = partial.skipped, partial.progress_percent
+            if partial.failed or partial.errors:
+                result.failed_tests.append("<échec observé avant l'interruption : nom inconnu>")
         result.output = output[-OUTPUT_TAIL_CHARS:]
-        if timed_out and not result.failed_tests:
+        if timed_out and not result.failed_tests and result.total == 0:
             result.errors += 1
             result.failed_tests.append("<suite interrompue : timeout global>")
         return result
+
+    @staticmethod
+    def _parse_progress(output: str) -> TestRunResult:
+        """Compte les résultats affichés par pytest -q (lignes de points « ..F.s [ 57%] ») dans une sortie partielle."""
+        res = TestRunResult()
+        for line in (output or "").splitlines():
+            m = re.match(r"^([.FEsxX]+)(?:\s+\[\s*(\d+)%\])?\s*$", line.strip())
+            if not m:
+                continue
+            marks = m.group(1)
+            res.passed += marks.count(".")
+            res.failed += marks.count("F")
+            res.errors += marks.count("E")
+            res.skipped += marks.count("s") + marks.count("x") + marks.count("X")
+            if m.group(2):
+                res.progress_percent = int(m.group(2))
+        return res
 
     def _pythonpath(self, ws: Path, root: str, deps_root: Optional[str], sep: str) -> str:
         # Le code du workspace (donc le code PATCHÉ) passe toujours avant les dépendances
