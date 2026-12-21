@@ -13,12 +13,11 @@ import socket
 import subprocess
 import sys
 from pathlib import Path
+import contextlib
 
 for _stream in (sys.stdout, sys.stderr):   # console Windows cp1252 : évite UnicodeEncodeError
-    try:
+    with contextlib.suppress(Exception):
         _stream.reconfigure(encoding="utf-8", errors="replace")
-    except Exception:
-        pass
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from core.config import settings  # noqa: E402
 

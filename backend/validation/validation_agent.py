@@ -29,7 +29,6 @@ import re
 import sys
 import time
 from pathlib import Path
-from typing import Optional
 
 from pydantic import BaseModel
 
@@ -55,10 +54,10 @@ class TestBaseline(BaseModel):
     __test__ = False
 
     test_run        : TestRunResult
-    deps_dir        : Optional[str] = None
+    deps_dir        : str | None = None
     install_ok      : bool = True
     install_message : str = ""
-    sandbox_error   : Optional[str] = None
+    sandbox_error   : str | None = None
     sandbox_image   : str = ""
     python_info     : str = ""
     deps_shared     : bool = False   # dossier de dépendances en cache : ne pas le supprimer
@@ -85,8 +84,8 @@ class ValidationAgent:
 
     def __init__(
         self,
-        runner: Optional[SandboxRunner] = None,
-        patcher: Optional[IsolatedPatcher] = None,
+        runner: SandboxRunner | None = None,
+        patcher: IsolatedPatcher | None = None,
         workspace_dir: str = "workspace_temp",
     ):
         self.runner = runner or SandboxRunner()
@@ -149,7 +148,7 @@ class ValidationAgent:
     @staticmethod
     def _repo_has_tests(path: str) -> bool:
         skip = {"node_modules", "venv", ".venv", ".git", "site-packages", "__pycache__"}
-        for root, dirs, files in os.walk(path):
+        for _root, dirs, files in os.walk(path):
             dirs[:] = [d for d in dirs if d not in skip]
             if any((f.startswith("test_") or f.endswith("_test.py")) and f.endswith(".py") for f in files):
                 return True
@@ -218,7 +217,7 @@ class ValidationAgent:
                 break
         return related
 
-    def _deps_cache_dir(self, workspace: str) -> Optional[Path]:
+    def _deps_cache_dir(self, workspace: str) -> Path | None:
         """Dossier de cache des dépendances, clé = image + contenu des fichiers de dépendances.
         None si le dépôt n'a aucun fichier de dépendances ou en mode local (rien à installer)."""
         if self.runner.mode != "docker":
@@ -240,7 +239,7 @@ class ValidationAgent:
         """5x la durée de la baseline + 60 s de marge (démarrage Docker), au moins 120 s."""
         return max(120, int(baseline_seconds * 5) + 60)
 
-    def release(self, baseline: Optional[TestBaseline]) -> None:
+    def release(self, baseline: TestBaseline | None) -> None:
         """Supprime le dossier de dépendances partagé d'une baseline."""
         if baseline and not baseline.deps_shared:
             remove_dir(baseline.deps_dir)
@@ -261,10 +260,10 @@ class ValidationAgent:
 
         def result(verdict: ValidationVerdict, reason: str, *,
                    repro_before: bool = False, repro_after: bool = False,
-                   after: Optional[TestRunResult] = None,
-                   regressed: Optional[list[str]] = None,
-                   flaky: Optional[list[str]] = None,
-                   trace: Optional[str] = None) -> ValidationResult:
+                   after: TestRunResult | None = None,
+                   regressed: list[str] | None = None,
+                   flaky: list[str] | None = None,
+                   trace: str | None = None) -> ValidationResult:
             after = after or TestRunResult(mode=self.runner.mode)
             return ValidationResult(
                 defect_id=patch.defect_id,
@@ -445,12 +444,12 @@ class ValidationAgent:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _write_repro_test(iso: str, patch: RepairPatch) -> Optional[str]:
+    def _write_repro_test(iso: str, patch: RepairPatch) -> str | None:
         """Écrit le test de repro dans la copie isolée (anti path traversal). Retourne son chemin relatif."""
         return ValidationAgent._write_test_file(iso, patch.repro_test_file, patch.repro_test_code)
 
     @staticmethod
-    def _write_test_file(iso: str, rel_path: str, code: str) -> Optional[str]:
+    def _write_test_file(iso: str, rel_path: str, code: str) -> str | None:
         root = Path(iso).resolve()
         target = (root / rel_path).resolve()
         try:

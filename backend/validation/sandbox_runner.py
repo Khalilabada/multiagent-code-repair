@@ -8,7 +8,6 @@ import time
 import uuid
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from typing import Optional
 
 from pydantic import BaseModel
 
@@ -17,6 +16,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from core.config import settings
 from core.schemas import TestRunResult
 from validation.python_env import SUPPORTED_VERSIONS, pick_python_version
+import contextlib
+
+_JUNIT_MAX_BYTES = 20 * 1024 * 1024   # un rapport JUnit légitime reste très en dessous
 
 SANDBOX_IMAGE = "sandbox-python:latest"
 OUTPUT_TAIL_CHARS = 4000
@@ -39,7 +41,7 @@ class SandboxUnavailableError(RuntimeError):
 class InstallResult(BaseModel):
     """Résultat de l'installation des dépendances du dépôt dans la sandbox."""
     success  : bool
-    deps_dir : Optional[str] = None
+    deps_dir : str | None = None
     message  : str
     output   : str = ""
 
@@ -54,11 +56,11 @@ class SandboxRunner:
 
     def __init__(
         self,
-        mode: Optional[str] = None,
+        mode: str | None = None,
         image: str = SANDBOX_IMAGE,
-        test_timeout: Optional[int] = None,
-        suite_timeout: Optional[int] = None,
-        install_timeout: Optional[int] = None,
+        test_timeout: int | None = None,
+        suite_timeout: int | None = None,
+        install_timeout: int | None = None,
     ):
         self.mode = (mode or settings.SANDBOX_MODE).lower()
         if self.mode not in ("docker", "local"):
@@ -127,7 +129,7 @@ class SandboxRunner:
     # Installation des dépendances (une fois par dépôt)
     # ------------------------------------------------------------------
 
-    def prepare_dependencies(self, workspace: str, deps_dir: str, timeout: Optional[int] = None) -> InstallResult:
+    def prepare_dependencies(self, workspace: str, deps_dir: str, timeout: int | None = None) -> InstallResult:
         """
         Installe les dépendances du dépôt dans `deps_dir` (pip --target).
         Seule étape exécutée AVEC réseau ; les tests tournent ensuite sans réseau.
@@ -220,10 +222,10 @@ class SandboxRunner:
     def run_pytest(
         self,
         workspace: str,
-        deps_dir: Optional[str] = None,
-        targets: Optional[list[str]] = None,
-        ignore: Optional[list[str]] = None,
-        timeout: Optional[int] = None,
+        deps_dir: str | None = None,
+        targets: list[str] | None = None,
+        ignore: list[str] | None = None,
+        timeout: int | None = None,
     ) -> TestRunResult:
         """
         Lance pytest dans `workspace` (sur `targets` si fourni, sinon toute la suite,
@@ -254,10 +256,8 @@ class SandboxRunner:
         duration = time.time() - start
 
         result = self._parse_junit(junit_host)
-        try:
+        with contextlib.suppress(OSError):
             junit_host.unlink(missing_ok=True)
-        except OSError:
-            pass
 
         result.exit_code = exit_code
         result.timed_out = timed_out
@@ -294,7 +294,7 @@ class SandboxRunner:
                 res.progress_percent = int(m.group(2))
         return res
 
-    def _pythonpath(self, ws: Path, root: str, deps_root: Optional[str], sep: str) -> str:
+    def _pythonpath(self, ws: Path, root: str, deps_root: str | None, sep: str) -> str:
         # Le code du workspace (donc le code PATCHÉ) passe toujours avant les dépendances
         parts = [root]
         if (ws / "src").is_dir():
@@ -303,7 +303,7 @@ class SandboxRunner:
             parts.append(deps_root)
         return sep.join(parts)
 
-    def _run_docker(self, ws: Path, deps_dir: Optional[str], pytest_args: list[str], limit: int):
+    def _run_docker(self, ws: Path, deps_dir: str | None, pytest_args: list[str], limit: int):
         name = f"mcr-test-{uuid.uuid4().hex[:8]}"
         cmd = [
             "docker", "run", "--rm", "--name", name,
@@ -332,7 +332,7 @@ class SandboxRunner:
             out = e.stdout if isinstance(e.stdout, str) else ""
             return -1, out + f"\n[TIMEOUT] Suite interrompue après {limit}s.", True
 
-    def _run_local(self, ws: Path, deps_dir: Optional[str], pytest_args: list[str], limit: int):
+    def _run_local(self, ws: Path, deps_dir: str | None, pytest_args: list[str], limit: int):
         args = [sys.executable, "-m", "pytest"]
         try:
             import pytest_timeout  # noqa: F401
@@ -367,9 +367,16 @@ class SandboxRunner:
         result = TestRunResult()
         if not junit_path.is_file():
             return result
+        # Ce fichier est écrit PAR LES TESTS du dépôt analysé (code non fiable) : on borne sa taille et on refuse
+        # toute déclaration DOCTYPE/ENTITY (attaque « XML bomb ») avant de l'analyser.
         try:
-            root = ET.parse(junit_path).getroot()
-        except ET.ParseError:
+            if junit_path.stat().st_size > _JUNIT_MAX_BYTES:
+                return result
+            raw = junit_path.read_bytes()
+            if b"<!DOCTYPE" in raw or b"<!ENTITY" in raw:
+                return result
+            root = ET.fromstring(raw)  # noqa: S314 - DOCTYPE/ENTITY refusés ci-dessus
+        except (ET.ParseError, OSError):
             return result
 
         for case in root.iter("testcase"):
@@ -397,6 +404,6 @@ def make_temp_dir(prefix: str, base: str = "workspace_temp") -> str:
     return tempfile.mkdtemp(prefix=prefix, dir=base)
 
 
-def remove_dir(path: Optional[str]) -> None:
+def remove_dir(path: str | None) -> None:
     if path and Path(path).exists():
         shutil.rmtree(path, ignore_errors=True)

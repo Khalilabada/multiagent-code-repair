@@ -9,7 +9,7 @@ Chaque appel retourne un ConnectorResult ; aucune exception ne remonte a l'appel
 from __future__ import annotations
 
 import time
-from typing import Callable, Optional
+from collections.abc import Callable
 
 import httpx
 from pydantic import BaseModel
@@ -22,10 +22,10 @@ BACKOFF_MAX = 15.0
 
 
 class ConnectorResult(BaseModel):
-    content: Optional[str] = None
+    content: str | None = None
     model: str = ""
-    status: Optional[int] = None
-    error: Optional[str] = None
+    status: int | None = None
+    error: str | None = None
     latency_s: float = 0.0
     tokens_in: int = 0
     tokens_out: int = 0

@@ -9,7 +9,8 @@ Les composants metier sont injectables (tests) et construits a la demande.
 
 from __future__ import annotations
 
-from typing import Any, Callable, Optional
+from typing import Any
+from collections.abc import Callable
 
 from pydantic import BaseModel, Field
 
@@ -39,7 +40,7 @@ class PreflightSkill(Skill[PreflightInput, PreflightReport]):
     input_model = PreflightInput
     output_model = PreflightReport
 
-    def __init__(self, checker: Optional[PreflightChecker] = None):
+    def __init__(self, checker: PreflightChecker | None = None):
         self._checker = checker
 
     def execute(self, data: PreflightInput) -> PreflightReport:
@@ -73,7 +74,7 @@ class StaticAnalysisSkill(Skill[StaticAnalysisInput, StaticAnalysisOutput]):
     input_model = StaticAnalysisInput
     output_model = StaticAnalysisOutput
 
-    def __init__(self, analyzer: Optional[StaticAnalyzer] = None):
+    def __init__(self, analyzer: StaticAnalyzer | None = None):
         self._analyzer = analyzer
 
     def execute(self, data: StaticAnalysisInput) -> StaticAnalysisOutput:
@@ -89,7 +90,7 @@ class StaticAnalysisSkill(Skill[StaticAnalysisInput, StaticAnalysisOutput]):
 # ---------------------------------------------------------------------------
 class KnowledgeSearchInput(BaseModel):
     query: str = Field(..., min_length=1, description="Texte de recherche (regle, erreur, extrait de code)")
-    language: Optional[str] = Field("python", description="Filtre de langage (les fiches universelles sont incluses)")
+    language: str | None = Field("python", description="Filtre de langage (les fiches universelles sont incluses)")
     n_results: int = Field(2, ge=1, le=10, description="Nombre maximal de fiches")
 
 
@@ -110,7 +111,7 @@ class KnowledgeSearchSkill(Skill[KnowledgeSearchInput, KnowledgeSearchOutput]):
     input_model = KnowledgeSearchInput
     output_model = KnowledgeSearchOutput
 
-    def __init__(self, retriever_factory: Optional[Callable[[], Any]] = None, retriever: Any = None):
+    def __init__(self, retriever_factory: Callable[[], Any] | None = None, retriever: Any = None):
         self._retriever = retriever
         self._factory = retriever_factory
 

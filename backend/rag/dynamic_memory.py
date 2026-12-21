@@ -15,7 +15,6 @@ import hashlib
 import json
 import sys
 from pathlib import Path
-from typing import Optional
 
 import chromadb
 from chromadb.config import Settings as ChromaSettings
@@ -33,7 +32,7 @@ from core.schemas import (
 )
 
 
-def certification_issue(patch: RepairPatch, validation: ValidationResult) -> Optional[str]:
+def certification_issue(patch: RepairPatch, validation: ValidationResult) -> str | None:
     """
     Retourne None si la correction est certifiée (mémorisable), sinon la raison du refus.
     Critères (Anti-Piège 3) : verdict ACCEPTED, repro ROUGE avant et VERT après,
@@ -53,7 +52,7 @@ def certification_issue(patch: RepairPatch, validation: ValidationResult) -> Opt
     return None
 
 
-def defect_query_text(candidate: DefectCandidate, analysis: Optional[DefectAnalysis]) -> str:
+def defect_query_text(candidate: DefectCandidate, analysis: DefectAnalysis | None) -> str:
     """Requête de recherche construite comme RepairExperience.to_rag_text (même forme -> meilleure similarité)."""
     parts = [
         f"Langage: {candidate.language}",
@@ -71,7 +70,7 @@ def defect_query_text(candidate: DefectCandidate, analysis: Optional[DefectAnaly
 class DynamicRepairMemory:
     """Mémoire d'expériences de réparation persistée dans ChromaDB."""
 
-    def __init__(self, persist_dir: Optional[str] = None, collection_name: Optional[str] = None):
+    def __init__(self, persist_dir: str | None = None, collection_name: str | None = None):
         if persist_dir:
             self.persist_dir = Path(persist_dir).resolve()
         else:
@@ -101,9 +100,11 @@ class DynamicRepairMemory:
     @staticmethod
     def make_experience_id(language: str, file_path: str, search_block: str, replace_block: str) -> str:
         """ID déterministe : rejouer la même correction met à jour l'expérience au lieu de la dupliquer."""
-        norm = lambda s: "\n".join(line.rstrip() for line in s.strip().splitlines())
+        def norm(s: str) -> str:
+            return "\n".join(line.rstrip() for line in s.strip().splitlines())
+
         key = "\x00".join([language.lower(), file_path.replace("\\", "/"), norm(search_block), norm(replace_block)])
-        return "EXP-" + hashlib.sha1(key.encode("utf-8")).hexdigest()[:16]
+        return "EXP-" + hashlib.sha1(key.encode("utf-8"), usedforsecurity=False).hexdigest()[:16]
 
     def build_experience(
         self,
@@ -142,7 +143,7 @@ class DynamicRepairMemory:
         patch: RepairPatch,
         validation: ValidationResult,
         repo_url: str = "",
-    ) -> tuple[Optional[RepairExperience], str]:
+    ) -> tuple[RepairExperience | None, str]:
         """
         Mémorise la correction si elle est certifiée par US06.
         Retourne (expérience, message) — expérience = None si refusée.
@@ -193,7 +194,7 @@ class DynamicRepairMemory:
     # Mémoire négative : corrections rejetées
     # ------------------------------------------------------------------
 
-    def record_rejection(self, candidate: DefectCandidate, analysis: Optional[DefectAnalysis],
+    def record_rejection(self, candidate: DefectCandidate, analysis: DefectAnalysis | None,
                          patch: RepairPatch, reason: str, repo_url: str = "") -> str:
         """Mémorise une correction REJETÉE avec la raison du refus. Retourne l'identifiant (REJ-...)."""
         rid = self.make_experience_id(candidate.language, patch.file_path,
@@ -215,8 +216,8 @@ class DynamicRepairMemory:
     def count_rejected(self) -> int:
         return self.rejected.count()
 
-    def retrieve_rejections(self, candidate: DefectCandidate, analysis: Optional[DefectAnalysis] = None,
-                            n_results: int = 2, max_distance: Optional[float] = None) -> list[dict]:
+    def retrieve_rejections(self, candidate: DefectCandidate, analysis: DefectAnalysis | None = None,
+                            n_results: int = 2, max_distance: float | None = None) -> list[dict]:
         """Corrections rejetées les plus proches du défaut (même langage, sous le seuil de distance)."""
         total = self.rejected.count()
         if total == 0:
@@ -251,7 +252,7 @@ class DynamicRepairMemory:
                 "Ne reproposer PAS cette approche : en choisir une différente.\n")
         return "\n".join(blocks)
 
-    def get(self, experience_id: str) -> Optional[RepairExperience]:
+    def get(self, experience_id: str) -> RepairExperience | None:
         res = self.collection.get(ids=[experience_id], include=["metadatas"])
         if not res["ids"]:
             return None
@@ -264,9 +265,9 @@ class DynamicRepairMemory:
     def retrieve(
         self,
         query: str,
-        language: Optional[str] = None,
-        n_results: Optional[int] = None,
-        max_distance: Optional[float] = None,
+        language: str | None = None,
+        n_results: int | None = None,
+        max_distance: float | None = None,
     ) -> list[tuple[RepairExperience, float]]:
         """
         Expériences ACCEPTED les plus proches de `query`, du même langage,
@@ -305,9 +306,9 @@ class DynamicRepairMemory:
     def retrieve_for_defect(
         self,
         candidate: DefectCandidate,
-        analysis: Optional[DefectAnalysis] = None,
-        n_results: Optional[int] = None,
-        max_distance: Optional[float] = None,
+        analysis: DefectAnalysis | None = None,
+        n_results: int | None = None,
+        max_distance: float | None = None,
     ) -> list[tuple[RepairExperience, float]]:
         return self.retrieve(
             query=defect_query_text(candidate, analysis),

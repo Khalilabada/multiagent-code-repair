@@ -27,7 +27,6 @@ Responsable : Khalil Ben Abada
 
 import sys
 from pathlib import Path
-from typing import Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -164,7 +163,7 @@ def classify_validation(
     return False, validation.reason
 
 
-def best_unproven(candidates: list[tuple[RepairPatch, Optional[ValidationResult]]]):
+def best_unproven(candidates: list[tuple[RepairPatch, ValidationResult | None]]):
     """
     Parmi les patchs non prouvés, celui à proposer en revue humaine (AUDIT_ONLY) :
     un patch validé sans régression vaut mieux qu'un patch jamais validé ; un patch

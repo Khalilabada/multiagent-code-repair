@@ -469,3 +469,24 @@ def test_exemples_et_docs_ne_sont_pas_du_code_produit():
     assert is_example_file("docs\\conf.py")
     assert not is_example_file("src/click/core.py")
     assert not is_example_file("examples.py")          # un fichier nommé ainsi n'est pas un dossier d'exemples
+
+
+# ---------------- rapport JUnit écrit par du code non fiable : pas de « XML bomb » ----------------
+
+def test_rapport_junit_valide_est_lu_et_rapport_piege_est_refuse(tmp_path):
+    from validation.sandbox_runner import SandboxRunner
+    ok = tmp_path / "ok.xml"
+    ok.write_text('<testsuites><testsuite><testcase classname="t" name="test_a"/></testsuite></testsuites>',
+                  encoding="utf-8")
+    assert SandboxRunner._parse_junit(ok).passed == 1
+
+    bomb = tmp_path / "bomb.xml"
+    bomb.write_text('<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "aaaa"><!ENTITY b "&a;&a;&a;&a;">]>'
+                    '<testsuites><testsuite><testcase classname="t" name="test_a">&b;</testcase></testsuite></testsuites>',
+                    encoding="utf-8")
+    res = SandboxRunner._parse_junit(bomb)
+    assert res.total == 0                                  # refusé, rien n'est interprété
+
+    huge = tmp_path / "huge.xml"
+    huge.write_bytes(b"<testsuites>" + b" " * (21 * 1024 * 1024) + b"</testsuites>")
+    assert SandboxRunner._parse_junit(huge).total == 0     # trop gros : refusé

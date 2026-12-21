@@ -20,7 +20,7 @@ import traceback
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, Optional
+from collections.abc import Callable
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from core.config import settings
 from core.schemas import (
@@ -38,6 +38,7 @@ from core.schemas import (
     ValidationVerdict,
 )
 from orchestrator import workflow
+import contextlib
 
 # Callback de progression : (étape, message, pourcentage 0-100) — branché plus tard sur l'API /status
 EventCallback = Callable[[str, str, int], None]
@@ -91,10 +92,8 @@ class _BaselineJob:
             self.baseline = baseline
             abandoned = self._abandoned
         if abandoned:   # plus personne n'attend le résultat : on libère ses ressources
-            try:
+            with contextlib.suppress(Exception):
                 self.validator.release(baseline)
-            except Exception:
-                pass
 
     def wait(self):
         self.thread.join()
@@ -134,13 +133,13 @@ class RepairOrchestrator:
         validator=None,
         memory=None,
         validate: bool = True,
-        max_iterations: Optional[int] = None,
-        max_defects: Optional[int] = None,
-        max_llm_files: Optional[int] = None,
-        pipeline_timeout: Optional[int] = None,
-        workspace_dir: Optional[str] = None,
-        on_event: Optional[EventCallback] = None,
-        select_defects: Optional[Callable] = None,
+        max_iterations: int | None = None,
+        max_defects: int | None = None,
+        max_llm_files: int | None = None,
+        pipeline_timeout: int | None = None,
+        workspace_dir: str | None = None,
+        on_event: EventCallback | None = None,
+        select_defects: Callable | None = None,
         triager=None,
     ):
         self.workspace_dir = workspace_dir or settings.WORKSPACE_DIR
@@ -222,9 +221,9 @@ class RepairOrchestrator:
             started_at=datetime.now(),
             max_iterations=self.max_iterations,
         )
-        local_path: Optional[str] = None
+        local_path: str | None = None
         baseline = None
-        baseline_job: Optional[_BaselineJob] = None
+        baseline_job: _BaselineJob | None = None
         self._hints = {}
         stage = PipelineStage.INGESTION
 
@@ -502,7 +501,7 @@ class RepairOrchestrator:
     def _repair_defect(self, idx: int, candidate: DefectCandidate, local_path: str, baseline,
                        repo_url: str, stage: PipelineStage, progress: int) -> DefectOutcome:
         outcome = DefectOutcome(defect=candidate, status=DefectStatus.FAILED)
-        tried: list[tuple[RepairPatch, Optional[ValidationResult]]] = []
+        tried: list[tuple[RepairPatch, ValidationResult | None]] = []
         rejected: list[tuple[RepairPatch, str]] = []   # corrections refusées (revue ou tests) -> mémoire négative
         environment_ok = baseline is not None and not baseline.sandbox_error and not baseline.environment_broken
         feedback = self._with_hint(candidate, "")
@@ -600,7 +599,7 @@ class RepairOrchestrator:
         return outcome
 
     def _prepare_red_test(self, candidate: DefectCandidate, source: str, local_path: str, baseline,
-                          stage: PipelineStage, progress: int) -> tuple[Optional[str], Optional[DefectAnalysis]]:
+                          stage: PipelineStage, progress: int) -> tuple[str | None, DefectAnalysis | None]:
         """
         TDD d'abord : obtient un test de reproduction VÉRIFIÉ ROUGE sur le code d'origine avant de
         générer le patch. Retourne le test (imposé au patch), "" (défaut non testable : pas de test),
@@ -652,7 +651,7 @@ class RepairOrchestrator:
             except Exception as exc:
                 print(f"⚠️ Mémorisation du rejet impossible : {exc}")
 
-    def _memorize(self, candidate, analysis, patch, validation, repo_url) -> Optional[str]:
+    def _memorize(self, candidate, analysis, patch, validation, repo_url) -> str | None:
         if self.memory is None:
             return None
         try:

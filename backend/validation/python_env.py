@@ -16,7 +16,6 @@ import configparser
 import re
 import tomllib
 from pathlib import Path
-from typing import Optional
 
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 
@@ -25,7 +24,7 @@ SUPPORTED_VERSIONS = ["3.10", "3.11", "3.12", "3.13"]
 DEFAULT_VERSION = "3.11"
 
 
-def read_python_requirement(repo: Path) -> tuple[Optional[str], Optional[str]]:
+def read_python_requirement(repo: Path) -> tuple[str | None, str | None]:
     """Retourne (contrainte brute, fichier source) ou (None, None) si rien n'est déclaré."""
     repo = Path(repo)
 
@@ -78,7 +77,7 @@ def to_specifier_sets(raw: str) -> list[SpecifierSet]:
     for alternative in raw.split("||"):
         parts = []
         for token in re.split(r"[,\s]+(?=[<>=!~^\d*])", alternative.strip()):
-            token = token.strip().rstrip(",")
+            token = token.strip().rstrip(",")  # noqa: S105 - fragment de version, pas un mot de passe
             if not token or token == "*":
                 continue
             if token.startswith("^"):                      # Poetry ^3.12 -> >=3.12,<4.0
