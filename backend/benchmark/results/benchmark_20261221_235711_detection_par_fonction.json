@@ -1,0 +1,87 @@
+{
+  "meta": {
+    "date": "2026-12-21 23:57",
+    "tdd_first": true,
+    "rag": true,
+    "validate": true,
+    "max_defects": 6,
+    "iterations": 2,
+    "repeat": 1
+  },
+  "summary": {
+    "detection_precision_lower_bound": 0.002,
+    "detection_f1": 0.003,
+    "patches_produced": 1,
+    "wrong_patches": 1,
+    "wrong_patches_accepted_by_naive_criterion": 1,
+    "wrong_patches_blocked_by_proof": 1,
+    "cases": 4,
+    "detection_recall": 0.25,
+    "proven_fix_rate": 0.0,
+    "false_proofs": 0,
+    "proof_precision": null,
+    "correct_patch_rate": 0.0,
+    "unproven_correct": 0,
+    "missed": 3,
+    "avg_seconds": 677.2,
+    "avg_extra_defects": 3.8
+  },
+  "rows": [
+    {
+      "verdict": "MISSED",
+      "detected": false,
+      "status": null,
+      "patch_correct": null,
+      "extra_defects": 6,
+      "case": "bo_c1c25da",
+      "seconds": 474.8,
+      "pipeline_status": "COMPLETED",
+      "defects_detected": 258,
+      "errors": [],
+      "run": 1
+    },
+    {
+      "detected": true,
+      "status": "AUDIT_ONLY",
+      "defect_id": "DEF-025",
+      "extra_defects": 5,
+      "patch_correct": false,
+      "reason": "Patch non prouvé, revue humaine nécessaire. AUDIT_ONLY : Aucun test de reproduction fourni : la correction ne peut pas être prouvée, mais aucune régression détectée.",
+      "naive_accept": true,
+      "naive_false_accept": true,
+      "verdict": "UNPROVEN_WRONG",
+      "case": "bo_f5f5cd8",
+      "seconds": 466.5,
+      "pipeline_status": "COMPLETED",
+      "defects_detected": 238,
+      "errors": [],
+      "run": 1
+    },
+    {
+      "verdict": "MISSED",
+      "detected": false,
+      "status": null,
+      "patch_correct": null,
+      "extra_defects": 2,
+      "case": "mi_71e070b",
+      "seconds": 1140.5,
+      "pipeline_status": "COMPLETED",
+      "defects_detected": 77,
+      "errors": [],
+      "run": 1
+    },
+    {
+      "verdict": "MISSED",
+      "detected": false,
+      "status": null,
+      "patch_correct": null,
+      "extra_defects": 2,
+      "case": "mi_af341af",
+      "seconds": 627.0,
+      "pipeline_status": "COMPLETED",
+      "defects_detected": 83,
+      "errors": [],
+      "run": 1
+    }
+  ]
+}
