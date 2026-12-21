@@ -17,7 +17,7 @@ export default function DiffView({ diff }) {
     return <p className="text-sm italic text-slate-400">Aucun diff disponible.</p>
   }
   return (
-    <div className="overflow-x-auto rounded-lg border border-slate-200 font-mono text-xs leading-5">
+    <div className="overflow-x-auto rounded-md border border-slate-200 font-mono text-xs leading-5">
       {lines.map((line, i) => (
         <div key={i} className={`whitespace-pre px-3 ${lineClass(line)}`}>
           {line || ' '}

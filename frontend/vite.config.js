@@ -15,3 +15,5 @@ export default defineConfig({
     },
   },
 })
+
+// Tailwind : thème (couleurs brand/ink) défini dans tailwind.config.js ; modifier ce fichier force Vite à recharger la config.

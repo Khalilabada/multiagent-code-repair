@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { errorMessage, eventsUrl, getResults, getStatus } from '../api.js'
+import { cancelJob, errorMessage, eventsUrl, getCandidates, getResults, getStatus } from '../api.js'
 import Dashboard from '../components/Dashboard.jsx'
 import ProgressTracker from '../components/ProgressTracker.jsx'
+import ReviewPanel from '../components/ReviewPanel.jsx'
 
 /** Suivi en direct d'une analyse (SSE), puis affichage du tableau de bord des résultats. */
 /** key={jobId} : l'état est réinitialisé par remontage quand on change d'analyse. */
@@ -16,6 +17,7 @@ function Job({ jobId }) {
   const [events, setEvents] = useState([])
   const [report, setReport] = useState(null)
   const [error, setError] = useState('')
+  const [review, setReview] = useState(null) // { candidates, timeout_seconds } quand l'humain doit choisir
   const seen = useRef(new Set())
 
   useEffect(() => {
@@ -30,6 +32,7 @@ function Job({ jobId }) {
         setStatus(s)
         if (s.status === 'completed') setReport(await getResults(jobId))
         else if (s.status === 'failed') setError(s.error || "L'analyse a échoué")
+        else if (s.status === 'cancelled') setError(s.error || 'Analyse annulée')
       } catch (err) {
         if (!cancelled) setError(errorMessage(err))
       }
@@ -63,25 +66,88 @@ function Job({ jobId }) {
     }
   }, [jobId])
 
-  const finished = status?.status === 'completed' || status?.status === 'failed' || Boolean(report)
+  const finished =
+    ['completed', 'failed', 'cancelled'].includes(status?.status) || Boolean(report)
+
+  // Détecte la pause « validation humaine » (le flux SSE ne change pas le statut du job)
+  useEffect(() => {
+    if (finished) return undefined
+    let stop = false
+    const timer = setInterval(async () => {
+      try {
+        const s = await getStatus(jobId)
+        if (stop) return
+        if (s.status === 'awaiting_review') {
+          const data = await getCandidates(jobId)
+          if (!stop && data.awaiting_review) setReview((prev) => prev || data)
+        } else {
+          setReview(null)
+        }
+      } catch {
+        /* le suivi SSE reste la source principale ; on réessaie au prochain tick */
+      }
+    }, 2000)
+    return () => {
+      stop = true
+      clearInterval(timer)
+    }
+  }, [jobId, finished])
+  const [cancelling, setCancelling] = useState(false)
+
+  async function onCancel() {
+    if (!window.confirm("Annuler l'analyse ? Les résultats déjà obtenus seront conservés dans un rapport partiel.")) return
+    setCancelling(true)
+    try {
+      await cancelJob(jobId)
+    } catch (err) {
+      setError(errorMessage(err))
+      setCancelling(false)
+    }
+  }
   const failed = status?.status === 'failed'
 
   return (
     <div className="space-y-6">
       <div className="no-print flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Analyse {jobId}</h1>
-          {status?.repo_url && <p className="text-sm text-slate-500">{status.repo_url}</p>}
+          <p className="eyebrow">Analyse <span className="font-mono normal-case tracking-normal">{jobId}</span></p>
+          <h1 className="mt-1 text-2xl font-semibold tracking-tight">
+            {status?.repo_url ? status.repo_url.replace(/^https?:\/\/[^/]+\//, '').replace(/\.git$/, '') : 'Analyse en cours'}
+          </h1>
+          {status?.repo_url && <p className="font-mono text-xs text-slate-500">{status.repo_url}</p>}
         </div>
-        <Link to="/" className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100">
+        <Link to="/" className="btn">
           Nouvelle analyse
         </Link>
       </div>
 
       {error && (
-        <p role="alert" className="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700">
+        <p role="alert" className="alert-error">
           {error}
         </p>
+      )}
+
+      {!finished && (
+        <div className="no-print">
+          <button
+            type="button"
+            disabled={cancelling}
+            onClick={onCancel}
+            className="btn border-red-300 text-red-700 hover:bg-red-50"
+          >
+            {cancelling ? 'Annulation en cours...' : "Annuler l'analyse"}
+          </button>
+        </div>
+      )}
+
+      {review && !finished && (
+        <ReviewPanel
+          key={review.candidates.map((c) => c.id).join()}
+          jobId={jobId}
+          candidates={review.candidates}
+          timeoutSeconds={review.timeout_seconds}
+          onDone={() => setReview(null)}
+        />
       )}
 
       {!report && (

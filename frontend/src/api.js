@@ -33,3 +33,37 @@ export async function getResults(jobId) {
 
 export const eventsUrl = (jobId) => `${API_BASE}/events/${jobId}`
 export const reportUrl = (jobId, kind) => `${API_BASE}/results/${jobId}/report.${kind}`
+
+export async function setDecision(jobId, defectId, decision, comment = '') {
+  const { data } = await http.post(`/results/${jobId}/decisions`, { defect_id: defectId, decision, comment })
+  return data
+}
+
+export const patchesUrl = (jobId) => `${API_BASE}/results/${jobId}/patches.diff`
+
+export async function createPullRequest(jobId, payload = {}) {
+  const { data } = await http.post(`/results/${jobId}/pull-request`, payload, { timeout: 120000 })
+  return data
+}
+
+export async function cancelJob(jobId) {
+  const { data } = await http.post(`/jobs/${jobId}/cancel`)
+  return data
+}
+
+export async function getCandidates(jobId) {
+  const { data } = await http.get(`/jobs/${jobId}/candidates`)
+  return data
+}
+
+/** selected : [{ defect_id, hint }] — liste vide = ne rien réparer. */
+export async function submitSelection(jobId, selected) {
+  const { data } = await http.post(`/jobs/${jobId}/selection`, { selected })
+  return data
+}
+
+/** Historique : liste des analyses connues du serveur (la plus récente en premier). */
+export async function listJobs() {
+  const { data } = await http.get('/jobs')
+  return [...data].sort((a, b) => (b.created_at || 0) - (a.created_at || 0))
+}
