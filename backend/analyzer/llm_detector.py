@@ -17,6 +17,7 @@ from core.schemas import DefectCandidate, DefectType, DetectionSource
 from core.config import settings
 from rag.retriever import StaticRAGRetriever
 from llm.llm_router import LLMRouter
+from analyzer import detection_cache
 
 
 class LLMDetector:
@@ -65,19 +66,26 @@ class LLMDetector:
             file_context=file_context,
         )
 
-        # 3. Appel du modèle LLM via le routeur unifié
-        raw_response = self._call_llm(prompt)
+        # 3. Appel du modèle LLM via le routeur unifié, sauf si ce prompt exact a déjà reçu une réponse fiable
+        cached = detection_cache.get(prompt)
+        if cached is not None:
+            raw_response, source = cached, "cache"
+        else:
+            raw_response, source = self._call_llm_with_source(prompt)
         if not raw_response:
             return []
 
         # 4. Conversion de la réponse JSON en objets DefectCandidate
-        return self._parse_llm_response(
+        found = self._parse_llm_response(
             raw_response=raw_response,
             file_path=file_path,
             language=language,
             rag_context=rag_context,
             code=code,
         )
+        if cached is None:
+            detection_cache.put(prompt, raw_response, source, empty=not found)
+        return found
 
     def _build_detection_prompt(
         self,
@@ -151,6 +159,14 @@ Réponds UNIQUEMENT avec un tableau JSON valide (sans aucun texte d'accompagneme
 
 Si aucun défaut avéré n'est présent, réponds : [].
 """
+
+    def _call_llm_with_source(self, prompt: str) -> tuple[str | None, str]:
+        """Comme _call_llm, avec le nom du modèle qui a répondu (utile au cache)."""
+        try:
+            raw, source = self.router.chat(prompt=prompt)
+        except (TypeError, ValueError):   # routeur de test qui ne renvoie que le texte
+            return self._call_llm(prompt), ""
+        return raw, source or ""
 
     def _call_llm(self, prompt: str) -> str | None:
         """Délègue l'appel avec failover au routeur centralisé."""

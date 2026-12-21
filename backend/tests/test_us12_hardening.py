@@ -121,6 +121,7 @@ def test_detection_parallele_conserve_ordre_et_decalages(tmp_path, monkeypatch):
 
     monkeypatch.setattr(settings, "LLM_DETECT_WORKERS", 4)
     monkeypatch.setattr(settings, "LLM_CHUNK_CHARS", 200)
+    monkeypatch.setattr(settings, "LLM_DETECT_UNIT_CHARS", 200)
     monkeypatch.setattr(settings, "LLM_MAX_CHUNKS_PER_FILE", 0)
     code = "".join(f"x{i} = {i}\n" for i in range(100))
     (tmp_path / "m.py").write_text(code, encoding="utf-8")
