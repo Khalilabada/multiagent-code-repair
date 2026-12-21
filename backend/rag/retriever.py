@@ -47,6 +47,8 @@ class StaticRAGRetriever:
         Returns:
             list[dict]: Liste des fiches trouvées avec leur score de similarité.
         """
+        if not settings.RAG_ENABLED:      # ablation « sans RAG » (benchmark)
+            return []
         if self.collection.count() == 0:
             return []
 

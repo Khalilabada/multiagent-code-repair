@@ -1,0 +1,153 @@
+import { useState } from 'react'
+import { errorMessage, submitSelection } from '../api.js'
+
+const SEVERITY_HINT = 'Indication facultative : où regarder, comportement attendu...'
+
+/**
+ * Point de contrôle humain (human-in-the-loop) : les défauts sont détectés, MAIS rien n'est réparé
+ * tant que vous n'avez pas choisi lesquels traiter. Vous pouvez guider le système avec une indication.
+ */
+export default function ReviewPanel({ jobId, candidates, timeoutSeconds, onDone }) {
+  const [chosen, setChosen] = useState(() => new Set(candidates.filter((c) => c.preselected).map((c) => c.id)))
+  const [hints, setHints] = useState({})
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  const toggle = (id) =>
+    setChosen((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+
+  async function send() {
+    setBusy(true)
+    setError('')
+    try {
+      await submitSelection(
+        jobId,
+        [...chosen].map((id) => ({ defect_id: id, hint: hints[id] || '' })),
+      )
+      onDone()
+    } catch (err) {
+      setError(errorMessage(err))
+      setBusy(false)
+    }
+  }
+
+  return (
+    <section className="no-print rounded-lg border border-brand-200 bg-brand-50/50 p-5 shadow-card" aria-label="Validation humaine">
+      <p className="eyebrow text-brand-700">Point de contrôle humain</p>
+      <h2 className="mt-1 text-lg font-semibold">Votre validation avant réparation</h2>
+      <p className="mt-1 text-sm text-slate-600">
+        {candidates.length} défaut(s) détecté(s). Cochez ceux à réparer : les autres seront ignorés (gain de temps et
+        de quota LLM). Ajoutez une indication si vous savez où est le problème.
+        {timeoutSeconds ? ` Sans réponse sous ${Math.round(timeoutSeconds / 60)} min, la présélection est appliquée.` : ''}
+      </p>
+
+      <ul className="mt-4 space-y-3">
+        {candidates.map((c) => (
+          <li key={c.id} className="rounded-md border border-slate-200 bg-white p-3">
+            <label className="flex cursor-pointer items-start gap-3">
+              <input
+                type="checkbox"
+                checked={chosen.has(c.id)}
+                onChange={() => toggle(c.id)}
+                className="mt-1 h-4 w-4 rounded border-slate-300 text-brand-600"
+              />
+              <span className="min-w-0 flex-1">
+                <span className="flex flex-wrap items-center gap-2 text-sm">
+                  <strong>{c.id}</strong>
+                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-xs">{c.defect_type}</span>
+                  <span className="font-mono text-xs text-slate-500">
+                    {c.file_path}:{c.line_start}
+                  </span>
+                  <span className="text-xs text-slate-500">confiance {Math.round(c.confidence * 100)} %</span>
+                  {c.related_tests > 0 && (
+                    <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-xs text-emerald-800 ring-1 ring-inset ring-emerald-200">
+                      couvert par {c.related_tests} fichier(s) de test
+                    </span>
+                  )}
+                  {c.related_tests === 0 && (
+                    <span
+                      className="rounded bg-slate-200 px-1.5 py-0.5 text-xs text-slate-700"
+                      title="Aucun test existant n'importe ce module : la preuve de la correction sera plus difficile"
+                    >
+                      aucun test lié
+                    </span>
+                  )}
+                  {c.triage_verdict === 'REAL' && (
+                    <span className="rounded bg-emerald-700 px-1.5 py-0.5 text-xs text-white" title={c.triage_reason || ''}>
+                      bug confirmé par l'IA
+                    </span>
+                  )}
+                  {c.triage_verdict === 'NOISE' && (
+                    <span className="rounded bg-slate-200 px-1.5 py-0.5 text-xs text-slate-700" title={c.triage_reason || ''}>
+                      bruit probable
+                    </span>
+                  )}
+                  {c.triage_class === 'audit' && (
+                    <span
+                      className="rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-800"
+                      title="Avertissement de sécurité à examiner : aucun changement de code ne le fait disparaître"
+                    >
+                      à auditer
+                    </span>
+                  )}
+                  {c.triage_class === 'hygiene' && (
+                    <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-800" title="Style ou propreté : rarement un vrai bug">
+                      hygiène
+                    </span>
+                  )}
+                </span>
+                <span className="mt-1 block text-sm text-slate-700">{c.description}</span>
+                {c.code_snippet && (
+                  <pre className="mt-2 overflow-x-auto rounded bg-ink-900 p-2 font-mono text-xs text-slate-100">{c.code_snippet}</pre>
+                )}
+              </span>
+            </label>
+            {chosen.has(c.id) && (
+              <input
+                type="text"
+                maxLength={500}
+                value={hints[c.id] || ''}
+                onChange={(e) => setHints((h) => ({ ...h, [c.id]: e.target.value }))}
+                placeholder={SEVERITY_HINT}
+                aria-label={`Indication pour ${c.id}`}
+                className="input mt-2"
+              />
+            )}
+          </li>
+        ))}
+      </ul>
+
+      {error && (
+        <p role="alert" className="alert-error mt-3">
+          {error}
+        </p>
+      )}
+
+      <div className="mt-4 flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={send}
+          className="btn-primary"
+        >
+          {busy ? 'Envoi...' : chosen.size ? `Réparer ${chosen.size} défaut(s)` : 'Ne rien réparer et terminer'}
+        </button>
+        <button
+          type="button"
+          onClick={() => setChosen(new Set(candidates.map((c) => c.id)))}
+          className="text-sm text-brand-700 underline"
+        >
+          Tout cocher
+        </button>
+        <button type="button" onClick={() => setChosen(new Set())} className="text-sm text-brand-700 underline">
+          Tout décocher
+        </button>
+      </div>
+    </section>
+  )
+}

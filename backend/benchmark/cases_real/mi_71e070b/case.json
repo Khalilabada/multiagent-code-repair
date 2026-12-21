@@ -1,0 +1,12 @@
+{
+  "id": "mi_71e070b",
+  "file": "more_itertools/more.py",
+  "bug_line": 4282,
+  "description": "fix: honour a falsey key in all_unique",
+  "source_commit": "71e070b35d8c136484e91189719c2a4eccd36fc3",
+  "origin": "git history (avant/après correctif)",
+  "reference_fix": {
+    "search_block": "    for element in map(key, iterable) if key else iterable:",
+    "replace_block": "    for element in map(key, iterable) if key is not None else iterable:"
+  }
+}

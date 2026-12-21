@@ -141,6 +141,7 @@ class CloudConnector:
         self.max_attempts = max_attempts
         self._sleep = sleep
         self.until = 0.0   # horodatage monotone avant lequel le connecteur est mis en pause
+        self.fast_fail = False   # vrai si un autre fournisseur peut prendre le relais : pas de nouvel essai sur 429/timeout
 
     @property
     def name(self) -> str:
@@ -173,13 +174,15 @@ class CloudConnector:
                         tokens_in=tin if tin is not None else estimate_tokens(_messages_text(messages)),
                         tokens_out=tout if tout is not None else estimate_tokens(content),
                         estimated=tin is None or tout is None)
-                retryable = res.status_code in RETRYABLE_STATUS
+                retryable = res.status_code in RETRYABLE_STATUS and not (self.fast_fail and res.status_code == 429)
                 last = ConnectorResult(model=self.model, status=res.status_code,
                                        error=f"{self.label} HTTP {res.status_code}")
                 print(f"⚠️ {self.label} non disponible ({res.status_code}).")
             except Exception as e:  # noqa: BLE001
                 last = ConnectorResult(model=self.model, error=f"{type(e).__name__}: {e}")
                 print(f"⚠️ Échec {self.label} ({e}).")
+                if self.fast_fail:
+                    retryable = False   # timeout/réseau : mieux vaut basculer tout de suite que reperdre 20 s
             if not retryable or attempt == self.max_attempts - 1:
                 break
             delay = retry_delay(res.headers if res is not None else None, attempt)

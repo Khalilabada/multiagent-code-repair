@@ -1,0 +1,122 @@
+{
+  "meta": {
+    "date": "2026-12-17 02:12",
+    "tdd_first": true,
+    "rag": false,
+    "validate": true,
+    "max_defects": 6,
+    "iterations": 2
+  },
+  "summary": {
+    "cases": 7,
+    "detection_recall": 1.0,
+    "proven_fix_rate": 1.0,
+    "false_proofs": 0,
+    "proof_precision": 1.0,
+    "correct_patch_rate": 1.0,
+    "unproven_correct": 0,
+    "missed": 0,
+    "avg_seconds": 256.0,
+    "avg_extra_defects": 0.1
+  },
+  "rows": [
+    {
+      "detected": true,
+      "status": "FIXED",
+      "defect_id": "DEF-001",
+      "extra_defects": 0,
+      "patch_correct": true,
+      "reason": "Corrigé et prouvé à l'itération 1.",
+      "verdict": "PROVEN_FIX",
+      "case": "c01_moyenne",
+      "seconds": 205.3,
+      "pipeline_status": "COMPLETED",
+      "defects_detected": 1,
+      "errors": []
+    },
+    {
+      "detected": true,
+      "status": "FIXED",
+      "defect_id": "DEF-001",
+      "extra_defects": 0,
+      "patch_correct": true,
+      "reason": "Corrigé et prouvé à l'itération 1.",
+      "verdict": "PROVEN_FIX",
+      "case": "c02_pagination",
+      "seconds": 213.3,
+      "pipeline_status": "COMPLETED",
+      "defects_detected": 1,
+      "errors": []
+    },
+    {
+      "detected": true,
+      "status": "FIXED",
+      "defect_id": "DEF-001",
+      "extra_defects": 1,
+      "patch_correct": true,
+      "reason": "Corrigé et prouvé à l'itération 1.",
+      "verdict": "PROVEN_FIX",
+      "case": "c03_defaut_mutable",
+      "seconds": 372.2,
+      "pipeline_status": "COMPLETED",
+      "defects_detected": 2,
+      "errors": []
+    },
+    {
+      "detected": true,
+      "status": "FIXED",
+      "defect_id": "DEF-001",
+      "extra_defects": 0,
+      "patch_correct": true,
+      "reason": "Corrigé et prouvé à l'itération 1.",
+      "verdict": "PROVEN_FIX",
+      "case": "c04_seuil_senior",
+      "seconds": 252.5,
+      "pipeline_status": "COMPLETED",
+      "defects_detected": 1,
+      "errors": []
+    },
+    {
+      "detected": true,
+      "status": "FIXED",
+      "defect_id": "DEF-001",
+      "extra_defects": 0,
+      "patch_correct": true,
+      "reason": "Corrigé et prouvé à l'itération 1.",
+      "verdict": "PROVEN_FIX",
+      "case": "c05_division_zero",
+      "seconds": 249.2,
+      "pipeline_status": "COMPLETED",
+      "defects_detected": 1,
+      "errors": []
+    },
+    {
+      "detected": true,
+      "status": "FIXED",
+      "defect_id": "DEF-001",
+      "extra_defects": 0,
+      "patch_correct": true,
+      "reason": "Corrigé et prouvé à l'itération 1.",
+      "verdict": "PROVEN_FIX",
+      "case": "c06_recherche_casse",
+      "seconds": 270.0,
+      "pipeline_status": "COMPLETED",
+      "defects_detected": 1,
+      "errors": []
+    },
+    {
+      "detected": true,
+      "status": "FIXED",
+      "defect_id": "DEF-001",
+      "extra_defects": 0,
+      "patch_correct": true,
+      "reason": "Corrigé et prouvé à l'itération 1.",
+      "verdict": "PROVEN_FIX",
+      "case": "c07_cle_absente",
+      "seconds": 229.6,
+      "pipeline_status": "COMPLETED",
+      "defects_detected": 1,
+      "errors": []
+    }
+  ]
+}

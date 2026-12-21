@@ -1,11 +1,11 @@
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
 
     # Projet
     APP_NAME   : str  = "Multiagent Code Repair System"
     APP_VERSION: str  = "1.0.0"
-    DEBUG      : bool = True
+    DEBUG      : bool = False   # True : tracebacks détaillés dans les rapports (dev uniquement)
 
     # LLM Local (Ollama)
     OLLAMA_BASE_URL   : str = "http://localhost:11434"
@@ -16,7 +16,7 @@ class Settings(BaseSettings):
     # LLM Cloud (OpenRouter)
     OPENROUTER_API_KEY : str = ""
     OPENROUTER_BASE_URL: str = "https://openrouter.ai/api/v1"
-    OPENROUTER_MODEL   : str = "nom du model"  # Remplacez par le nom du modèle que vous souhaitez utiliser 
+    OPENROUTER_MODEL   : str = ""  # nom du modèle OpenRouter à utiliser (vide = fournisseur désactivé)
 
     # Fournisseurs gratuits préconfigurés : renseigner uniquement la clé pour activer.
     # Ordre d'essai : Gemini, Groq (2 modèles), Mistral, NVIDIA, OpenRouter (:free).
@@ -64,9 +64,18 @@ class Settings(BaseSettings):
     DYNAMIC_RAG_MAX_DISTANCE: float = 1.0    # distance L2 max (embeddings normalisés : 1.0 ~ similarité cosinus 0.5)
 
     # Sandbox & Tests (US06)
+    NO_TESTS_INSTALL_TIMEOUT: int = 120  # plafond d'installation quand le dépôt n'a aucun test (s)
     INSTALL_TIMEOUT      : int = 300   # installation des dépendances du dépôt (s)
     TEST_TIMEOUT         : int = 30    # timeout strict PAR test (pytest-timeout)
     SUITE_TIMEOUT        : int = 600   # timeout global d'une exécution pytest (s)
+    SCOPED_SUITE_THRESHOLD: int = 120  # au-delà (baseline), validation ciblée sur les tests liés au module
+    BASELINE_TIMEOUT     : int = 120   # plafond de la suite d'origine (s) ; au-delà : validation ciblée
+    RAG_IN_DETECTION     : bool = False  # le RAG statique n'alimente pas la détection (aucun gain mesuré, fausses alertes)
+    RAG_ENABLED          : bool = True  # False = aucun contexte RAG statique (mesure « sans RAG »)
+    TDD_FIRST            : bool = True  # génère et vérifie ROUGE le test AVANT le patch
+    TDD_MAX_TEST_TRIES   : int = 2      # essais de génération du test rouge par défaut
+    EXCLUDE_EXAMPLES     : bool = True   # ignore examples/, docs/, demo/... : du code d'illustration, rarement testé
+    SCOPED_TIMEOUT       : int = 240   # timeout de la suite ciblée (s)
     MAX_REPAIR_ITERATIONS: int = 3     # boucle Analysis/Repair/Validation par défaut (Anti-Piège 4)
     SANDBOX_MODE         : str = "docker"   # docker (isolé, CdC §12) | local (dev uniquement)
     SANDBOX_MEMORY       : str = "1g"
@@ -76,12 +85,33 @@ class Settings(BaseSettings):
     PIPELINE_TIMEOUT: int = 3600   # budget global d'une exécution (s) ; au-delà, défauts restants SKIPPED
     MAX_DEFECTS     : int = 10     # défauts traités par exécution (les plus prioritaires) ; 0 = tous
     MAX_LLM_FILES   : int = 0      # fichiers envoyés au détecteur LLM ; 0 = tous
+    LLM_CHUNK_CHARS : int = 6000   # taille max d'un morceau de fichier envoyé au détecteur LLM
+    LLM_DETECT_WORKERS: int = 3          # appels LLM de détection simultanés (1 = séquentiel)
+    LLM_MAX_CHUNKS_PER_FILE: int = 5   # morceaux analysés par fichier (0 = tous)
+    TRIAGE_ENABLED          : bool = True   # vérification « vrai bug ? » par le LLM avant de choisir les défauts à réparer
+    MYPY_ENABLED            : bool = True   # passe de typage mypy en plus de Ruff (bugs None, noms inconnus)
+    MYPY_TIMEOUT            : int  = 120
+    ROUTER_ADAPTIVE         : bool = True   # essaie d'abord le fournisseur LLM le plus rapide et le plus fiable (mesuré)
+    SEMGREP_ENABLED         : bool = True   # règles Semgrep locales (analyzer/semgrep_rules.yml)
+    SEMGREP_TIMEOUT         : int  = 120
+    TRIAGE_MAX_CANDIDATES   : int  = 40     # candidats vérifiés (les mieux classés hors hygiène)
+    TRIAGE_BATCH            : int  = 8      # candidats par appel LLM
+
+    # API web (US11)
+    API_ALLOWED_HOSTS       : str  = "github.com,gitlab.com"   # hotes git autorises pour /analyze
+    API_ALLOW_LOCAL_PATHS   : bool = False   # dev uniquement : accepter un chemin local comme depot
+    API_MAX_CONCURRENT_JOBS : int  = 1       # analyses simultanees (protege Docker et les quotas LLM)
+    GITHUB_TOKEN: str = ""               # jeton pour créer une Pull Request (portée repo) ; vide = fonction désactivée
+    API_KEY                 : str  = ""      # si renseignée, POST /analyze exige l'en-tête X-API-Key (coût LLM/Docker)
+    API_MAX_JOBS_KEPT       : int  = 50      # historique en memoire
+    JOBS_DIR                : str  = "jobs_data"   # résultats et décisions conservés sur disque ("" = désactivé)
+    REVIEW_TIMEOUT          : int  = 900     # attente max de la sélection humaine (s) ; au-delà : présélection automatique
+    API_CORS_ORIGINS        : str  = "http://localhost:5173,http://localhost:3000"
 
     # Dossiers temporaires
     WORKSPACE_DIR: str = "workspace_temp"
 
-    class Config:
-        env_file = ".env"
-        extra = "ignore"   # une variable inconnue dans .env ne doit pas faire planter l'application
+    # une variable inconnue dans .env ne doit pas faire planter l'application
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 settings = Settings()

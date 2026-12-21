@@ -1,0 +1,938 @@
+[
+  {
+    "doc_id": "KB-PY-004",
+    "language": "python",
+    "defect_type": "LOGIC_ERROR",
+    "linter_rule": "B008",
+    "title": "Appel de fonction dans une valeur par défaut",
+    "cause": "L'expression par défaut est évaluée UNE fois à la définition : tous les appels partagent le même résultat (date, objet, compteur).",
+    "symptoms": [
+      "Valeur figée au démarrage du programme, identique à chaque appel"
+    ],
+    "fix_rule": "Passer None par défaut et appeler la fonction dans le corps.",
+    "examples": [
+      {
+        "description": "Appel de fonction dans une valeur par défaut",
+        "buggy_code": "def log(msg, ts=datetime.now()):\n    return f\"{ts} {msg}\"",
+        "fixed_code": "def log(msg, ts=None):\n    ts = ts or datetime.now()\n    return f\"{ts} {msg}\"",
+        "explanation": "L'horodatage est calculé à chaque appel."
+      }
+    ],
+    "source": "Ruff Rule B008 (flake8-bugbear)",
+    "tags": [
+      "python",
+      "logic-error",
+      "B008"
+    ]
+  },
+  {
+    "doc_id": "KB-PY-005",
+    "language": "python",
+    "defect_type": "LOGIC_ERROR",
+    "linter_rule": "B023",
+    "title": "Fermeture qui capture une variable de boucle",
+    "cause": "Une lambda/fonction interne lit la variable de boucle au moment de l'appel, pas de la création : toutes voient la dernière valeur.",
+    "symptoms": [
+      "Toutes les fonctions créées dans la boucle renvoient le même résultat"
+    ],
+    "fix_rule": "Lier la valeur par un argument par défaut ou functools.partial.",
+    "examples": [
+      {
+        "description": "Fermeture qui capture une variable de boucle",
+        "buggy_code": "fs = [lambda: i for i in range(3)]\n[f() for f in fs]  # [2, 2, 2]",
+        "fixed_code": "fs = [lambda i=i: i for i in range(3)]\n[f() for f in fs]  # [0, 1, 2]",
+        "explanation": "L'argument par défaut fige la valeur courante."
+      }
+    ],
+    "source": "Ruff Rule B023 (flake8-bugbear)",
+    "tags": [
+      "python",
+      "logic-error",
+      "B023"
+    ]
+  },
+  {
+    "doc_id": "KB-PY-006",
+    "language": "python",
+    "defect_type": "STYLE_VIOLATION",
+    "linter_rule": "B904",
+    "title": "raise dans un except sans « from »",
+    "cause": "Lever une nouvelle exception dans un bloc except sans `from` mélange les traces et masque la cause réelle.",
+    "symptoms": [
+      "Trace Python confuse (« During handling of the above exception »)"
+    ],
+    "fix_rule": "Utiliser `raise NouvelleErreur(...) from err` (ou `from None` pour masquer volontairement).",
+    "examples": [
+      {
+        "description": "raise dans un except sans « from »",
+        "buggy_code": "try:\n    int(s)\nexcept ValueError:\n    raise RuntimeError('bad input')",
+        "fixed_code": "try:\n    int(s)\nexcept ValueError as err:\n    raise RuntimeError('bad input') from err",
+        "explanation": "La cause d'origine est chaînée explicitement."
+      }
+    ],
+    "source": "Ruff Rule B904 (flake8-bugbear)",
+    "tags": [
+      "python",
+      "style-violation",
+      "B904"
+    ]
+  },
+  {
+    "doc_id": "KB-PY-007",
+    "language": "python",
+    "defect_type": "RUNTIME_ERROR",
+    "linter_rule": "E722",
+    "title": "Bloc except nu",
+    "cause": "`except:` attrape aussi KeyboardInterrupt et SystemExit et masque les vrais bugs.",
+    "symptoms": [
+      "Programme impossible à interrompre, erreurs avalées"
+    ],
+    "fix_rule": "Attraper les exceptions précises, ou au minimum `except Exception` avec journalisation.",
+    "examples": [
+      {
+        "description": "Bloc except nu",
+        "buggy_code": "try:\n    run()\nexcept:\n    pass",
+        "fixed_code": "try:\n    run()\nexcept ValueError:\n    logger.exception('run a échoué')",
+        "explanation": "Seule l'erreur attendue est traitée, et elle est journalisée."
+      }
+    ],
+    "source": "Ruff Rule E722 / PEP 8",
+    "tags": [
+      "python",
+      "runtime-error",
+      "E722"
+    ]
+  },
+  {
+    "doc_id": "KB-PY-008",
+    "language": "python",
+    "defect_type": "RUNTIME_ERROR",
+    "linter_rule": "S110",
+    "title": "try/except/pass : erreur ignorée en silence",
+    "cause": "Une exception est avalée sans trace : impossible de diagnostiquer un échec.",
+    "symptoms": [
+      "Comportement incorrect sans aucun message d'erreur"
+    ],
+    "fix_rule": "Journaliser l'exception (logger.exception) ou la traiter explicitement ; ne pas ignorer sans justification.",
+    "examples": [
+      {
+        "description": "try/except/pass : erreur ignorée en silence",
+        "buggy_code": "try:\n    conn.close()\nexcept Exception:\n    pass",
+        "fixed_code": "try:\n    conn.close()\nexcept Exception:\n    logger.warning('fermeture impossible', exc_info=True)",
+        "explanation": "L'incident reste visible dans les journaux. Priorité basse si l'erreur est réellement sans importance (nettoyage)."
+      }
+    ],
+    "source": "Ruff Rule S110 (Bandit B110)",
+    "tags": [
+      "python",
+      "runtime-error",
+      "S110"
+    ]
+  },
+  {
+    "doc_id": "KB-PY-009",
+    "language": "python",
+    "defect_type": "STYLE_VIOLATION",
+    "linter_rule": "B007",
+    "title": "Variable de boucle non utilisée",
+    "cause": "La variable de boucle n'est pas lue dans le corps : souvent un oubli (mauvais nom utilisé).",
+    "symptoms": [
+      "Boucle qui ignore l'élément courant"
+    ],
+    "fix_rule": "Renommer en `_` si volontaire, sinon utiliser la variable.",
+    "examples": [
+      {
+        "description": "Variable de boucle non utilisée",
+        "buggy_code": "for i in range(3):\n    print('x')",
+        "fixed_code": "for _ in range(3):\n    print('x')",
+        "explanation": "Le `_` signale l'intention."
+      }
+    ],
+    "source": "Ruff Rule B007 (flake8-bugbear)",
+    "tags": [
+      "python",
+      "style-violation",
+      "B007"
+    ]
+  },
+  {
+    "doc_id": "KB-PY-010",
+    "language": "python",
+    "defect_type": "LOGIC_ERROR",
+    "linter_rule": "B012",
+    "title": "return dans un bloc finally",
+    "cause": "Un return/break dans finally écrase une exception en cours : l'erreur disparaît.",
+    "symptoms": [
+      "Exceptions silencieusement perdues"
+    ],
+    "fix_rule": "Sortir le return du finally.",
+    "examples": [
+      {
+        "description": "return dans un bloc finally",
+        "buggy_code": "def f():\n    try:\n        return risky()\n    finally:\n        return None",
+        "fixed_code": "def f():\n    try:\n        return risky()\n    finally:\n        cleanup()",
+        "explanation": "finally ne fait que le nettoyage."
+      }
+    ],
+    "source": "Ruff Rule B012 (flake8-bugbear)",
+    "tags": [
+      "python",
+      "logic-error",
+      "B012"
+    ]
+  },
+  {
+    "doc_id": "KB-PY-011",
+    "language": "python",
+    "defect_type": "LOGIC_ERROR",
+    "linter_rule": "B015",
+    "title": "Comparaison sans effet",
+    "cause": "Une comparaison `a == b` utilisée comme instruction ne fait rien ; on voulait affecter ou asserter.",
+    "symptoms": [
+      "Valeur jamais modifiée malgré le code apparent"
+    ],
+    "fix_rule": "Remplacer par une affectation ou un assert.",
+    "examples": [
+      {
+        "description": "Comparaison sans effet",
+        "buggy_code": "def reset(x):\n    x == 0\n    return x",
+        "fixed_code": "def reset(x):\n    x = 0\n    return x",
+        "explanation": "L'opérateur d'affectation était voulu."
+      }
+    ],
+    "source": "Ruff Rule B015 (flake8-bugbear)",
+    "tags": [
+      "python",
+      "logic-error",
+      "B015"
+    ]
+  },
+  {
+    "doc_id": "KB-PY-012",
+    "language": "python",
+    "defect_type": "LOGIC_ERROR",
+    "linter_rule": "B018",
+    "title": "Expression sans effet",
+    "cause": "Une expression inutile (nom, constante, calcul) laissée comme instruction : appel oublié (`f` au lieu de `f()`).",
+    "symptoms": [
+      "Fonction jamais exécutée"
+    ],
+    "fix_rule": "Ajouter les parenthèses d'appel ou supprimer la ligne.",
+    "examples": [
+      {
+        "description": "Expression sans effet",
+        "buggy_code": "def close_all(conns):\n    for c in conns:\n        c.close",
+        "fixed_code": "def close_all(conns):\n    for c in conns:\n        c.close()",
+        "explanation": "La méthode est réellement appelée."
+      }
+    ],
+    "source": "Ruff Rule B018 (flake8-bugbear)",
+    "tags": [
+      "python",
+      "logic-error",
+      "B018"
+    ]
+  },
+  {
+    "doc_id": "KB-PY-013",
+    "language": "python",
+    "defect_type": "RUNTIME_ERROR",
+    "linter_rule": "F821",
+    "title": "Nom non défini",
+    "cause": "Un identifiant est utilisé sans être défini ni importé (faute de frappe, import oublié).",
+    "symptoms": [
+      "NameError à l'exécution"
+    ],
+    "fix_rule": "Importer le module ou définir/corriger le nom.",
+    "examples": [
+      {
+        "description": "Nom non défini",
+        "buggy_code": "def token():\n    return secrets.token_hex(8)",
+        "fixed_code": "import secrets\n\ndef token():\n    return secrets.token_hex(8)",
+        "explanation": "L'import manquant est ajouté en tête de fichier."
+      }
+    ],
+    "source": "Ruff Rule F821 (Pyflakes)",
+    "tags": [
+      "python",
+      "runtime-error",
+      "F821"
+    ]
+  },
+  {
+    "doc_id": "KB-PY-014",
+    "language": "python",
+    "defect_type": "STYLE_VIOLATION",
+    "linter_rule": "F841",
+    "title": "Variable locale assignée mais jamais utilisée",
+    "cause": "Le résultat d'un calcul est stocké puis ignoré : souvent un `return` oublié.",
+    "symptoms": [
+      "Résultat du calcul perdu"
+    ],
+    "fix_rule": "Utiliser la variable (return) ou supprimer l'affectation.",
+    "examples": [
+      {
+        "description": "Variable locale assignée mais jamais utilisée",
+        "buggy_code": "def total(xs):\n    s = sum(xs)",
+        "fixed_code": "def total(xs):\n    s = sum(xs)\n    return s",
+        "explanation": "La valeur calculée est renvoyée."
+      }
+    ],
+    "source": "Ruff Rule F841 (Pyflakes)",
+    "tags": [
+      "python",
+      "style-violation",
+      "F841"
+    ]
+  },
+  {
+    "doc_id": "KB-PY-015",
+    "language": "python",
+    "defect_type": "LOGIC_ERROR",
+    "linter_rule": "F811",
+    "title": "Redéfinition d'un nom non utilisé",
+    "cause": "Deux fonctions/méthodes ont le même nom : la seconde écrase la première, qui devient du code mort (test jamais exécuté).",
+    "symptoms": [
+      "Test ou méthode jamais appelé"
+    ],
+    "fix_rule": "Renommer l'une des deux définitions.",
+    "examples": [
+      {
+        "description": "Redéfinition d'un nom non utilisé",
+        "buggy_code": "def test_a(): ...\ndef test_a(): ...",
+        "fixed_code": "def test_a_cas_nominal(): ...\ndef test_a_cas_limite(): ...",
+        "explanation": "Les deux sont exécutés."
+      }
+    ],
+    "source": "Ruff Rule F811 (Pyflakes)",
+    "tags": [
+      "python",
+      "logic-error",
+      "F811"
+    ]
+  },
+  {
+    "doc_id": "KB-PY-016",
+    "language": "python",
+    "defect_type": "LOGIC_ERROR",
+    "linter_rule": "E711",
+    "title": "Comparaison à None avec == ",
+    "cause": "`== None` appelle __eq__, qui peut être redéfini ; `is None` teste l'identité.",
+    "symptoms": [
+      "Comportement incorrect avec numpy/pandas ou __eq__ personnalisé"
+    ],
+    "fix_rule": "Utiliser `is None` / `is not None`.",
+    "examples": [
+      {
+        "description": "Comparaison à None avec == ",
+        "buggy_code": "if value == None:\n    value = 0",
+        "fixed_code": "if value is None:\n    value = 0",
+        "explanation": "Test d'identité, fiable."
+      }
+    ],
+    "source": "Ruff Rule E711 / PEP 8",
+    "tags": [
+      "python",
+      "logic-error",
+      "E711"
+    ]
+  },
+  {
+    "doc_id": "KB-PY-017",
+    "language": "python",
+    "defect_type": "LOGIC_ERROR",
+    "linter_rule": "F632",
+    "title": "Comparaison de littéral avec « is »",
+    "cause": "`is` compare l'identité, pas la valeur : le résultat dépend de l'implémentation de CPython.",
+    "symptoms": [
+      "Condition parfois fausse pour des valeurs égales"
+    ],
+    "fix_rule": "Utiliser == pour comparer des valeurs.",
+    "examples": [
+      {
+        "description": "Comparaison de littéral avec « is »",
+        "buggy_code": "if status is 'ok':\n    run()",
+        "fixed_code": "if status == 'ok':\n    run()",
+        "explanation": "Comparaison de valeur."
+      }
+    ],
+    "source": "Ruff Rule F632 (Pyflakes)",
+    "tags": [
+      "python",
+      "logic-error",
+      "F632"
+    ]
+  },
+  {
+    "doc_id": "KB-PY-018",
+    "language": "python",
+    "defect_type": "RESOURCE_LEAK",
+    "linter_rule": "SIM115",
+    "title": "Fichier ouvert sans gestionnaire de contexte",
+    "cause": "`open()` sans `with` : le descripteur reste ouvert si une exception survient avant close().",
+    "symptoms": [
+      "Fuite de descripteurs de fichiers, fichier verrouillé sous Windows"
+    ],
+    "fix_rule": "Utiliser `with open(...) as f:`.",
+    "examples": [
+      {
+        "description": "Fichier ouvert sans gestionnaire de contexte",
+        "buggy_code": "f = open(path)\ndata = f.read()\nf.close()",
+        "fixed_code": "with open(path) as f:\n    data = f.read()",
+        "explanation": "Fermeture garantie même en cas d'erreur."
+      }
+    ],
+    "source": "Ruff Rule SIM115 (flake8-simplify)",
+    "tags": [
+      "python",
+      "resource-leak",
+      "SIM115"
+    ]
+  },
+  {
+    "doc_id": "KB-PY-019",
+    "language": "python",
+    "defect_type": "SECURITY",
+    "linter_rule": "S101",
+    "title": "assert utilisé pour valider une entrée",
+    "cause": "Les assert sont supprimés avec `python -O` : une validation par assert disparaît en production.",
+    "symptoms": [
+      "Contrôle d'accès ou de données contourné en mode optimisé"
+    ],
+    "fix_rule": "Lever une exception explicite (ValueError, PermissionError).",
+    "examples": [
+      {
+        "description": "assert utilisé pour valider une entrée",
+        "buggy_code": "def pay(amount):\n    assert amount > 0\n    ...",
+        "fixed_code": "def pay(amount):\n    if amount <= 0:\n        raise ValueError('montant invalide')\n    ...",
+        "explanation": "Le contrôle reste actif quel que soit le mode d'exécution."
+      }
+    ],
+    "source": "Ruff Rule S101 (Bandit B101)",
+    "tags": [
+      "python",
+      "security",
+      "S101"
+    ]
+  },
+  {
+    "doc_id": "KB-PY-020",
+    "language": "python",
+    "defect_type": "SECURITY",
+    "linter_rule": "S105",
+    "title": "Mot de passe ou secret codé en dur",
+    "cause": "Un secret dans le code source finit dans le dépôt et les journaux.",
+    "symptoms": [
+      "Fuite d'identifiants via Git"
+    ],
+    "fix_rule": "Lire le secret depuis une variable d'environnement ou un gestionnaire de secrets.",
+    "examples": [
+      {
+        "description": "Mot de passe ou secret codé en dur",
+        "buggy_code": "PASSWORD = 'hunter2'",
+        "fixed_code": "import os\nPASSWORD = os.environ['APP_PASSWORD']",
+        "explanation": "Le secret n'est plus versionné."
+      }
+    ],
+    "source": "Ruff Rule S105 (Bandit B105)",
+    "tags": [
+      "python",
+      "security",
+      "S105"
+    ]
+  },
+  {
+    "doc_id": "KB-PY-021",
+    "language": "python",
+    "defect_type": "RUNTIME_ERROR",
+    "linter_rule": "S113",
+    "title": "Requête HTTP sans timeout",
+    "cause": "requests attend indéfiniment par défaut : un serveur lent bloque le programme.",
+    "symptoms": [
+      "Programme gelé, threads épuisés"
+    ],
+    "fix_rule": "Toujours passer timeout=...",
+    "examples": [
+      {
+        "description": "Requête HTTP sans timeout",
+        "buggy_code": "r = requests.get(url)",
+        "fixed_code": "r = requests.get(url, timeout=10)",
+        "explanation": "Le blocage est borné."
+      }
+    ],
+    "source": "Ruff Rule S113 (Bandit B113)",
+    "tags": [
+      "python",
+      "runtime-error",
+      "S113"
+    ]
+  },
+  {
+    "doc_id": "KB-PY-022",
+    "language": "python",
+    "defect_type": "SECURITY",
+    "linter_rule": "S301",
+    "title": "Désérialisation avec pickle",
+    "cause": "pickle.loads exécute du code arbitraire contenu dans des données non fiables.",
+    "symptoms": [
+      "Exécution de code à distance"
+    ],
+    "fix_rule": "Utiliser JSON ou un format sûr pour les données externes.",
+    "examples": [
+      {
+        "description": "Désérialisation avec pickle",
+        "buggy_code": "obj = pickle.loads(request.data)",
+        "fixed_code": "obj = json.loads(request.data)",
+        "explanation": "JSON ne peut pas exécuter de code."
+      }
+    ],
+    "source": "Ruff Rule S301 (Bandit B301) / CWE-502",
+    "tags": [
+      "python",
+      "security",
+      "S301"
+    ]
+  },
+  {
+    "doc_id": "KB-PY-023",
+    "language": "python",
+    "defect_type": "SECURITY",
+    "linter_rule": "S307",
+    "title": "Usage de eval()",
+    "cause": "eval exécute n'importe quelle expression Python fournie en entrée.",
+    "symptoms": [
+      "Injection de code"
+    ],
+    "fix_rule": "Utiliser ast.literal_eval pour des littéraux, ou un analyseur dédié.",
+    "examples": [
+      {
+        "description": "Usage de eval()",
+        "buggy_code": "value = eval(user_input)",
+        "fixed_code": "import ast\nvalue = ast.literal_eval(user_input)",
+        "explanation": "Seuls les littéraux sont acceptés."
+      }
+    ],
+    "source": "Ruff Rule S307 (Bandit B307) / CWE-95",
+    "tags": [
+      "python",
+      "security",
+      "S307"
+    ]
+  },
+  {
+    "doc_id": "KB-PY-024",
+    "language": "python",
+    "defect_type": "SECURITY",
+    "linter_rule": "S324",
+    "title": "Hachage faible (MD5/SHA-1) pour la sécurité",
+    "cause": "MD5 et SHA-1 sont cassés pour les mots de passe et les signatures.",
+    "symptoms": [
+      "Mots de passe facilement retrouvables"
+    ],
+    "fix_rule": "Utiliser hashlib.sha256 pour l'intégrité, et bcrypt/argon2/scrypt pour les mots de passe.",
+    "examples": [
+      {
+        "description": "Hachage faible (MD5/SHA-1) pour la sécurité",
+        "buggy_code": "h = hashlib.md5(pw.encode()).hexdigest()",
+        "fixed_code": "h = hashlib.sha256(pw.encode()).hexdigest()",
+        "explanation": "Pour les mots de passe, préférer un hachage lent salé."
+      }
+    ],
+    "source": "Ruff Rule S324 (Bandit B324) / CWE-327",
+    "tags": [
+      "python",
+      "security",
+      "S324"
+    ]
+  },
+  {
+    "doc_id": "KB-PY-025",
+    "language": "python",
+    "defect_type": "SECURITY",
+    "linter_rule": "S311",
+    "title": "Générateur pseudo-aléatoire non cryptographique",
+    "cause": "random n'est pas sûr pour des jetons, mots de passe ou clés. Ce n'est PAS un défaut pour des données de simulation, de test ou d'affichage.",
+    "symptoms": [
+      "Jetons prévisibles (uniquement si usage de sécurité)"
+    ],
+    "fix_rule": "Pour la sécurité : module secrets. Pour la simulation : ignorer la règle (noqa).",
+    "examples": [
+      {
+        "description": "Générateur pseudo-aléatoire non cryptographique",
+        "buggy_code": "token = ''.join(random.choice(chars) for _ in range(16))",
+        "fixed_code": "import secrets\ntoken = ''.join(secrets.choice(chars) for _ in range(16))",
+        "explanation": "secrets utilise une source cryptographique."
+      }
+    ],
+    "source": "Ruff Rule S311 (Bandit B311) / CWE-330",
+    "tags": [
+      "python",
+      "security",
+      "S311"
+    ]
+  },
+  {
+    "doc_id": "KB-PY-026",
+    "language": "python",
+    "defect_type": "SECURITY",
+    "linter_rule": "S506",
+    "title": "yaml.load non sûr",
+    "cause": "yaml.load avec le chargeur par défaut peut instancier des objets Python arbitraires.",
+    "symptoms": [
+      "Exécution de code via un fichier YAML"
+    ],
+    "fix_rule": "Utiliser yaml.safe_load.",
+    "examples": [
+      {
+        "description": "yaml.load non sûr",
+        "buggy_code": "cfg = yaml.load(text)",
+        "fixed_code": "cfg = yaml.safe_load(text)",
+        "explanation": "Seuls les types YAML standard sont construits."
+      }
+    ],
+    "source": "Ruff Rule S506 (Bandit B506) / CWE-502",
+    "tags": [
+      "python",
+      "security",
+      "S506"
+    ]
+  },
+  {
+    "doc_id": "KB-PY-027",
+    "language": "python",
+    "defect_type": "SECURITY",
+    "linter_rule": "S602",
+    "title": "subprocess avec shell=True",
+    "cause": "Une commande construite depuis une entrée utilisateur permet l'injection de commandes shell.",
+    "symptoms": [
+      "Exécution de commandes arbitraires"
+    ],
+    "fix_rule": "Passer une liste d'arguments sans shell=True.",
+    "examples": [
+      {
+        "description": "subprocess avec shell=True",
+        "buggy_code": "subprocess.run(f'ls {path}', shell=True)",
+        "fixed_code": "subprocess.run(['ls', path], check=True)",
+        "explanation": "Aucun interpréteur shell n'interprète l'entrée."
+      }
+    ],
+    "source": "Ruff Rule S602 (Bandit B602) / CWE-78",
+    "tags": [
+      "python",
+      "security",
+      "S602"
+    ]
+  },
+  {
+    "doc_id": "KB-PY-028",
+    "language": "python",
+    "defect_type": "SECURITY",
+    "linter_rule": "S608",
+    "title": "Requête SQL construite par concaténation",
+    "cause": "Insérer des valeurs dans une chaîne SQL ouvre la porte à l'injection SQL.",
+    "symptoms": [
+      "Lecture ou destruction de données"
+    ],
+    "fix_rule": "Utiliser des requêtes paramétrées.",
+    "examples": [
+      {
+        "description": "Requête SQL construite par concaténation",
+        "buggy_code": "cur.execute(f\"SELECT * FROM users WHERE id = {uid}\")",
+        "fixed_code": "cur.execute('SELECT * FROM users WHERE id = ?', (uid,))",
+        "explanation": "Le pilote échappe la valeur."
+      }
+    ],
+    "source": "Ruff Rule S608 (Bandit B608) / CWE-89",
+    "tags": [
+      "python",
+      "security",
+      "S608"
+    ]
+  },
+  {
+    "doc_id": "KB-PY-029",
+    "language": "python",
+    "defect_type": "SECURITY",
+    "linter_rule": "S108",
+    "title": "Fichier temporaire à un chemin prévisible",
+    "cause": "Un nom fixe dans /tmp permet des attaques par lien symbolique ou des collisions.",
+    "symptoms": [
+      "Écrasement ou lecture de fichiers par un autre utilisateur"
+    ],
+    "fix_rule": "Utiliser le module tempfile.",
+    "examples": [
+      {
+        "description": "Fichier temporaire à un chemin prévisible",
+        "buggy_code": "path = '/tmp/data.txt'",
+        "fixed_code": "import tempfile\nwith tempfile.NamedTemporaryFile() as f:\n    ...",
+        "explanation": "Nom unique et permissions restreintes."
+      }
+    ],
+    "source": "Ruff Rule S108 (Bandit B108) / CWE-377",
+    "tags": [
+      "python",
+      "security",
+      "S108"
+    ]
+  },
+  {
+    "doc_id": "KB-PY-030",
+    "language": "python",
+    "defect_type": "SECURITY",
+    "linter_rule": "S104",
+    "title": "Écoute sur toutes les interfaces",
+    "cause": "Lier un serveur à 0.0.0.0 l'expose au réseau entier.",
+    "symptoms": [
+      "Service interne accessible depuis l'extérieur"
+    ],
+    "fix_rule": "Écouter 127.0.0.1 en local, ou restreindre via pare-feu/proxy.",
+    "examples": [
+      {
+        "description": "Écoute sur toutes les interfaces",
+        "buggy_code": "app.run(host='0.0.0.0')",
+        "fixed_code": "app.run(host='127.0.0.1')",
+        "explanation": "Accès limité à la machine locale."
+      }
+    ],
+    "source": "Ruff Rule S104 (Bandit B104)",
+    "tags": [
+      "python",
+      "security",
+      "S104"
+    ]
+  },
+  {
+    "doc_id": "KB-PY-031",
+    "language": "python",
+    "defect_type": "SECURITY",
+    "linter_rule": "S501",
+    "title": "Vérification TLS désactivée",
+    "cause": "verify=False accepte n'importe quel certificat : attaque de l'homme du milieu.",
+    "symptoms": [
+      "Interception des échanges HTTPS"
+    ],
+    "fix_rule": "Garder verify=True (défaut) et configurer la CA si besoin.",
+    "examples": [
+      {
+        "description": "Vérification TLS désactivée",
+        "buggy_code": "requests.get(url, verify=False, timeout=10)",
+        "fixed_code": "requests.get(url, timeout=10)",
+        "explanation": "Le certificat est contrôlé."
+      }
+    ],
+    "source": "Ruff Rule S501 (Bandit B501) / CWE-295",
+    "tags": [
+      "python",
+      "security",
+      "S501"
+    ]
+  },
+  {
+    "doc_id": "KB-PY-032",
+    "language": "python",
+    "defect_type": "LOGIC_ERROR",
+    "linter_rule": "RUF012",
+    "title": "Attribut de classe mutable partagé",
+    "cause": "Une liste/dict définie au niveau de la classe est partagée par toutes les instances.",
+    "symptoms": [
+      "Données qui « fuient » d'une instance à l'autre"
+    ],
+    "fix_rule": "Créer l'objet dans __init__ (ou utiliser ClassVar si le partage est voulu).",
+    "examples": [
+      {
+        "description": "Attribut de classe mutable partagé",
+        "buggy_code": "class Cart:\n    items = []",
+        "fixed_code": "class Cart:\n    def __init__(self):\n        self.items = []",
+        "explanation": "Chaque instance a sa propre liste."
+      }
+    ],
+    "source": "Ruff Rule RUF012",
+    "tags": [
+      "python",
+      "logic-error",
+      "RUF012"
+    ]
+  },
+  {
+    "doc_id": "KB-PY-033",
+    "language": "python",
+    "defect_type": "LOGIC_ERROR",
+    "linter_rule": "B005",
+    "title": "strip() avec une chaîne multi-caractères",
+    "cause": "strip/lstrip/rstrip prennent un ENSEMBLE de caractères, pas un préfixe/suffixe.",
+    "symptoms": [
+      "Caractères supprimés en trop (« abcba ».strip('ab') donne 'c')"
+    ],
+    "fix_rule": "Utiliser removeprefix/removesuffix (Python 3.9+).",
+    "examples": [
+      {
+        "description": "strip() avec une chaîne multi-caractères",
+        "buggy_code": "name = filename.strip('.txt')",
+        "fixed_code": "name = filename.removesuffix('.txt')",
+        "explanation": "Seul le suffixe exact est retiré."
+      }
+    ],
+    "source": "Ruff Rule B005 (flake8-bugbear)",
+    "tags": [
+      "python",
+      "logic-error",
+      "B005"
+    ]
+  },
+  {
+    "doc_id": "KB-PY-034",
+    "language": "python",
+    "defect_type": "LOGIC_ERROR",
+    "linter_rule": "DTZ005",
+    "title": "datetime.now() sans fuseau horaire",
+    "cause": "Un datetime « naïf » dépend du fuseau de la machine : comparaisons et sérialisations ambiguës.",
+    "symptoms": [
+      "Écarts horaires entre serveurs, erreurs à l'heure d'été"
+    ],
+    "fix_rule": "Utiliser datetime.now(timezone.utc).",
+    "examples": [
+      {
+        "description": "datetime.now() sans fuseau horaire",
+        "buggy_code": "created = datetime.now()",
+        "fixed_code": "from datetime import timezone\ncreated = datetime.now(timezone.utc)",
+        "explanation": "L'heure est non ambiguë (UTC)."
+      }
+    ],
+    "source": "Ruff Rule DTZ005 (flake8-datetimez)",
+    "tags": [
+      "python",
+      "logic-error",
+      "DTZ005"
+    ]
+  },
+  {
+    "doc_id": "KB-PY-035",
+    "language": "python",
+    "defect_type": "STYLE_VIOLATION",
+    "linter_rule": "E731",
+    "title": "Lambda affectée à un nom",
+    "cause": "Une lambda nommée perd son nom dans les traces et ne peut pas avoir de docstring.",
+    "symptoms": [
+      "Traces d'erreur peu lisibles"
+    ],
+    "fix_rule": "Définir une fonction avec def.",
+    "examples": [
+      {
+        "description": "Lambda affectée à un nom",
+        "buggy_code": "square = lambda x: x * x",
+        "fixed_code": "def square(x):\n    return x * x",
+        "explanation": "La fonction est nommée dans les traces."
+      }
+    ],
+    "source": "Ruff Rule E731 / PEP 8",
+    "tags": [
+      "python",
+      "style-violation",
+      "E731"
+    ]
+  },
+  {
+    "doc_id": "KB-PY-041",
+    "language": "python",
+    "defect_type": "LOGIC_ERROR",
+    "linter_rule": "",
+    "title": "Modification d'une liste pendant son parcours",
+    "cause": "Supprimer des éléments d'une liste en la parcourant décale les indices : des éléments sont sautés.",
+    "symptoms": [
+      "Certains éléments jamais traités ou supprimés"
+    ],
+    "fix_rule": "Parcourir une copie ou construire une nouvelle liste (compréhension).",
+    "examples": [
+      {
+        "description": "Modification d'une liste pendant son parcours",
+        "buggy_code": "for x in items:\n    if x < 0:\n        items.remove(x)",
+        "fixed_code": "items = [x for x in items if x >= 0]",
+        "explanation": "Aucune modification pendant l'itération."
+      }
+    ],
+    "source": "Python FAQ : modification d'une séquence pendant l'itération",
+    "tags": [
+      "python",
+      "logic-error",
+      "logique"
+    ]
+  },
+  {
+    "doc_id": "KB-PY-042",
+    "language": "python",
+    "defect_type": "LOGIC_ERROR",
+    "linter_rule": "",
+    "title": "Copie superficielle d'une structure imbriquée",
+    "cause": "copy()/list() ne copient que le premier niveau : les objets internes restent partagés.",
+    "symptoms": [
+      "Modifier la copie modifie l'original"
+    ],
+    "fix_rule": "Utiliser copy.deepcopy pour les structures imbriquées.",
+    "examples": [
+      {
+        "description": "Copie superficielle d'une structure imbriquée",
+        "buggy_code": "backup = config.copy()\nbackup['db']['host'] = 'x'",
+        "fixed_code": "import copy\nbackup = copy.deepcopy(config)\nbackup['db']['host'] = 'x'",
+        "explanation": "La copie est totalement indépendante."
+      }
+    ],
+    "source": "copy.deepcopy (documentation Python)",
+    "tags": [
+      "python",
+      "logic-error",
+      "logique"
+    ]
+  },
+  {
+    "doc_id": "KB-PY-043",
+    "language": "python",
+    "defect_type": "LOGIC_ERROR",
+    "linter_rule": "",
+    "title": "Égalité stricte entre flottants",
+    "cause": "Les flottants sont approximatifs : 0.1 + 0.2 != 0.3.",
+    "symptoms": [
+      "Test d'égalité faux de façon imprévisible"
+    ],
+    "fix_rule": "Comparer avec math.isclose ou une tolérance, ou utiliser Decimal pour l'argent.",
+    "examples": [
+      {
+        "description": "Égalité stricte entre flottants",
+        "buggy_code": "if total == 0.3:\n    ok()",
+        "fixed_code": "import math\nif math.isclose(total, 0.3):\n    ok()",
+        "explanation": "Comparaison avec tolérance."
+      }
+    ],
+    "source": "math.isclose (documentation Python) / PEP 485",
+    "tags": [
+      "python",
+      "logic-error",
+      "logique"
+    ]
+  },
+  {
+    "doc_id": "KB-PY-044",
+    "language": "python",
+    "defect_type": "LOGIC_ERROR",
+    "linter_rule": "",
+    "title": "Division entière au lieu de division réelle",
+    "cause": "Utiliser // (ou un entier tronqué) là où une valeur décimale est attendue.",
+    "symptoms": [
+      "Moyenne ou pourcentage arrondi à l'entier inférieur"
+    ],
+    "fix_rule": "Utiliser / pour la division réelle.",
+    "examples": [
+      {
+        "description": "Division entière au lieu de division réelle",
+        "buggy_code": "def average(xs):\n    return sum(xs) // len(xs)",
+        "fixed_code": "def average(xs):\n    return sum(xs) / len(xs)",
+        "explanation": "Le résultat garde sa partie décimale."
+      }
+    ],
+    "source": "PEP 238 (division)",
+    "tags": [
+      "python",
+      "logic-error",
+      "logique"
+    ]
+  }
+]

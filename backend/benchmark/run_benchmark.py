@@ -1,0 +1,116 @@
+"""
+backend/benchmark/run_benchmark.py
+Exécute le pipeline réel (LLM + Docker) sur les cas du benchmark et calcule les métriques du CdC §15.
+
+  cd backend
+  python -m benchmark.run_benchmark                       # tous les cas
+  python -m benchmark.run_benchmark --cases c01 c03       # une sélection
+  python -m benchmark.run_benchmark --no-tdd              # ablation : sans « test d'abord »
+  python -m benchmark.run_benchmark --no-validate         # sans Docker (aucune preuve possible)
+"""
+
+import argparse
+import json
+import sys
+import tempfile
+import time
+from datetime import datetime
+from pathlib import Path
+
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):
+        pass
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from benchmark.harness import aggregate, copy_repo, judge, load_cases
+from core.config import settings
+
+RESULTS_DIR = Path(__file__).resolve().parent / "results"
+
+
+def run_case(case, workdir: Path, args) -> dict:
+    from orchestrator.orchestrator import RepairOrchestrator
+
+    repo = copy_repo(case, workdir / "input")
+    orch = RepairOrchestrator(
+        max_defects=args.max_defects, max_iterations=args.iterations, validate=not args.no_validate,
+        pipeline_timeout=args.timeout, workspace_dir=str(workdir / "pipeline_ws"),
+        on_event=(lambda stage, msg, pct: print(f"   [{pct:>3}%] {msg}")) if args.verbose else (lambda *a: None),
+    )
+    t0 = time.time()
+    report = orch.run(str(repo))
+    seconds = round(time.time() - t0, 1)
+    row = judge(case, report.outcomes, workdir / "judge")
+    if report.status.value in ("REJECTED", "FAILED"):   # pas un « bug manqué » : le pipeline n'a pas tourné
+        row["verdict"] = f"PIPELINE_{report.status.value}"
+        row["reason"] = report.message
+    row.update(case=case.id, seconds=seconds, pipeline_status=report.status.value,
+               defects_detected=report.defects_detected, errors=report.errors)
+    return row
+
+
+def render_markdown(rows: list[dict], summary: dict, meta: dict) -> str:
+    out = [f"# Benchmark — {meta['date']}", "",
+           f"Configuration : TDD d'abord={meta['tdd_first']}, RAG={meta['rag']}, validation={meta['validate']}, "
+           f"max_defects={meta['max_defects']}, itérations={meta['iterations']}", "",
+           "| Cas | Verdict | Statut pipeline | Patch correct (oracle) | Défauts traités en plus | Durée |",
+           "|---|---|---|---|---|---|"]
+    for r in rows:
+        out.append(f"| {r['case']} | **{r['verdict']}** | {r.get('status')} | {r.get('patch_correct')} | "
+                   f"{r.get('extra_defects')} | {r['seconds']} s |")
+    out += ["", "## Métriques", ""] + [f"- **{k}** : {v}" for k, v in summary.items()]
+    out += ["", "_Fausse preuve = correction déclarée prouvée alors que l'oracle indépendant échoue._"]
+    return "\n".join(out)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--cases", nargs="*", help="préfixes d'identifiants (ex. c01 c03)")
+    ap.add_argument("--max-defects", type=int, default=6)
+    ap.add_argument("--iterations", type=int, default=2)
+    ap.add_argument("--timeout", type=int, default=900)
+    ap.add_argument("--no-tdd", action="store_true")
+    ap.add_argument("--no-rag", action="store_true", help="ablation : sans RAG statique")
+    ap.add_argument("--no-validate", action="store_true")
+    ap.add_argument("--verbose", action="store_true")
+    ap.add_argument("--label", default="")
+    ap.add_argument("--real", action="store_true", help="cas réels extraits de dépôts publics (cases_real/)")
+    args = ap.parse_args()
+
+    settings.TDD_FIRST = not args.no_tdd
+    settings.RAG_ENABLED = not args.no_rag
+    cases = load_cases(args.cases, real=args.real)
+    if not cases:
+        print("Aucun cas trouvé.")
+        return 2
+
+    rows = []
+    with tempfile.TemporaryDirectory(prefix="bench_") as tmp:
+        for case in cases:
+            print(f"▶ {case.id} : {case.description}")
+            try:
+                row = run_case(case, Path(tmp) / case.id, args)
+            except Exception as exc:   # un cas qui plante ne doit pas arrêter le benchmark
+                row = {"case": case.id, "verdict": "ERROR", "detected": False, "status": None,
+                       "patch_correct": None, "seconds": 0, "error": f"{type(exc).__name__}: {exc}"}
+            rows.append(row)
+            print(f"   → {row['verdict']} ({row.get('seconds')} s)")
+
+    summary = aggregate(rows)
+    meta = {"date": datetime.now().strftime("%Y-%m-%d %H:%M"), "tdd_first": settings.TDD_FIRST, "rag": settings.RAG_ENABLED,
+            "validate": not args.no_validate, "max_defects": args.max_defects, "iterations": args.iterations}
+    RESULTS_DIR.mkdir(exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S") + (f"_{args.label}" if args.label else "")
+    (RESULTS_DIR / f"benchmark_{stamp}.json").write_text(
+        json.dumps({"meta": meta, "summary": summary, "rows": rows}, ensure_ascii=False, indent=2), encoding="utf-8")
+    md = render_markdown(rows, summary, meta)
+    (RESULTS_DIR / f"benchmark_{stamp}.md").write_text(md, encoding="utf-8")
+    print("\n" + md)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

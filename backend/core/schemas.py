@@ -141,6 +141,8 @@ class RepairPatch(BaseModel):
     repro_test_file : str = Field(default="", description="Chemin du fichier de test de reproduction")
     model_used      : str = Field(default="unknown", description="Modèle LLM utilisé")
     is_syntax_valid : bool = Field(default=False, description="Syntaxe vérifiée avant application")
+    add_imports     : list[str] = Field(default_factory=list, description="Imports de la bibliothèque standard ajoutés automatiquement en tête de fichier")
+    static_issues   : list[str] = Field(default_factory=list, description="Problèmes détectés par les garde-fous déterministes (import manquant, mauvaise ligne, test tautologique)")
     experiences_used: list[str] = Field(default_factory=list, description="Expériences du RAG dynamique (US07) injectées dans le prompt")
 
 
@@ -174,6 +176,7 @@ class TestRunResult(BaseModel):
     timed_out     : bool = False
     mode          : str = Field(default="docker", description="docker | local")
     duration_seconds : float = 0.0
+    progress_percent : Optional[int] = Field(default=None, description="Avancement de la suite à l'interruption (timeout), si connu")
     output        : str = Field(default="", description="Fin de la sortie pytest (traces)")
 
     @property
@@ -340,6 +343,8 @@ class DefectCandidate(BaseModel):
     confidence       : float = Field(ge=0.0, le=1.0, description="Score de confiance entre 0.0 et 1.0")
     detection_source : DetectionSource = Field(default=DetectionSource.LINTER, description="Origine du signal")
     rag_context      : Optional[str] = Field(None, description="Connaissance RAG associée pour guider la réparation")
+    triage_verdict   : Optional[str] = Field(None, description="Vérification IA : REAL (bug confirmé) | NOISE (bruit) | UNSURE")
+    triage_reason    : Optional[str] = Field(None, description="Justification du verdict de la vérification IA")
 
 
 # =============================================================================
@@ -423,7 +428,10 @@ class PipelineReport(BaseModel):
     defects_detected  : int = 0
     baseline_passed   : Optional[int] = None
     baseline_failed   : Optional[int] = None
+    diagnostics       : list[str] = Field(default_factory=list, description="Constats du pré-diagnostic du dépôt (tests absents, venv commité...)")
+    baseline_failures : list[str] = Field(default_factory=list, description="Tests DÉJÀ en échec avant toute modification (20 max)")
     python_info       : str = ""
+    llm_usage         : dict = Field(default_factory=dict)   # appels, tokens, latence par tâche et par modèle
     outcomes          : list[DefectOutcome] = Field(default_factory=list)
     errors            : list[str] = Field(default_factory=list)
     message           : str = ""

@@ -25,6 +25,7 @@ from core.schemas import (
 )
 from core.config import settings
 from llm.llm_router import LLMRouter
+from repair import patch_guards
 from rag.dynamic_memory import DynamicRepairMemory
 from rag.retriever import StaticRAGRetriever
 
@@ -76,10 +77,14 @@ class PatchGenerator:
         source_code: str,
         patch_index: int = 1,
         feedback: str = "",
+        fixed_test: Optional[str] = None,
     ) -> Optional[RepairPatch]:
         """
         Génère un RepairPatch complet pour un défaut donné.
         Retourne None si aucun LLM ne répond ou si le bloc search est introuvable.
+
+        fixed_test (TDD d'abord) : None = le LLM écrit aussi le test ; "" = pas de test possible ;
+        sinon = test DÉJÀ vérifié rouge sur le code d'origine, imposé tel quel au patch.
         """
         # 1. Contexte RAG ciblé
         rag_docs = self.retriever.retrieve(
@@ -97,6 +102,12 @@ class PatchGenerator:
             except Exception as exc:
                 print(f"⚠️ Recherche d'expériences impossible : {exc}")
         experience_context = DynamicRepairMemory.format_context_for_prompt(experiences)
+        if self.memory is not None and hasattr(self.memory, "retrieve_rejections"):
+            try:   # mémoire négative : approches déjà refusées pour un défaut similaire
+                experience_context += DynamicRepairMemory.format_rejections_for_prompt(
+                    self.memory.retrieve_rejections(candidate, analysis))
+            except Exception as exc:
+                print(f"⚠️ Recherche des corrections rejetées impossible : {exc}")
 
         # 2. Fenêtre de code autour du défaut (+/- 20 lignes)
         excerpt, win_start, win_end = self._extract_window(
@@ -113,14 +124,21 @@ class PatchGenerator:
             rag_context=rag_context,
             experience_context=experience_context,
             feedback=feedback,
+            fixed_test=fixed_test,
         )
-        raw, actual_model = self.router.chat(prompt=prompt, temperature=0.1)
-        if not raw:
-            return None
+        parsed = self._deterministic_fix(candidate, source_code)
+        if parsed is not None:
+            actual_model = "Déterministe [import manquant]"
+        else:
+            raw, actual_model = self.router.chat(prompt=prompt, temperature=0.1)
+            if not raw:
+                print(f"⚠️ {candidate.id} : aucun LLM n'a répondu (fournisseurs indisponibles ou trop lents).")
+                return None
 
-        parsed = self._parse_llm_json(raw)
-        if not parsed:
-            return None
+            parsed = self._parse_llm_json(raw)
+            if not parsed:
+                print(f"⚠️ {candidate.id} : réponse LLM illisible (JSON invalide).")
+                return None
 
         source_code = source_code.replace("\r\n", "\n")
         search_block = str(parsed.get("search_block") or "").replace("\r\n", "\n")
@@ -139,6 +157,28 @@ class PatchGenerator:
 
         # 4. Vérifier la syntaxe après simulation d'application
         patched_code = source_code.replace(search_block, replace_block, 1)
+        add_imports: list[str] = []
+        static_issues: list[str] = []
+        repro_code = str(parsed.get("repro_test_code") or "") if fixed_test is None else fixed_test
+        if candidate.language.lower() == "python":
+            # Garde-fous déterministes : import manquant, mauvaise ligne, test tautologique
+            add_imports, unresolved = patch_guards.resolve_missing_imports(source_code, patched_code)
+            if add_imports:
+                patched_code = patch_guards.insert_imports(patched_code, add_imports)
+            if unresolved:
+                static_issues.append(
+                    f"Le patch utilise des noms non définis : {', '.join(unresolved)} (importe-les ou définis-les)."
+                )
+            if candidate.linter_rule:
+                unresolved_defect = patch_guards.unresolved_linter_defect(
+                    source_code, patched_code, candidate.linter_rule, candidate.line_start)
+                if unresolved_defect:
+                    static_issues.append(unresolved_defect)
+            if fixed_test is None and patch_guards.is_tautological_test(repro_code):
+                static_issues.append(
+                    "Le test de reproduction lit le TEXTE du code source (inspect.getsource, read_text...) : "
+                    "il ne vérifie aucun comportement. Écris un test qui exécute la fonction, ou renvoie \"\"."
+                )
         is_valid = self._check_syntax(patched_code, candidate.language)
 
         # 5. Générer le diff unifié lisible
@@ -171,12 +211,63 @@ class PatchGenerator:
             explanation     = str(parsed.get("explanation") or analysis.suggested_fix),
             strategy        = strategy,
             confidence      = self._safe_confidence(parsed.get("confidence"), analysis.confidence),
-            repro_test_code = str(parsed.get("repro_test_code") or ""),
+            repro_test_code = repro_code,
             repro_test_file = str(parsed.get("repro_test_file") or repro_file),
             model_used      = actual_model,
             is_syntax_valid = is_valid,
+            add_imports     = add_imports,
+            static_issues   = static_issues,
             experiences_used = [exp.experience_id for exp, _ in experiences],
         )
+
+    def generate_repro_test(
+        self,
+        candidate: DefectCandidate,
+        analysis: DefectAnalysis,
+        source_code: str,
+        feedback: str = "",
+    ) -> Optional[tuple[str, str]]:
+        """
+        TDD d'abord : écrit SEULEMENT le test de reproduction (avant tout patch), pour qu'il soit
+        vérifié ROUGE sur le code d'origine. Retourne (code, chemin) ou None (défaut non testable).
+        """
+        source_code = source_code.replace("\r\n", "\n")
+        excerpt, win_start, win_end = self._extract_window(
+            source_code, candidate.line_start, candidate.line_end, radius=20)
+        feedback_section = (f"\nTENTATIVE PRÉCÉDENTE REFUSÉE — corrige ton test :\n{feedback}\n" if feedback else "")
+        symbols = patch_guards.real_symbols(source_code, candidate.line_start)
+        symbols_section = (f"\nNOMS RÉELS DU MODULE (utilise exactement ceux-ci, n'en invente aucun) :\n{symbols}\n"
+                           if symbols else "")
+        prompt = f"""Tu es un expert en tests pytest. Écris UN test qui met en évidence le défaut ci-dessous.
+Le test doit ÉCHOUER sur le code actuel (le défaut est réel) et passerait une fois le défaut corrigé.
+
+DÉFAUT :
+  Fichier     : {candidate.file_path} (lignes {candidate.line_start}-{candidate.line_end})
+  Type        : {candidate.defect_type.value}
+  Cause racine: {analysis.root_cause}
+  Fix attendu : {analysis.suggested_fix}
+{feedback_section}{symbols_section}
+EXTRAIT DU FICHIER (lignes {win_start} à {win_end}) :
+```
+{excerpt}
+```
+
+RÈGLES :
+- {self._repro_test_rule(candidate)}
+- N'utilise JAMAIS pytest.skip, xfail ni importorskip : un test sauté ne prouve rien. N'invente aucun nom de méthode
+  ni d'argument : si tu ne peux pas appeler le code réel avec les noms ci-dessus, renvoie "repro_test_code": "".
+- Ne simule JAMAIS le module testé ni tout un framework ; ne lis pas le texte du code source.
+- Si le défaut n'a aucun comportement observable (style, hygiène), renvoie "repro_test_code": "".
+
+Réponds UNIQUEMENT avec ce JSON valide :
+{{"repro_test_code": "<code du test pytest>"}}"""
+        raw, _ = self.router.chat(prompt=prompt, temperature=0.1)
+        if not raw:
+            return None
+        code = str(self._parse_llm_json(raw).get("repro_test_code") or "")
+        if not code.strip() or patch_guards.is_tautological_test(code):
+            return None
+        return code, self._default_repro_test_path(candidate.file_path, candidate.language)
 
     def generate_batch(
         self,
@@ -215,7 +306,16 @@ class PatchGenerator:
         rag_context: str,
         experience_context: str = "",
         feedback: str = "",
+        fixed_test: Optional[str] = None,
     ) -> str:
+        if fixed_test is None:
+            test_rule = f'3. "repro_test_code" : {self._repro_test_rule(candidate)}'
+            test_key = ',\n  "repro_test_code": "<code du test unitaire vérifiant le fix>"'
+        else:
+            test_rule = ("3. Un test de reproduction EXISTE DÉJÀ et échoue sur le code actuel : ton correctif "
+                         "doit le faire PASSER. Ne l'écris pas, ne le modifie pas."
+                         + (f"\n```python\n{fixed_test}\n```" if fixed_test else ""))
+            test_key = ""
         feedback_section = (
             "\nTENTATIVE PRÉCÉDENTE ÉCHOUÉE — tiens-en compte, propose une approche corrigée :\n"
             f"{feedback}\n"
@@ -250,7 +350,7 @@ EXTRAIT DU FICHIER (lignes {win_start} à {win_end}) :
 RÈGLES STRICTES :
 1. "search_block" doit correspondre EXACTEMENT (caractère pour caractère, indentation incluse) à un bloc présent dans l'extrait ci-dessus.
 2. "replace_block" doit corriger uniquement le bug sans modifier le reste du fichier.
-3. "repro_test_code" : {self._repro_test_rule(candidate)}
+{test_rule}
 
 Réponds UNIQUEMENT avec ce JSON valide :
 {{
@@ -258,9 +358,25 @@ Réponds UNIQUEMENT avec ce JSON valide :
   "replace_block": "<bloc corrigé>",
   "explanation": "<explication courte du correctif>",
   "strategy": "minimal_replace" | "guard_condition" | "resource_context" | "security_hardening" | "refactor_local",
-  "confidence": <float entre 0.5 et 1.0>,
-  "repro_test_code": "<code du test unitaire vérifiant le fix>"
+  "confidence": <float entre 0.5 et 1.0>{test_key}
 }}"""
+
+    @staticmethod
+    def _deterministic_fix(candidate: DefectCandidate, source_code: str) -> Optional[dict]:
+        """Nom courant de la stdlib non importé (F821) : correctif connu, sans LLM (rapide, reproductible)."""
+        if candidate.language.lower() != "python":
+            return None
+        text = f"{candidate.linter_rule or ''} {candidate.description or ''}".lower()
+        if not (re.match(r"\s*f82[123]", (candidate.linter_rule or "").lower())
+                or re.search(r"non défini|non importé|undefined|not defined|nameerror|sans avoir été importé", text)):
+            return None
+        fix = patch_guards.stdlib_import_fix(source_code.replace("\r\n", "\n"), candidate.code_snippet or "")
+        if fix is None:
+            return None
+        search, replace, names = fix
+        return {"search_block": search, "replace_block": replace, "strategy": "",
+                "explanation": f"Import manquant ajouté : {', '.join(names)} (correctif déterministe).",
+                "confidence": 0.95}
 
     def _locate_block(
         self, source: str, search: str, replace: str, line_hint: int
@@ -429,6 +545,10 @@ Réponds UNIQUEMENT avec ce JSON valide :
             f"   - Importe le code testé ainsi : from {module} import <nom>\n"
             "   - Appelle le vrai code (aucun mock de la fonction corrigée) et vérifie le comportement "
             "attendu par une assertion précise (valeur, exception levée, état après plusieurs appels...).\n"
+            f"   - INTERDIT de remplacer le module testé dans sys.modules (pas de sys.modules['{module}'] = ...) "
+            "ni de simuler tout un framework : le test doit importer le vrai module.\n"
+            "   - Si une dépendance tierce n'est pas installable ou rend l'import impossible, renvoie \"\" "
+            "(le défaut passera en revue humaine) plutôt qu'un test fragile.\n"
             "   - Si le défaut n'a aucun effet observable à l'exécution (pur style/qualité), renvoie \"\"."
         )
 

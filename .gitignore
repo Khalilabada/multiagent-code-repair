@@ -33,3 +33,9 @@ dist-ssr/
 
 # Temporary workspaces
 workspace_temp/
+
+# Benchmark : journaux d'exécution (les rapports .json/.md sont conservés)
+backend/benchmark/results/*.log
+
+# Résultats des analyses (persistance API)
+backend/jobs_data/

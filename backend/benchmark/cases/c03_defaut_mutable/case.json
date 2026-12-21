@@ -1,0 +1,10 @@
+{
+  "id": "c03_defaut_mutable",
+  "file": "tags.py",
+  "bug_line": 6,
+  "description": "Argument par défaut mutable partagé entre les appels",
+  "reference_fix": {
+    "search_block": "def add_tag(tag, tags=[]):\n    \"\"\"Ajoute un tag normalisé à la liste fournie (ou à une nouvelle liste).\"\"\"\n    tags.append(normalize(tag))",
+    "replace_block": "def add_tag(tag, tags=None):\n    \"\"\"Ajoute un tag normalisé à la liste fournie (ou à une nouvelle liste).\"\"\"\n    if tags is None:\n        tags = []\n    tags.append(normalize(tag))"
+  }
+}
