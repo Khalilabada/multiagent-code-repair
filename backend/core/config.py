@@ -92,7 +92,12 @@ class Settings(BaseSettings):
     LLM_CHUNK_CHARS : int = 6000   # taille max d'un morceau de fichier envoyé au détecteur LLM
     LLM_DETECT_WORKERS: int = 3          # appels LLM de détection simultanés (1 = séquentiel)
     REPAIR_WORKERS: int = 3              # défauts réparés simultanément (1 = séquentiel ; chaque validation a sa copie isolée)
-    LLM_MAX_CHUNKS_PER_FILE: int = 5   # morceaux analysés par fichier (0 = tous)
+    LLM_MAX_CHUNKS_PER_FILE: int = 0   # plafond par fichier, les plus risqués d'abord (0 = aucun : seul le budget global compte)
+    LLM_DETECT_UNIT_CHARS: int = 3000  # Python : morceaux alignés sur les fonctions (un bug ne se dilue pas dans 6 000 car.)
+    LLM_MAX_DETECT_CALLS: int = 100    # appels de détection pour tout le dépôt, aux morceaux les plus risqués (0 = illimité)
+    # Détection : modèles essayés en PREMIER (mesuré sur 4 vrais bugs montrés fonction par fonction : gpt-oss-120b 4/4,
+    # gemini flash-lite 2/4, qwen 27B 0 à 1/4). Le routeur adaptatif favorisait le plus rapide, qui répondait « rien ».
+    DETECT_PREFERRED_MODELS: str = "gpt-oss-120b,gemini-3.5-flash-lite"
     TRIAGE_ENABLED          : bool = True   # vérification « vrai bug ? » par le LLM avant de choisir les défauts à réparer
     MYPY_ENABLED            : bool = True   # passe de typage mypy en plus de Ruff (bugs None, noms inconnus)
     MYPY_TIMEOUT            : int  = 120
