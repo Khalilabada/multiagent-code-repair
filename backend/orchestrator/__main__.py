@@ -10,18 +10,17 @@ Point d'entrée en ligne de commande de l'orchestrateur (US08).
 import argparse
 import sys
 from pathlib import Path
+import contextlib
 
 for _stream in (sys.stdout, sys.stderr):   # console Windows cp1252 : jamais d'UnicodeEncodeError
-    try:
+    with contextlib.suppress(AttributeError, ValueError):
         _stream.reconfigure(encoding="utf-8", errors="replace")
-    except (AttributeError, ValueError):
-        pass
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from core.schemas import PipelineStatus
-from orchestrator.orchestrator import RepairOrchestrator
-from orchestrator.report import render_markdown, save_json
+from core.schemas import PipelineStatus  # noqa: E402
+from orchestrator.orchestrator import RepairOrchestrator  # noqa: E402
+from orchestrator.report import render_markdown, save_json  # noqa: E402
 
 
 def main() -> int:

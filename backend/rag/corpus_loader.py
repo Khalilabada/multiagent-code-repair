@@ -3,7 +3,6 @@
 import sys
 import json
 from pathlib import Path
-from typing import Optional
 
 # Ajouter backend au path pour importer core
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -16,7 +15,7 @@ class CorpusLoader:
     Charge, agrège et valide l'ensemble des bases de connaissances modulaires.
     """
 
-    def __init__(self, kb_dir: Optional[str] = None):
+    def __init__(self, kb_dir: str | None = None):
         if kb_dir:
             self.kb_dir = Path(kb_dir).resolve()
         else:

@@ -15,7 +15,7 @@ import hmac
 import json
 import re
 import time
-from typing import Literal, Optional
+from typing import Literal
 from urllib.parse import urlparse
 
 from fastapi import Depends, FastAPI, Header, HTTPException
@@ -56,8 +56,8 @@ def validate_repo_url(url: str, allow_local: bool, allowed_hosts: list[str]) -> 
 
 class AnalyzeRequest(BaseModel):
     repo_url: str = Field(..., description="URL https du dépôt git")
-    max_defects: Optional[int] = Field(None, ge=0, le=100, description="Défauts traités (0 = tous)")
-    max_iterations: Optional[int] = Field(None, ge=1, le=10, description="Itérations de réparation par défaut")
+    max_defects: int | None = Field(None, ge=0, le=100, description="Défauts traités (0 = tous)")
+    max_iterations: int | None = Field(None, ge=1, le=10, description="Itérations de réparation par défaut")
     validate_patches: bool = Field(True, description="Valider chaque patch dans la sandbox Docker")
     review_defects: bool = Field(False, description="Pause humaine après la détection : vous choisissez les défauts à réparer")
 
@@ -84,18 +84,18 @@ class DecisionRequest(BaseModel):
 
 
 class PullRequestRequest(BaseModel):
-    title: Optional[str] = Field(None, max_length=200)
-    base_branch: Optional[str] = Field(None, max_length=100)
+    title: str | None = Field(None, max_length=200)
+    base_branch: str | None = Field(None, max_length=100)
 
 
-def require_api_key(x_api_key: Optional[str] = Header(None)) -> None:
+def require_api_key(x_api_key: str | None = Header(None)) -> None:
     """Protège l'API quand API_KEY est définie (sinon accès libre, usage local)."""
     expected = settings.API_KEY
     if expected and not hmac.compare_digest(x_api_key or "", expected):
         raise HTTPException(status_code=401, detail="Clé d'API manquante ou invalide (en-tête X-API-Key)")
 
 
-def create_app(manager: Optional[JobManager] = None) -> FastAPI:
+def create_app(manager: JobManager | None = None) -> FastAPI:
     app = FastAPI(
         title=settings.APP_NAME,
         version=settings.APP_VERSION,
@@ -138,7 +138,7 @@ def create_app(manager: Optional[JobManager] = None) -> FastAPI:
 
     @app.post("/analyze", status_code=202, dependencies=[Depends(require_api_key)])
     def analyze(req: AnalyzeRequest):
-        options = {"validate": req.validate_patches}
+        options: dict[str, object] = {"validate": req.validate_patches}
         if req.review_defects:
             options["review"] = True
         if req.max_defects is not None:
@@ -182,7 +182,7 @@ def create_app(manager: Optional[JobManager] = None) -> FastAPI:
 
     @app.get("/events/{job_id}")
     def events(job_id: str, last_event_id: int = -1,
-               header_last_id: Optional[str] = Header(None, alias="Last-Event-ID")):
+               header_last_id: str | None = Header(None, alias="Last-Event-ID")):
         job = get_job(job_id)
         # Le navigateur renvoie Last-Event-ID tout seul apres une coupure : on reprend apres cet evenement
         start = int(header_last_id) + 1 if header_last_id and header_last_id.isdigit() else last_event_id + 1

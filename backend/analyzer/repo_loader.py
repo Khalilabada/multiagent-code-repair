@@ -5,7 +5,6 @@ import stat
 import subprocess
 import sys
 import tempfile
-from typing import Optional
 
 
 class RepoLoaderError(Exception):
@@ -15,12 +14,12 @@ class RepoLoaderError(Exception):
 
 class RepoLoader:
     
-    def __init__(self, base_workspace_dir: Optional[str] = "workspace_temp"):
+    def __init__(self, base_workspace_dir: str | None = "workspace_temp"):
         self.base_workspace_dir = base_workspace_dir
         if self.base_workspace_dir:
             os.makedirs(self.base_workspace_dir, exist_ok=True)
 
-    def clone_repository(self, repo_url_or_path: str, branch: Optional[str] = None) -> tuple[str, str]:
+    def clone_repository(self, repo_url_or_path: str, branch: str | None = None) -> tuple[str, str]:
         """
         Clone un dépôt GitHub distant ou copie un dépôt local dans un dossier isolé éphémère.
         """
@@ -38,8 +37,7 @@ class RepoLoader:
 
                 result = subprocess.run(
                     cmd,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
+                    capture_output=True,
                     text=True,
                     timeout=120
                 )
@@ -60,9 +58,9 @@ class RepoLoader:
             commit_hash = self.get_head_commit_hash(temp_dir)
             return temp_dir, commit_hash
 
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as exc:
             self.cleanup(temp_dir)
-            raise RepoLoaderError(f"Timeout (délai dépassé) lors du clonage de {repo_url_or_path}.")
+            raise RepoLoaderError(f"Timeout (délai dépassé) lors du clonage de {repo_url_or_path}.") from exc
         except Exception as e:
             self.cleanup(temp_dir)
             if not isinstance(e, RepoLoaderError):
@@ -73,7 +71,7 @@ class RepoLoader:
         """Extrait le commit hash HEAD."""
         try:
             cmd = ["git", "-C", repo_dir, "rev-parse", "HEAD"]
-            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True)
+            res = subprocess.run(cmd, capture_output=True, text=True, check=True)
             return res.stdout.strip()
         except Exception:
             return "unknown_commit"

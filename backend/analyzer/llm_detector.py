@@ -9,7 +9,6 @@ import sys
 import json
 import re
 from pathlib import Path
-from typing import Optional
 
 # Ajouter backend au path pour importer core, rag et llm
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -28,8 +27,8 @@ class LLMDetector:
 
     def __init__(
         self,
-        retriever: Optional[StaticRAGRetriever] = None,
-        router: Optional[LLMRouter] = None,
+        retriever: StaticRAGRetriever | None = None,
+        router: LLMRouter | None = None,
     ):
         self.retriever = retriever or StaticRAGRetriever()
         self.router = router or LLMRouter(task="detection")
@@ -41,7 +40,7 @@ class LLMDetector:
         file_path: str,
         code: str,
         language: str = "python",
-        static_signals: Optional[list[DefectCandidate]] = None,
+        static_signals: list[DefectCandidate] | None = None,
         file_context: str = "",
     ) -> list[DefectCandidate]:
         """
@@ -153,7 +152,7 @@ Réponds UNIQUEMENT avec un tableau JSON valide (sans aucun texte d'accompagneme
 Si aucun défaut avéré n'est présent, réponds : [].
 """
 
-    def _call_llm(self, prompt: str) -> Optional[str]:
+    def _call_llm(self, prompt: str) -> str | None:
         """Délègue l'appel avec failover au routeur centralisé."""
         raw, _ = self.router.chat(prompt=prompt)
         return raw
@@ -212,7 +211,7 @@ Si aucun défaut avéré n'est présent, réponds : [].
         return candidates
 
     @staticmethod
-    def _snap_line(code_lines: list[str], snippet: str, hint: int, radius: int = 5) -> Optional[int]:
+    def _snap_line(code_lines: list[str], snippet: str, hint: int, radius: int = 5) -> int | None:
         """Ligne (1-indexée) la plus proche de `hint` dont le contenu correspond à la 1re ligne de l'extrait."""
         first = next((l.strip() for l in snippet.splitlines() if l.strip()), "")
         first = re.sub(r"^\d+\s*\|\s?", "", first)  # numéro recopié par erreur

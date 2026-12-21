@@ -6,7 +6,6 @@ Responsable : Azza Jaziri & Khalil Ben Abada
 
 import sys
 from pathlib import Path
-from typing import Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -104,8 +103,8 @@ class DefectFilter:
     def filter_and_score(
         self,
         candidates: list[DefectCandidate],
-        static_candidates: Optional[list[DefectCandidate]] = None,
-        llm_candidates: Optional[list[DefectCandidate]] = None,
+        static_candidates: list[DefectCandidate] | None = None,
+        llm_candidates: list[DefectCandidate] | None = None,
     ) -> list[DefectCandidate]:
         """
         Filtre et score une liste unifiée (ou deux listes séparées).

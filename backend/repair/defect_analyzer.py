@@ -14,7 +14,6 @@ import sys
 import json
 import re
 from pathlib import Path
-from typing import Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -76,8 +75,8 @@ class DefectAnalyzer:
 
     def __init__(
         self,
-        retriever: Optional[StaticRAGRetriever] = None,
-        router: Optional[LLMRouter] = None,
+        retriever: StaticRAGRetriever | None = None,
+        router: LLMRouter | None = None,
     ):
         self.retriever = retriever or StaticRAGRetriever()
         self.router = router or LLMRouter(task="analysis")
@@ -276,7 +275,7 @@ Réponds UNIQUEMENT avec ce JSON (sans texte autour) :
         return value
 
     @staticmethod
-    def _valid_cwe(value) -> Optional[str]:
+    def _valid_cwe(value) -> str | None:
         """Normalise un identifiant CWE ('cwe-22', 'CWE 22' -> 'CWE-22'), sinon None."""
         if not value:
             return None

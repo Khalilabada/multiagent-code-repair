@@ -16,7 +16,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any
+from collections.abc import Callable
 
 from core.config import settings
 from core.schemas import PipelineReport
@@ -41,15 +42,15 @@ class Job:
     progress: int = 0
     message: str = "En attente de démarrage"
     events: list[dict] = field(default_factory=list)
-    report: Optional[PipelineReport] = None
-    error: Optional[str] = None
+    report: PipelineReport | None = None
+    error: str | None = None
     decisions: dict[str, dict] = field(default_factory=dict)   # défaut -> {decision, comment, ts}
     created_at: float = field(default_factory=time.time)
-    started_at: Optional[float] = None
-    finished_at: Optional[float] = None
+    started_at: float | None = None
+    finished_at: float | None = None
     cancel_requested: bool = False
     candidates: list[dict] = field(default_factory=list)       # défauts proposés à la sélection humaine
-    selection: Optional[dict] = None                           # {défaut: indication} choisi par l'humain
+    selection: dict | None = None                           # {défaut: indication} choisi par l'humain
     selection_event: threading.Event = field(default_factory=threading.Event, repr=False)
     orchestrator: Any = field(default=None, repr=False)
     lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
@@ -113,13 +114,13 @@ def default_factory(on_event, **options):
 
 
 class JobManager:
-    def __init__(self, factory: Optional[OrchestratorFactory] = None,
-                 max_workers: Optional[int] = None, max_jobs: Optional[int] = None,
-                 store_dir: Optional[str] = None, review_timeout: Optional[int] = None):
+    def __init__(self, factory: OrchestratorFactory | None = None,
+                 max_workers: int | None = None, max_jobs: int | None = None,
+                 store_dir: str | None = None, review_timeout: int | None = None):
         self.factory = factory or default_factory
         self.review_timeout = settings.REVIEW_TIMEOUT if review_timeout is None else review_timeout
         store = settings.JOBS_DIR if store_dir is None else store_dir
-        self.store_dir: Optional[Path] = Path(store) if store else None
+        self.store_dir: Path | None = Path(store) if store else None
         self.max_jobs = max_jobs or settings.API_MAX_JOBS_KEPT
         self._pool = ThreadPoolExecutor(max_workers=max_workers or settings.API_MAX_CONCURRENT_JOBS,
                                         thread_name_prefix="repair-job")
@@ -127,7 +128,7 @@ class JobManager:
         self._lock = threading.Lock()
         self._load_saved()
 
-    def submit(self, repo_url: str, options: Optional[dict[str, Any]] = None) -> Job:
+    def submit(self, repo_url: str, options: dict[str, Any] | None = None) -> Job:
         job = Job(id=uuid.uuid4().hex[:8], repo_url=repo_url, options=dict(options or {}))
         with self._lock:
             self._jobs[job.id] = job
@@ -135,7 +136,7 @@ class JobManager:
         self._pool.submit(self._run, job)
         return job
 
-    def get(self, job_id: str) -> Optional[Job]:
+    def get(self, job_id: str) -> Job | None:
         with self._lock:
             return self._jobs.get(job_id)
 
@@ -143,7 +144,7 @@ class JobManager:
         with self._lock:
             return sorted(self._jobs.values(), key=lambda j: j.created_at, reverse=True)
 
-    def cancel(self, job_id: str) -> Optional[Job]:
+    def cancel(self, job_id: str) -> Job | None:
         """Annule une analyse. En attente : elle ne démarrera pas. En cours : l'étape courante se termine
         puis un rapport PARTIEL est produit (un appel LLM ou Docker en vol n'est pas interrompu brutalement)."""
         job = self.get(job_id)
@@ -172,7 +173,7 @@ class JobManager:
         job.selection_event.set()
         return job
 
-    def _await_selection(self, job: Job, candidates, preselected_ids) -> Optional[dict]:
+    def _await_selection(self, job: Job, candidates, preselected_ids) -> dict | None:
         pre = set(preselected_ids)
         job.candidates = [{
             "id": c.id, "file_path": c.file_path, "line_start": c.line_start, "line_end": c.line_end,

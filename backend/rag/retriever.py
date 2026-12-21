@@ -1,7 +1,6 @@
 
 import sys
 from pathlib import Path
-from typing import Optional
 import chromadb
 from chromadb.config import Settings as ChromaSettings
 
@@ -16,7 +15,7 @@ class StaticRAGRetriever:
     Moteur de recherche sémantique interrogeant la base de connaissances ChromaDB.
     """
 
-    def __init__(self, persist_dir: Optional[str] = None):
+    def __init__(self, persist_dir: str | None = None):
         if persist_dir:
             self.persist_dir = Path(persist_dir).resolve()
         else:
@@ -33,7 +32,7 @@ class StaticRAGRetriever:
     def retrieve(
         self,
         query: str,
-        language: Optional[str] = None,
+        language: str | None = None,
         n_results: int = 2
     ) -> list[dict]:
         """
@@ -69,7 +68,7 @@ class StaticRAGRetriever:
                 n_results=min(n_results, self.collection.count()),
                 where=where_filter
             )
-        except Exception as e:
+        except Exception:
             # Fallback sans filtre si la syntaxe de filtre échoue sur ancienne version
             results = self.collection.query(
                 query_texts=[query],
@@ -96,9 +95,9 @@ class StaticRAGRetriever:
 
     def retrieve_for_defect(
         self,
-        linter_rule: Optional[str] = None,
-        error_message: Optional[str] = None,
-        code_snippet: Optional[str] = None,
+        linter_rule: str | None = None,
+        error_message: str | None = None,
+        code_snippet: str | None = None,
         language: str = "python",
         n_results: int = 2
     ) -> list[dict]:

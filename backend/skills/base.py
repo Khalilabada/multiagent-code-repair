@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import time
 from abc import ABC, abstractmethod
-from typing import Any, Generic, Optional, TypeVar
+from typing import Any, Generic, TypeVar
 
 from pydantic import BaseModel, Field, ValidationError
 
@@ -26,9 +26,9 @@ class SkillResult(BaseModel):
     """Resultat uniforme de l'execution d'une skill (jamais d'exception cote appelant)."""
     skill: str
     ok: bool
-    output: Optional[dict[str, Any]] = Field(None, description="Sortie validee (dict JSON), si ok")
-    error: Optional[str] = Field(None, description="Message d'erreur lisible, si echec")
-    error_kind: Optional[str] = Field(None, description="invalid_input | execution_error | invalid_output")
+    output: dict[str, Any] | None = Field(None, description="Sortie validee (dict JSON), si ok")
+    error: str | None = Field(None, description="Message d'erreur lisible, si echec")
+    error_kind: str | None = Field(None, description="invalid_input | execution_error | invalid_output")
     duration_s: float = 0.0
 
 
@@ -58,7 +58,7 @@ class Skill(ABC, Generic[InT, OutT]):
     def execute(self, data: InT) -> OutT:
         """Logique metier. Peut lever une exception : `run` la convertit en SkillResult."""
 
-    def run(self, payload: "InT | dict[str, Any]") -> SkillResult:
+    def run(self, payload: InT | dict[str, Any]) -> SkillResult:
         """Valide l'entree, execute, valide la sortie, mesure la duree. Ne leve jamais."""
         start = time.perf_counter()
 

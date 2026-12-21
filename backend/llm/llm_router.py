@@ -8,7 +8,6 @@ Retourne toujours la reponse ET l'identifiant exact du moteur qui a repondu.
 import sys
 import time
 from pathlib import Path
-from typing import Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from core.config import settings
@@ -48,8 +47,8 @@ class LLMRouter:
     _NEUTRAL_LATENCY = 8.0      # a priori pour un fournisseur encore peu mesure (s)
     _MIN_SAMPLES = 2
 
-    def __init__(self, task: str = "complex", policy: Optional[str] = None,
-                 tracker: Optional[UsageTracker] = None):
+    def __init__(self, task: str = "complex", policy: str | None = None,
+                 tracker: UsageTracker | None = None):
         self.task = task
         self.policy = (policy or getattr(settings, "ROUTING_POLICY", "quality")).lower()
         if self.policy not in POLICIES:
@@ -118,7 +117,7 @@ class LLMRouter:
         prompt: str,
         system_prompt: str = "Tu réponds uniquement en JSON strict sans markdown.",
         temperature: float = 0.1,
-    ) -> tuple[Optional[str], str]:
+    ) -> tuple[str | None, str]:
         """
         Envoie un prompt au premier palier disponible selon la politique, avec bascule :
         Returns: (contenu_reponse | None, source_reelle)

@@ -10,7 +10,7 @@ Aucun appel réseau sans GITHUB_TOKEN ; le jeton n'est jamais journalisé ni ren
 import base64
 import re
 import time
-from typing import Any, Optional
+from typing import Any
 
 from repair.patch_guards import insert_imports
 
@@ -52,7 +52,7 @@ def build_body(job_id: str, items: list[dict]) -> str:
 
 
 class GitHubPR:
-    def __init__(self, token: str, session: Optional[Any] = None):
+    def __init__(self, token: str, session: Any | None = None):
         if not token:
             raise GitHubError("GITHUB_TOKEN non configuré.")
         if session is None:
@@ -73,7 +73,7 @@ class GitHubPR:
         return r.json()
 
     def create_pull_request(self, repo_url: str, patches: list, title: str, body: str,
-                            base: Optional[str] = None, branch: Optional[str] = None) -> dict:
+                            base: str | None = None, branch: str | None = None) -> dict:
         owner, repo = parse_repo(repo_url)
         root = f"/repos/{owner}/{repo}"
         base = base or self._call("GET", root)["default_branch"]

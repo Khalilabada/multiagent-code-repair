@@ -8,7 +8,7 @@ T1.3 - Skills d'analyse et de validation (Khalil) :
 
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -69,7 +69,7 @@ class ApplyPatchSkill(Skill[ApplyPatchInput, PatchApplicationResult]):
     input_model = ApplyPatchInput
     output_model = PatchApplicationResult
 
-    def __init__(self, patcher: Optional[IsolatedPatcher] = None):
+    def __init__(self, patcher: IsolatedPatcher | None = None):
         self._patcher = patcher
 
     def execute(self, data: ApplyPatchInput) -> PatchApplicationResult:
@@ -86,9 +86,9 @@ class ApplyPatchSkill(Skill[ApplyPatchInput, PatchApplicationResult]):
 # ---------------------------------------------------------------------------
 class RunTestsInput(BaseModel):
     workspace: str = Field(..., description="Dossier contenant le code et les tests a executer")
-    targets: Optional[list[str]] = Field(None, description="Fichiers/tests pytest cibles (tout si absent)")
-    ignore: Optional[list[str]] = Field(None, description="Fichiers a exclure de la collecte")
-    deps_dir: Optional[str] = Field(None, description="Dossier des dependances deja installees")
+    targets: list[str] | None = Field(None, description="Fichiers/tests pytest cibles (tout si absent)")
+    ignore: list[str] | None = Field(None, description="Fichiers a exclure de la collecte")
+    deps_dir: str | None = Field(None, description="Dossier des dependances deja installees")
     timeout_s: int = Field(60, ge=1, le=3600, description="Temps maximal de l'execution (secondes)")
 
 

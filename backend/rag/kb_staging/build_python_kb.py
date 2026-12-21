@@ -1,5 +1,7 @@
 """Construit python_kb_extra.json (fiches RAG Python) et vérifie que chaque règle Ruff citée existe."""
-import json, subprocess, sys
+import json
+import subprocess
+import sys
 from pathlib import Path
 
 L, S, R, RL, T, ST = "LOGIC_ERROR", "SECURITY", "RUNTIME_ERROR", "RESOURCE_LEAK", "TYPE_ERROR", "STYLE_VIOLATION"
