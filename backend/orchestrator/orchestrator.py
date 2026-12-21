@@ -166,6 +166,9 @@ class RepairOrchestrator:
         self.testability: dict[str, int] = {}   # défaut -> nombre de fichiers de test liés (-1 = inconnu)
         self._deadline = 0.0
         self._cancelled = False
+        self._memory_lock = threading.Lock()
+        self._emit_lock = threading.Lock()
+        self._last_progress = 0
 
     # ------------------------------------------------------------------
     # Construction paresseuse des vrais agents
@@ -211,6 +214,7 @@ class RepairOrchestrator:
         """Exécute le pipeline complet. Ne lève jamais : toute erreur finit dans le rapport."""
         started = time.time()
         self._deadline = started + self.pipeline_timeout
+        self._last_progress = 0
         from llm.usage import get_tracker
         get_tracker().reset()   # l'usage LLM du rapport = celui de CETTE exécution (1 job à la fois par défaut)
         report = PipelineReport(
@@ -310,19 +314,7 @@ class RepairOrchestrator:
             # --- REPAIR : boucle bornée par défaut (US04 -> US07) ---
             stage = report.stage_reached = workflow.next_stage(stage)
             with self._timed(report, stage):
-                for idx, candidate in enumerate(defects, start=1):
-                    progress = 35 + int(60 * (idx - 1) / len(defects))
-                    if self._time_left() <= 0:
-                        report.outcomes.append(DefectOutcome(
-                            defect=candidate, status=DefectStatus.SKIPPED,
-                            reason=("Analyse annulée." if self._cancelled else f"Budget global PIPELINE_TIMEOUT ({self.pipeline_timeout}s) épuisé."),
-                        ))
-                        continue
-                    self._emit(stage, f"[{idx}/{len(defects)}] {candidate.id} {candidate.defect_type.value} "
-                                      f"{candidate.file_path}:{candidate.line_start}", progress)
-                    report.outcomes.append(
-                        self._repair_defect(idx, candidate, local_path, baseline, repo_url, stage, progress)
-                    )
+                report.outcomes.extend(self._repair_all(defects, local_path, baseline, repo_url, stage))
 
             stage = report.stage_reached = workflow.next_stage(stage)   # REPORT
             return report
@@ -498,6 +490,42 @@ class RepairOrchestrator:
     # REPAIR — boucle de rétroaction bornée (K4.3)
     # ------------------------------------------------------------------
 
+    def _repair_all(self, defects: list[DefectCandidate], local_path: str, baseline,
+                    repo_url: str, stage: PipelineStage) -> list[DefectOutcome]:
+        """
+        Répare les défauts, plusieurs à la fois (REPAIR_WORKERS). Sans risque : le dépôt cloné n'est jamais modifié,
+        chaque test et chaque patch est validé dans sa PROPRE copie isolée, exactement comme en séquentiel.
+        Le temps est dominé par l'attente (LLM, Docker) : 3 défauts en parallèle vont ~3x plus vite.
+        Les résultats gardent l'ordre de priorité des défauts.
+        """
+        total = len(defects)
+
+        def one(item: tuple[int, DefectCandidate]) -> DefectOutcome:
+            idx, candidate = item
+            progress = 35 + int(60 * (idx - 1) / total)
+            if self._time_left() <= 0:
+                return DefectOutcome(
+                    defect=candidate, status=DefectStatus.SKIPPED,
+                    reason=("Analyse annulée." if self._cancelled
+                            else f"Budget global PIPELINE_TIMEOUT ({self.pipeline_timeout}s) épuisé."),
+                )
+            self._emit(stage, f"[{idx}/{total}] {candidate.id} {candidate.defect_type.value} "
+                              f"{candidate.file_path}:{candidate.line_start}", progress)
+            try:
+                return self._repair_defect(idx, candidate, local_path, baseline, repo_url, stage, progress)
+            except Exception as exc:   # K4.4 : un défaut qui plante ne fait pas perdre les autres
+                return DefectOutcome(defect=candidate, status=DefectStatus.FAILED,
+                                     reason=f"Erreur {type(exc).__name__} : {exc}")
+
+        items = list(enumerate(defects, start=1))
+        workers = max(1, min(settings.REPAIR_WORKERS, total or 1))
+        if workers == 1:
+            return [one(item) for item in items]
+        self._emit(stage, f"Réparation de {total} défaut(s), {workers} à la fois", 35)
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="repair") as pool:
+            return list(pool.map(one, items))          # pool.map conserve l'ordre de priorité
+
     def _repair_defect(self, idx: int, candidate: DefectCandidate, local_path: str, baseline,
                        repo_url: str, stage: PipelineStage, progress: int) -> DefectOutcome:
         outcome = DefectOutcome(defect=candidate, status=DefectStatus.FAILED)
@@ -647,7 +675,8 @@ class RepairOrchestrator:
             return
         for patch, reason in rejected:
             try:
-                self.memory.record_rejection(candidate, analysis, patch, reason, repo_url=repo_url)
+                with self._memory_lock:
+                    self.memory.record_rejection(candidate, analysis, patch, reason, repo_url=repo_url)
             except Exception as exc:
                 print(f"⚠️ Mémorisation du rejet impossible : {exc}")
 
@@ -655,7 +684,8 @@ class RepairOrchestrator:
         if self.memory is None:
             return None
         try:
-            experience, _ = self.memory.record(candidate, analysis, patch, validation, repo_url=repo_url)
+            with self._memory_lock:   # réparations parallèles : une seule écriture à la fois dans ChromaDB
+                experience, _ = self.memory.record(candidate, analysis, patch, validation, repo_url=repo_url)
             return experience.experience_id if experience else None
         except Exception as exc:
             print(f"⚠️ Mémorisation impossible : {exc}")
@@ -678,7 +708,9 @@ class RepairOrchestrator:
 
     def _emit(self, stage: PipelineStage, message: str, progress: int) -> None:
         try:
-            self.on_event(stage.value, message, max(0, min(100, progress)))
+            with self._emit_lock:   # réparations parallèles : la progression affichée ne recule jamais
+                self._last_progress = max(self._last_progress, max(0, min(100, progress)))
+                self.on_event(stage.value, message, self._last_progress)
         except Exception:
             pass   # un callback défaillant (UI) ne doit jamais casser le pipeline
 

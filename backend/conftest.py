@@ -32,3 +32,15 @@ def _reset_router_stats():
     except Exception:
         pass
     yield
+
+
+@pytest.fixture(autouse=True)
+def _sequential_repair_by_default(monkeypatch):
+    """Les faux validateurs des tests rejouent des verdicts dans l'ordre : réparation séquentielle par défaut
+    (résultats déterministes). Les tests du mode parallèle remettent REPAIR_WORKERS eux-mêmes."""
+    try:
+        from core.config import settings
+        monkeypatch.setattr(settings, "REPAIR_WORKERS", 1)
+    except Exception:
+        pass
+    yield

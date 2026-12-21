@@ -90,6 +90,7 @@ class Settings(BaseSettings):
     MAX_LLM_FILES   : int = 0      # fichiers envoyés au détecteur LLM ; 0 = tous
     LLM_CHUNK_CHARS : int = 6000   # taille max d'un morceau de fichier envoyé au détecteur LLM
     LLM_DETECT_WORKERS: int = 3          # appels LLM de détection simultanés (1 = séquentiel)
+    REPAIR_WORKERS: int = 3              # défauts réparés simultanément (1 = séquentiel ; chaque validation a sa copie isolée)
     LLM_MAX_CHUNKS_PER_FILE: int = 5   # morceaux analysés par fichier (0 = tous)
     TRIAGE_ENABLED          : bool = True   # vérification « vrai bug ? » par le LLM avant de choisir les défauts à réparer
     MYPY_ENABLED            : bool = True   # passe de typage mypy en plus de Ruff (bugs None, noms inconnus)

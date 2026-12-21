@@ -490,3 +490,43 @@ def test_rapport_junit_valide_est_lu_et_rapport_piege_est_refuse(tmp_path):
     huge = tmp_path / "huge.xml"
     huge.write_bytes(b"<testsuites>" + b" " * (21 * 1024 * 1024) + b"</testsuites>")
     assert SandboxRunner._parse_junit(huge).total == 0     # trop gros : refusé
+
+
+# ---------------- étape 12 : réparation en parallèle ----------------
+
+def test_reparation_parallele_plus_rapide_ordre_conserve(monkeypatch):
+    import time as _t
+    from core.config import settings
+    from core.schemas import ValidationVerdict
+    from test_us08_pipeline import FakeValidator, build
+
+    def run(workers):
+        monkeypatch.setattr(settings, "REPAIR_WORKERS", workers)
+        orch, _ = build(n_defects=3, validator=FakeValidator([ValidationVerdict.ACCEPTED], delay=0.5))
+        t0 = _t.time()
+        report = orch.run("x")
+        return report, _t.time() - t0
+
+    seq, t_seq = run(1)
+    par, t_par = run(3)
+    assert [o.defect.id for o in par.outcomes] == [o.defect.id for o in seq.outcomes]   # ordre de priorité gardé
+    assert all(o.status.value == "FIXED" for o in par.outcomes)
+    assert t_par < t_seq - 0.6                     # 3 validations de 0,5 s en même temps au lieu de l'une après l'autre
+
+
+def test_un_defaut_qui_plante_ne_fait_pas_perdre_les_autres(monkeypatch):
+    from core.config import settings
+    from test_us08_pipeline import build
+    monkeypatch.setattr(settings, "REPAIR_WORKERS", 3)
+    orch, _ = build(n_defects=3)
+    real = orch._repair_defect
+
+    def flaky(idx, candidate, *a, **k):
+        if idx == 2:
+            raise RuntimeError("panne inattendue")
+        return real(idx, candidate, *a, **k)
+
+    orch._repair_defect = flaky
+    report = orch.run("x")
+    assert [o.status.value for o in report.outcomes] == ["FIXED", "FAILED", "FIXED"]
+    assert "panne inattendue" in report.outcomes[1].reason

@@ -412,8 +412,9 @@ def test_k44_errors_and_timeouts():
     assert "ConnectionError" in o.attempts[0].outcome and o.status == DefectStatus.FIXED
     ok("Agent qui plante (quota LLM) : itération en échec, relance, pipeline non interrompu")
 
-    orch, parts = build(n_defects=3, validator=FakeValidator([ValidationVerdict.ACCEPTED], delay=0.6),
-                        pipeline_timeout=1)
+    # 8 défauts, 3 réparés à la fois (REPAIR_WORKERS) : les premiers lots tiennent dans le budget, pas le dernier
+    orch, parts = build(n_defects=8, validator=FakeValidator([ValidationVerdict.ACCEPTED], delay=0.6),
+                        pipeline_timeout=1, max_defects=8)
     r = orch.run("x")
     skipped = r.count(DefectStatus.SKIPPED)
     assert r.status == PipelineStatus.PARTIAL and skipped >= 1 and r.count(DefectStatus.FIXED) >= 1
