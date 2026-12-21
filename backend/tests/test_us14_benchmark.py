@@ -60,3 +60,25 @@ def test_agregation():
     s = aggregate(rows)
     assert s["proven_fix_rate"] == 0.333 and s["false_proofs"] == 1 and s["proof_precision"] == 0.5
     assert s["detection_recall"] == 0.667 and s["avg_seconds"] == 20.0
+
+
+# ---------------- métriques d'évaluation du CdC §15 : précision, F1, critère naïf contre preuve ----------------
+
+def test_aggregate_precision_f1_et_critere_naif():
+    from benchmark.harness import aggregate
+    rows = [
+        {"verdict": "PROVEN_FIX", "detected": True, "patch_correct": True, "naive_accept": True,
+         "naive_false_accept": False, "defects_detected": 2},
+        {"verdict": "UNPROVEN_WRONG", "detected": True, "patch_correct": False, "naive_accept": True,
+         "naive_false_accept": True, "defects_detected": 2},          # faux patch qu'un critère naïf accepterait
+        {"verdict": "MISSED", "detected": False, "patch_correct": None, "defects_detected": 4},
+        {"verdict": "NO_FIX", "detected": True, "patch_correct": None, "defects_detected": 2},
+    ]
+    s = aggregate(rows)
+    assert s["detection_recall"] == 0.75
+    assert s["detection_precision_lower_bound"] == round(3 / 10, 3)          # 3 vrais positifs / 10 candidats
+    assert s["detection_f1"] == round(2 * 0.3 * 0.75 / (0.3 + 0.75), 3)
+    assert s["patches_produced"] == 2 and s["wrong_patches"] == 1
+    assert s["wrong_patches_accepted_by_naive_criterion"] == 1
+    assert s["wrong_patches_blocked_by_proof"] == 1
+    assert s["false_proofs"] == 0

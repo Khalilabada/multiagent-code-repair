@@ -137,8 +137,12 @@ def judge(case: Case, outcomes: list, workdir: Path) -> dict:
     repo = copy_repo(case, workdir / "judged")
     applied = IsolatedPatcher(base_workspace_dir=str(workdir / "ws")).apply_patch(
         str(repo), patch, write_repro_test=False)
-    correct = bool(applied.success) and oracle_passes(case, repo) and existing_tests_pass(repo)
+    # Critère NAÏF (celui d'un outil sans preuve) : le patch s'applique et les tests existants passent.
+    naive = bool(applied.success) and existing_tests_pass(repo)
+    correct = naive and oracle_passes(case, repo)
     result["patch_correct"] = correct
+    result["naive_accept"] = naive
+    result["naive_false_accept"] = naive and not correct   # patch faux qu'un critère naïf aurait accepté
     proven = target.status.value == "FIXED"
     result["verdict"] = ("PROVEN_FIX" if correct else "FALSE_PROOF") if proven else \
                         ("UNPROVEN_CORRECT" if correct else "UNPROVEN_WRONG")
@@ -149,7 +153,20 @@ def aggregate(rows: list[dict]) -> dict:
     n = len(rows) or 1
     count = lambda v: sum(1 for r in rows if r["verdict"] == v)
     proven = count("PROVEN_FIX") + count("FALSE_PROOF")
+    tp = sum(1 for r in rows if r.get("detected"))
+    candidates = sum(int(r.get("defects_detected") or 0) for r in rows)
+    recall = tp / n
+    # Précision de détection : borne BASSE (chaque cas ne déclare qu'un bug ; un autre candidat peut être un vrai bug non étiqueté)
+    precision = (tp / candidates) if candidates else None
+    f1 = (2 * precision * recall / (precision + recall)) if precision and (precision + recall) else None
+    patches = [r for r in rows if r.get("patch_correct") is not None]
     return {
+        "detection_precision_lower_bound": round(precision, 3) if precision is not None else None,
+        "detection_f1": round(f1, 3) if f1 is not None else None,
+        "patches_produced": len(patches),
+        "wrong_patches": sum(1 for r in patches if not r["patch_correct"]),
+        "wrong_patches_accepted_by_naive_criterion": sum(1 for r in patches if r.get("naive_false_accept")),
+        "wrong_patches_blocked_by_proof": sum(1 for r in rows if r["verdict"] == "UNPROVEN_WRONG"),
         "cases": len(rows),
         "detection_recall": round(sum(1 for r in rows if r["detected"]) / n, 3),
         "proven_fix_rate": round(count("PROVEN_FIX") / n, 3),
