@@ -284,7 +284,8 @@ def test_a32_static_analyzer():
 
         # Vérifier la structure de chaque candidat
         for c in candidates:
-            assert c.id.startswith("DEF-PY-"),        f"ID invalide: {c.id}"
+            # Sources statiques Python : Ruff (DEF-PY), mypy (DEF-MY), Semgrep (DEF-SG)
+            assert c.id.startswith(("DEF-PY-", "DEF-MY-", "DEF-SG-")), f"ID invalide: {c.id}"
             assert c.language == "python",             f"Langage invalide: {c.language}"
             assert isinstance(c.defect_type, DefectType)
             assert c.detection_source == DetectionSource.LINTER
