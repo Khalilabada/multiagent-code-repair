@@ -1,0 +1,79 @@
+# Règles Semgrep embarquées (locales : aucun accès réseau, aucune télémétrie).
+# Elles ciblent des bugs de LOGIQUE que Ruff ne voit pas ; le tri (IA) départage ensuite vrai bug et bruit.
+rules:
+  - id: dict-get-deref
+    languages: [python]
+    severity: WARNING
+    message: "Résultat de .get() utilisé directement : peut valoir None (AttributeError/TypeError si la clé est absente)"
+    patterns:
+      - pattern-either:
+          - pattern: $D.get($K).$ATTR
+          - pattern: $D.get($K)[...]
+          - pattern: $D.get($K)($...ARGS)
+      - pattern-not: $D.get($K, $DEFAULT).$ATTR
+    metadata: {kind: RUNTIME_ERROR, confidence: "0.55"}
+
+  - id: re-match-deref
+    languages: [python]
+    severity: WARNING
+    message: "re.match/search/fullmatch peut renvoyer None : .group()/.groups() appelé sans vérification"
+    pattern-either:
+      - pattern: re.match(...).$M(...)
+      - pattern: re.search(...).$M(...)
+      - pattern: re.fullmatch(...).$M(...)
+    metadata: {kind: RUNTIME_ERROR, confidence: "0.6"}
+
+  - id: mean-without-empty-check
+    languages: [python]
+    severity: WARNING
+    message: "Moyenne sum(x) / len(x) : ZeroDivisionError si la liste est vide"
+    pattern: sum($X) / len($X)
+    metadata: {kind: LOGIC_ERROR, confidence: "0.55"}
+
+  - id: range-len-minus-one
+    languages: [python]
+    severity: INFO
+    message: "range(len(x) - 1) : dernier élément ignoré ? (erreur de borne fréquente)"
+    pattern: range(len($X) - 1)
+    metadata: {kind: LOGIC_ERROR, confidence: "0.45"}
+
+  - id: assert-on-tuple
+    languages: [python]
+    severity: ERROR
+    message: "assert sur un tuple non vide : toujours vrai, la vérification ne fait rien"
+    pattern: assert ($A, $B)
+    metadata: {kind: LOGIC_ERROR, confidence: "0.85"}
+
+  - id: is-with-literal
+    languages: [python]
+    severity: WARNING
+    message: "Comparaison d'identité (is) avec un littéral : comportement dépendant de l'implémentation, utiliser =="
+    patterns:
+      - pattern-either:
+          - pattern: $X is "..."
+          - pattern: $X is $N
+      - metavariable-regex:
+          metavariable: $N
+          regex: '^-?\d+(\.\d+)?$'
+    metadata: {kind: LOGIC_ERROR, confidence: "0.5"}
+
+  - id: http-call-without-timeout
+    languages: [python]
+    severity: WARNING
+    message: "Appel HTTP sans timeout : le programme peut se bloquer indéfiniment"
+    patterns:
+      - pattern-either:
+          - pattern: requests.get(...)
+          - pattern: requests.post(...)
+          - pattern: requests.put(...)
+          - pattern: requests.delete(...)
+      - pattern-not: requests.$M(..., timeout=..., ...)
+    metadata: {kind: RESOURCE_LEAK, confidence: "0.5"}
+
+  - id: bare-pop-on-empty
+    languages: [python]
+    severity: INFO
+    message: "pop(0)/pop() sans vérification de liste vide : IndexError possible"
+    pattern-either:
+      - pattern: $L.pop(0)
+    metadata: {kind: RUNTIME_ERROR, confidence: "0.4"}

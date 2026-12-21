@@ -23,6 +23,34 @@ SEVERITY_ORDER: dict[DefectType, int] = {
 }
 
 # Seuil minimal de confiance pour qu'un candidat soit conservé
+# Règles « hygiène » : réelles mais rarement un bug en pratique (S311 sur des données de simulation,
+# S110 sur un nettoyage, assert dans les tests...). Elles passent après les vrais bugs, jamais avant.
+# Avertissements de sécurité « à auditer » : aucun changement de code ne les fait disparaître, ou ils signalent
+# un usage qu'un humain doit juger. Classe « audit » : après les vrais bugs, avant l'hygiène.
+AUDIT_RULES = frozenset({"S603", "S606", "S607", "S404", "S104", "S105", "S106", "S107", "S108", "S311", "S301", "S324"})
+
+HYGIENE_RULES = frozenset({
+    "S110", "S112", "S311", "S101", "S105", "S106", "S107", "S108", "S104",
+    # Avertissements « à auditer » : le message reste tant que l'API est utilisée, aucun changement de code ne le supprime
+    *(AUDIT_RULES - {"S301", "S324"}),   # S301 (pickle) et S324 (hachage faible) restent des défauts plausibles
+    "E722", "B007", "B018", "F841", "E731", "B904", "PLR", "C4", "UP", "SIM", "RUF", "T20", "ERA",
+})
+
+
+# Règles dont le préfixe est « hygiène » mais qui signalent un vrai bug
+REAL_BUG_RULES = frozenset({"SIM115", "RUF012", "RUF006", "SIM401"})
+
+
+def is_hygiene(c) -> bool:
+    """Vrai pour un défaut de style/hygiène, ou un signal de linter classé hygiène."""
+    if c.defect_type == DefectType.STYLE_VIOLATION:
+        return True
+    rule = (c.linter_rule or "").upper()
+    if not rule or c.detection_source == "llm" or rule in REAL_BUG_RULES:
+        return False
+    return rule in HYGIENE_RULES or any(rule.startswith(p) for p in ("PLR", "C4", "UP", "SIM", "RUF", "T20", "ERA"))
+
+
 DEFAULT_CONFIDENCE_THRESHOLD: float = 0.55
 
 
@@ -40,6 +68,14 @@ def is_test_file(file_path: str) -> bool:
                                                     ".test.ts", ".spec.ts", "test.java"))
         or name == "conftest.py"
     )
+
+
+def is_example_file(file_path: str) -> bool:
+    """Exemples, démos, documentation et tutoriels : du code d'illustration, pas le produit.
+    Cas réel (click) : 7 des 9 défauts traités venaient de examples/imagepipe, sans test ni preuve possible."""
+    parts = file_path.replace("\\", "/").lower().split("/")
+    return any(d in ("examples", "example", "docs", "doc", "docs_src", "tutorial", "tutorials", "demo", "demos")
+               for d in parts[:-1])
 
 
 class DefectFilter:
@@ -181,11 +217,15 @@ class DefectFilter:
         return [c for c in candidates if c.confidence >= self.confidence_threshold]
 
     def _sort(self, candidates: list[DefectCandidate]) -> list[DefectCandidate]:
-        """Tri : sévérité ASC (SECURITY first), puis confidence DESC."""
+        """Tri : vrais bugs d'abord, hygiène ensuite ; puis sévérité ASC, puis confiance DESC.
+        Un défaut trouvé par le LLM (raisonnement sur le code) passe avant un signal de linter seul
+        à gravité égale : les linters sont déjà bruyants, le LLM voit ce qu'ils ne voient pas."""
         return sorted(
             candidates,
             key=lambda c: (
+                1 if is_hygiene(c) else 0,
                 SEVERITY_ORDER.get(c.defect_type, 99),
+                0 if c.detection_source != "linter" else 1,
                 -c.confidence,
             ),
         )
