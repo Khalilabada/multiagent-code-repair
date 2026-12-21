@@ -55,6 +55,8 @@ DEFAULT_CONFIDENCE_THRESHOLD: float = 0.55
 
 # Nom non défini : Ruff F821/F822/F823 et mypy name-defined ; le nom est entre accents graves ou guillemets
 _UNDEFINED_RULES = {"F821", "F822", "F823", "MYPY:NAME-DEFINED"}
+_UNDEFINED_WORDS = re.compile(r"not defined|undefined|non d[ée]fini|not imported|non import[ée]|manque l'import|missing import",
+                              re.IGNORECASE)
 _UNDEFINED_NAME = re.compile(r"[`'\"]([A-Za-z_][A-Za-z0-9_.]*)[`'\"]")
 
 
@@ -149,7 +151,8 @@ class DefectFilter:
         for c in candidates:
             rule = (c.linter_rule or "").upper()
             name = _UNDEFINED_NAME.search(c.description or "")
-            if rule in _UNDEFINED_RULES and name:
+            undefined = rule in _UNDEFINED_RULES or (not rule and _UNDEFINED_WORDS.search(c.description or ""))
+            if undefined and name:
                 key = (c.file_path.replace("\\", "/"), name.group(1))
                 if key in first_by_key:
                     extra_lines.setdefault(first_by_key[key], []).append(c.line_start)

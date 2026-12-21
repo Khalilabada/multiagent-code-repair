@@ -3,7 +3,7 @@ import { errorMessage, submitSelection } from '../api.js'
 
 const SEVERITY_HINT = 'Indication facultative : où regarder, comportement attendu...'
 // Au-delà, prévenir du temps : cas réel (click) 17 défauts cochés, 25 min, 8 jamais traités
-const MANY_DEFECTS = 5
+const MANY_DEFECTS = 6   // = présélection par défaut (2 lots de 3 réparations parallèles)
 
 /**
  * Point de contrôle humain (human-in-the-loop) : les défauts sont détectés, MAIS rien n'est réparé

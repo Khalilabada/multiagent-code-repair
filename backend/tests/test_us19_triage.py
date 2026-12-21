@@ -576,3 +576,58 @@ def test_presélection_limitee_avec_humain_mais_pas_en_mode_automatique(monkeypa
 
     orch, _ = build(n_defects=4)                 # sans humain (benchmark, CLI) : max_defects s'applique
     assert len(orch.run("x").outcomes) == 4
+
+
+# ---------------- limites corrigées : LLM sans règle, présélection auto, dépôts privés ----------------
+
+def test_signalement_llm_sans_regle_rejoint_le_meme_nom_non_defini():
+    from analyzer.defect_filter import DefectFilter
+    llm = _cand(9, 80, rule=None, desc="Le nom `timedelta` est utilisé mais non importé")
+    out = DefectFilter().filter_and_score(candidates=[_cand(1, 45), llm])
+    assert len(out) == 1 and "80" in out[0].description
+
+
+def test_preselection_automatique_deux_lots_de_reparations(monkeypatch):
+    from core.config import settings
+    from test_us08_pipeline import build
+    monkeypatch.setattr(settings, "PRESELECT_MAX", 0)
+    monkeypatch.setattr(settings, "REPAIR_WORKERS", 2)
+    seen = {}
+    orch, _ = build(n_defects=7, select_defects=lambda d, pre: seen.setdefault("pre", list(pre)) and None)
+    orch.run("x")
+    assert len(seen["pre"]) == 4
+
+
+def test_jeton_github_seulement_si_active_et_vers_github(monkeypatch):
+    from types import SimpleNamespace as NS
+    from analyzer.repo_loader import token_env, token_for
+    on = NS(CLONE_WITH_TOKEN=True, GITHUB_TOKEN="ghp_secret")
+    assert token_for("https://github.com/org/prive", on) == "ghp_secret"
+    assert token_for("https://github.com.evil.io/x", on) == ""          # jamais envoyé à un autre hôte
+    assert token_for("http://github.com/org/x", on) == ""               # jamais en clair
+    assert token_for("https://github.com/org/x", NS(CLONE_WITH_TOKEN=False, GITHUB_TOKEN="ghp_secret")) == ""
+    env = token_env("ghp_secret")
+    assert "ghp_secret" not in "".join(env.values())                    # encodé dans l'en-tête, pas en clair
+
+
+def test_clone_prive_jeton_hors_ligne_de_commande_et_masque(monkeypatch, tmp_path):
+    import subprocess
+    from types import SimpleNamespace as NS
+    from analyzer.repo_loader import RepoLoader, RepoLoaderError
+    from core.config import settings
+    monkeypatch.setattr(settings, "CLONE_WITH_TOKEN", True)
+    monkeypatch.setattr(settings, "GITHUB_TOKEN", "ghp_secret")
+    seen = {}
+
+    def fake_run(cmd, **kw):
+        seen["cmd"], seen["env"] = cmd, kw["env"]
+        return NS(returncode=128, stdout="", stderr="fatal: Authentication failed for ghp_secret")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    try:
+        RepoLoader(base_workspace_dir=str(tmp_path)).clone_repository("https://github.com/org/prive")
+        raise AssertionError("le clone aurait dû échouer")
+    except RepoLoaderError as exc:
+        assert "ghp_secret" not in str(exc) and "CLONE_WITH_TOKEN" in str(exc)
+    assert not any("ghp_secret" in part for part in seen["cmd"])
+    assert seen["env"]["GIT_CONFIG_KEY_0"] == "http.https://github.com/.extraheader"
