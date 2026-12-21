@@ -22,6 +22,8 @@ python-dotenv>=1.0.0
 
 # Base vectorielle RAG
 chromadb>=0.5.0
+# tokenizers 1.0 retire une méthode utilisée par l'embedding ONNX de chromadb : borne vérifiée par le CI
+tokenizers>=0.20,<1.0
 
 # Client LLM local via Ollama
 ollama>=0.2.0
