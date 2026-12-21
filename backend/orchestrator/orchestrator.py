@@ -274,7 +274,12 @@ class RepairOrchestrator:
             if self.triager is not None:
                 from analyzer.defect_triage import triage_tier
                 eligible = [d for d in defects if triage_tier(d) <= 1]
-            preselected = eligible[: self.max_defects] if self.max_defects else list(eligible)
+            limit = self.max_defects or len(eligible)
+            if self.select_defects is not None and settings.PRESELECT_MAX:
+                # Avec un humain dans la boucle : présélection courte (cas réel click : 17 défauts présélectionnés,
+                # 25 min, 8 jamais traités). L'humain peut en cocher d'autres.
+                limit = min(limit, settings.PRESELECT_MAX)
+            preselected = eligible[:limit]
             if self.select_defects is not None and defects:
                 defects = self._human_checkpoint(defects, preselected, stage)
             else:
