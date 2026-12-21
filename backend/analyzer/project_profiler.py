@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from core.schemas import ProjectProfile
 from analyzer.preflight_checker import PreflightChecker, PreflightReport
+from analyzer.repo_files import IGNORED_DIRS as _SHARED_IGNORED, iter_repo_files
 from analyzer.test_profiler import TestProfiler
 
 
@@ -64,11 +65,14 @@ class ProjectProfiler:
         """
         path = Path(local_path)
 
+        # --- Un seul parcours du dépôt, partagé par le préflight, le scan et le profil de tests ---
+        files = iter_repo_files(path)
+
         # --- Étape 1 : Pre-flight check ---
-        report: PreflightReport = self._checker.check(local_path)
+        report: PreflightReport = self._checker.check(local_path, files=files)
 
         # --- Étape 2 : Scanner les fichiers sources ---
-        source_files = self._scan_source_files(path, report.detected_language)
+        source_files = self._scan_source_files(path, report.detected_language, files=files)
 
         # --- Étape 3 : Extraire les dépendances ---
         dependencies = self._extract_dependencies(path, report.detected_language)
@@ -81,7 +85,7 @@ class ProjectProfiler:
 
         # --- Étape 6 : Profilage de la suite de tests (A1.4) ---
         test_profiler = TestProfiler()
-        test_profile = test_profiler.profile(local_path, report.detected_language)
+        test_profile = test_profiler.profile(local_path, report.detected_language, files=files)
 
         # --- Étape 7 : Assembler le ProjectProfile ---
         return ProjectProfile(
@@ -104,7 +108,7 @@ class ProjectProfiler:
     # MÉTHODES PRIVÉES
     # =========================================================================
 
-    def _scan_source_files(self, path: Path, language: str) -> list[str]:
+    def _scan_source_files(self, path: Path, language: str, files: list[Path] | None = None) -> list[str]:
         """Liste tous les fichiers sources du langage détecté."""
         extensions_map = {
             "python":     [".py"],
@@ -115,12 +119,8 @@ class ProjectProfiler:
         extensions = extensions_map.get(language, [".py"])
         source_files = []
         path = path.resolve()
-        for file in path.rglob("*"):
-            if (
-                file.is_file()
-                and file.suffix.lower() in extensions
-                and not self._is_ignored(file, root=path)
-            ):
+        for file in (iter_repo_files(path) if files is None else files):
+            if file.suffix.lower() in extensions and not self._is_ignored(file, root=path):
                 source_files.append(str(file.relative_to(path)))
         return sorted(source_files)
 
@@ -135,6 +135,13 @@ class ProjectProfiler:
                         line = line.strip()
                         if line and not line.startswith("#"):
                             deps.append(line)
+                pyproject = path / "pyproject.toml"
+                if pyproject.exists():   # dépendances PEP 621 ([project] dependencies), souvent seule source
+                    import tomllib
+                    data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+                    for dep in data.get("project", {}).get("dependencies", []) or []:
+                        if dep not in deps:
+                            deps.append(dep)
 
             elif language == "javascript":
                 pkg_file = path / "package.json"
@@ -193,4 +200,4 @@ class ProjectProfiler:
     def _is_ignored(self, p: Path, root: Path | None = None) -> bool:
         """Vérifie si le fichier est dans un dossier ignoré à l'intérieur du dépôt."""
         parts_to_check = p.relative_to(root).parts if root else p.parts
-        return any(part in IGNORED_DIRS for part in parts_to_check)
+        return any(part in IGNORED_DIRS or part in _SHARED_IGNORED for part in parts_to_check)

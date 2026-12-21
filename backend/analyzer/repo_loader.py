@@ -12,6 +12,22 @@ class RepoLoaderError(Exception):
     pass
 
 
+def explain_clone_error(stderr: str) -> str:
+    """Message compréhensible pour les échecs de clonage les plus fréquents (le détail Git reste joint)."""
+    err = (stderr or "").strip()
+    low = err.lower()
+    if any(k in low for k in ("repository not found", "authentication failed", "could not read username",
+                              "terminal prompts disabled", "403", "permission denied")):
+        reason = "Dépôt introuvable ou privé : vérifiez l'URL, ou rendez le dépôt public."
+    elif any(k in low for k in ("could not resolve host", "failed to connect", "unable to access", "timed out")):
+        reason = "GitHub est injoignable : vérifiez la connexion réseau."
+    elif "remote branch" in low and "not found" in low:
+        reason = "La branche demandée n'existe pas dans ce dépôt."
+    else:
+        reason = "Échec du clone Git."
+    return f"{reason} (git : {err[:300]})" if err else reason
+
+
 class RepoLoader:
     
     def __init__(self, base_workspace_dir: str | None = "workspace_temp"):
@@ -35,15 +51,21 @@ class RepoLoader:
                 cmd.extend(["--single-branch", "--no-tags"])   # clone minimal, sans sous-modules
                 cmd.extend([repo_url_or_path, temp_dir])
 
+                # Aucune invite d'identifiants : sur un dépôt privé ou inexistant, Git échoue tout de suite
+                # au lieu d'attendre une saisie (ou une fenêtre du gestionnaire d'identifiants) jusqu'au timeout.
+                env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never")
+                cmd = [cmd[0], "-c", "credential.helper=", *cmd[1:]]
+                from core.config import settings
                 result = subprocess.run(
                     cmd,
                     capture_output=True,
                     text=True,
-                    timeout=120
+                    timeout=settings.CLONE_TIMEOUT,
+                    env=env,
                 )
 
                 if result.returncode != 0:
-                    raise RepoLoaderError(f"Échec du clone Git : {result.stderr.strip()}")
+                    raise RepoLoaderError(explain_clone_error(result.stderr))
 
             # Cas 2 : Dossier local (très pratique pour tester rapidement)
             elif os.path.isdir(repo_url_or_path):

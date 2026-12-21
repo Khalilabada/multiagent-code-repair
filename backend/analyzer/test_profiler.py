@@ -12,6 +12,7 @@ from pathlib import Path
 # Ajouter backend au path pour importer core
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from analyzer.repo_files import glob_match, iter_repo_files
 from core.schemas import TestProfile
 
 
@@ -21,7 +22,7 @@ class TestProfiler:
     Détecte les fichiers et dénombre les cas de tests selon le langage.
     """
 
-    def profile(self, repo_path: str, language: str) -> TestProfile:
+    def profile(self, repo_path: str, language: str, files: list[Path] | None = None) -> TestProfile:
         """
         Construit l'objet TestProfile complet.
 
@@ -33,7 +34,7 @@ class TestProfiler:
             TestProfile: Profil contenant has_tests, test_count, test_files.
         """
         path = Path(repo_path).resolve()
-        test_files = self._discover_test_files(path, language)
+        test_files = self._discover_test_files(path, language, files=files)
         test_count = self._count_tests(path, test_files, language)
 
         has_tests = len(test_files) > 0 and test_count > 0
@@ -46,7 +47,7 @@ class TestProfiler:
             baseline_failed=0
         )
 
-    def _discover_test_files(self, path: Path, language: str) -> list[str]:
+    def _discover_test_files(self, path: Path, language: str, files: list[Path] | None = None) -> list[str]:
         """Découvre les fichiers de tests selon les conventions usuelles du langage."""
         patterns = {
             "python": [
@@ -78,14 +79,13 @@ class TestProfiler:
         lang_patterns = patterns.get(language, ["**/test_*.*", "**/*_test.*"])
         discovered = set()
 
-        for pattern in lang_patterns:
-            for file_path in path.glob(pattern):
-                if (
-                    file_path.is_file()
-                    and file_path.name not in ("__init__.py", "conftest.py")
-                    and not self._is_ignored(file_path, root=path)
-                ):
-                    discovered.add(str(file_path.relative_to(path)))
+        # Un seul parcours élagué (au lieu d'un glob complet par motif, venv et .git compris)
+        for file_path in (iter_repo_files(path) if files is None else files):
+            if file_path.name in ("__init__.py", "conftest.py") or self._is_ignored(file_path, root=path):
+                continue
+            rel = file_path.relative_to(path).as_posix()
+            if any(glob_match(rel, pattern) for pattern in lang_patterns):
+                discovered.add(str(file_path.relative_to(path)))
 
         return sorted(list(discovered))
 

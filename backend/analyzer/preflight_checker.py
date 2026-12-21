@@ -12,6 +12,8 @@ from pydantic import BaseModel
 # Ajouter backend au path pour importer core
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from analyzer.repo_files import is_generated_file, iter_repo_files
+from core.config import settings
 from core.schemas import PreflightStatus
 
 
@@ -85,7 +87,7 @@ class PreflightChecker:
       4. Retourner le rapport PreflightReport avec le bon docker_image
     """
 
-    def check(self, repo_path: str) -> PreflightReport:
+    def check(self, repo_path: str, files: list[Path] | None = None) -> PreflightReport:
         """
         Lance le pré-flight check complet sur un dépôt local.
 
@@ -109,15 +111,33 @@ class PreflightChecker:
                 message=f"Le répertoire '{repo_path}' est introuvable."
             )
 
-        # --- 1. Compter les fichiers par langage ---
+        # --- 1. Compter les fichiers par langage (un seul parcours, dossiers inutiles jamais ouverts) ---
         path = path.resolve()
+        files = iter_repo_files(path) if files is None else files
         counts: dict[str, int] = {lang: 0 for lang in LANGUAGE_CONFIGS}
-        for file in path.rglob("*"):
-            if file.is_file() and not self._is_ignored_path(file, root=path):
-                ext = file.suffix.lower()
-                for lang, cfg in LANGUAGE_CONFIGS.items():
-                    if ext in cfg["extensions"]:
-                        counts[lang] += 1
+        total_bytes = 0
+        for file in files:
+            try:
+                total_bytes += file.stat().st_size
+            except OSError:
+                continue
+            if is_generated_file(file.name):     # .min.js, bundles : ne doivent pas faire pencher le langage
+                continue
+            ext = file.suffix.lower()
+            for lang, cfg in LANGUAGE_CONFIGS.items():
+                if ext in cfg["extensions"]:
+                    counts[lang] += 1
+
+        # --- 1b. Limites de taille : un dépôt démesuré est refusé tout de suite, avec la raison ---
+        max_files, max_mb = settings.MAX_REPO_FILES, settings.MAX_REPO_MB
+        size_mb = total_bytes / (1024 * 1024)
+        if (max_files and len(files) > max_files) or (max_mb and size_mb > max_mb):
+            return PreflightReport(
+                status=PreflightStatus.REJECTED, is_eligible=False, detected_language="unknown",
+                docker_image="", test_command="", linter_command="",
+                message=(f"Dépôt trop volumineux : {len(files)} fichiers, {size_mb:.0f} Mo "
+                         f"(limites : {max_files} fichiers, {max_mb} Mo ; dossiers venv, node_modules et .git exclus)."),
+            )
 
         # --- 2. Identifier le langage dominant ---
         detected_lang = max(counts, key=counts.get)
@@ -144,6 +164,21 @@ class PreflightChecker:
             if (path / b_candidate).is_file():
                 build_file = b_candidate
                 break
+
+        if not build_file and detected_lang == "python":
+            # Un dépôt Python sans fichier de dépendances reste analysable (bibliothèque standard seule)
+            return PreflightReport(
+                status=PreflightStatus.ELIGIBLE,
+                is_eligible=True,
+                detected_language=detected_lang,
+                docker_image=cfg["docker_image"],
+                build_file=None,
+                test_command=cfg["default_test_cmd"],
+                linter_command=cfg["default_linter"],
+                total_source_files=total_files,
+                message=(f"Dépôt PYTHON éligible sans fichier de dépendances ({total_files} fichiers) : "
+                         "seule la bibliothèque standard sera disponible pendant les tests."),
+            )
 
         if not build_file:
             return PreflightReport(
