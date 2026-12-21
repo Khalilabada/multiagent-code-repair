@@ -167,6 +167,8 @@ class RepairOrchestrator:
         self._deadline = 0.0
         self._cancelled = False
         self._memory_lock = threading.Lock()
+        self._units_total = 0
+        self.detection_coverage = ""
         self._emit_lock = threading.Lock()
         self._last_progress = 0
 
@@ -263,7 +265,11 @@ class RepairOrchestrator:
             for note in report.diagnostics:
                 self._emit(stage, f"Diagnostic du dépôt : {note}", 10)
             with self._timed(report, stage):
+                self.detection_coverage = ""
                 defects = self._detect(local_path, profile)
+            if self.detection_coverage:
+                report.diagnostics.append(self.detection_coverage)
+                self._emit(stage, self.detection_coverage, 15)
             defects = self._triage(local_path, defects, stage)
             defects = self._rank_by_testability(local_path, defects)
             report.defects_detected = len(defects)
@@ -473,10 +479,14 @@ class RepairOrchestrator:
                 per_file = per_file[: settings.LLM_MAX_CHUNKS_PER_FILE]
             ranked += per_file
         ranked.sort(key=lambda x: x[0])
+        self._units_total = len(ranked)
         if settings.LLM_MAX_DETECT_CALLS > 0 and len(ranked) > settings.LLM_MAX_DETECT_CALLS:
             print(f"   Détection LLM : {settings.LLM_MAX_DETECT_CALLS} morceaux les plus risqués sur {len(ranked)}")
             ranked = ranked[: settings.LLM_MAX_DETECT_CALLS]
         tasks = [task for _, _, task in sorted(ranked, key=lambda x: x[1])]   # ordre du dépôt : résultats stables
+        sources = getattr(self.detector, "sources", None)
+        if sources is not None and hasattr(sources, "clear"):
+            sources.clear()
 
         def detect_one(task) -> list[DefectCandidate]:
             rel, offset, chunk, chunk_signals, ctx = task
@@ -507,7 +517,21 @@ class RepairOrchestrator:
                 for found in pool.map(detect_one, tasks):   # pool.map conserve l'ordre des tâches
                     llm.extend(found)
 
+        self.detection_coverage = self._coverage_note(len(tasks), self._units_total, sources)
         return self.defect_filter.filter_and_score(candidates=[], static_candidates=static, llm_candidates=llm)
+
+    @staticmethod
+    def _coverage_note(read: int, total: int, sources) -> str:
+        """Une ligne honnête pour le rapport : combien de morceaux de code l'IA a lus, et QUI a répondu."""
+        if not total:
+            return ""
+        note = f"Détection IA : {read} morceau(x) de code lu(s) sur {total}"
+        if read < total:
+            note += f" (budget LLM_MAX_DETECT_CALLS atteint : les {total - read} moins risqués n'ont pas été lus)"
+        if sources:
+            parts = ", ".join(f"{name} {n}" for name, n in sorted(sources.items(), key=lambda kv: -kv[1]))
+            note += f". Réponses : {parts}"
+        return note + "."
 
     # ------------------------------------------------------------------
     # REPAIR — boucle de rétroaction bornée (K4.3)

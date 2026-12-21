@@ -100,9 +100,10 @@ class Settings(BaseSettings):
     REPAIR_WORKERS: int = 3              # défauts réparés simultanément (1 = séquentiel ; chaque validation a sa copie isolée)
     LLM_MAX_CHUNKS_PER_FILE: int = 0   # plafond par fichier, les plus risqués d'abord (0 = aucun : seul le budget global compte)
     LLM_DETECT_UNIT_CHARS: int = 3000  # Python : morceaux alignés sur les fonctions (un bug ne se dilue pas dans 6 000 car.)
-    LLM_MAX_DETECT_CALLS: int = 100    # appels de détection pour tout le dépôt, aux morceaux les plus risqués (0 = illimité)
+    LLM_MAX_DETECT_CALLS: int = 40     # appels (quota gratuit Groq ~200 000 jetons/jour : plusieurs analyses par jour) de détection pour tout le dépôt, aux morceaux les plus risqués (0 = illimité)
     # Détection : modèles essayés en PREMIER (mesuré sur 4 vrais bugs montrés fonction par fonction : gpt-oss-120b 4/4,
     # gemini flash-lite 2/4, qwen 27B 0 à 1/4). Le routeur adaptatif favorisait le plus rapide, qui répondait « rien ».
+    OLLAMA_DETECT_MODEL: str = "qwen2.5-coder:7b"   # secours local de la détection (vide = OLLAMA_MODEL_LIGHT)
     DETECT_CACHE: bool = True          # réutilise la réponse du LLM pour un morceau de code identique (relances, benchmark)
     DETECT_CACHE_DAYS: int = 14        # durée de vie d'une réponse en cache
     DETECT_PREFERRED_MODELS: str = "gpt-oss-120b,gemini-3.5-flash-lite"

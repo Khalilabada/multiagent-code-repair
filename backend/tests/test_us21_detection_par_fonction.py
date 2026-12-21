@@ -174,3 +174,77 @@ def test_cache_expire_et_desactivable(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "DETECT_CACHE", False)
     det.detect_in_code("m.py", CODE)
     assert len(calls) == 3
+
+
+# ---------------- détection économe : modèle local en secours, rapport honnête ----------------
+
+def test_detection_bon_cloud_puis_local_puis_cloud_faible(monkeypatch):
+    from llm.llm_router import LLMRouter
+    monkeypatch.setattr(settings, "DETECT_PREFERRED_MODELS", "gpt-oss-120b")
+    monkeypatch.setattr(settings, "ROUTING_POLICY", "quality")
+    order = []
+
+    class Conn:
+        def __init__(self, model, ok):
+            self.url, self.model, self.label, self.name = "u-" + model, model, model, f"{model} [Cloud]"
+            self.until, self.fast_fail, self.ok, self.api_key = 0.0, False, ok, "k"
+
+        def chat(self, messages, temperature):
+            order.append(self.model)
+            return SimpleNamespace(ok=self.ok, content="[]" if self.ok else None, latency_s=0.1, tokens_in=1,
+                                   tokens_out=1, estimated=False, error="", status=200 if self.ok else 429)
+
+    class Local:
+        model, name = "qwen2.5-coder:7b", "qwen2.5-coder:7b [Ollama]"
+
+        def chat(self, messages, temperature):
+            order.append("local")
+            return SimpleNamespace(ok=True, content="[]", latency_s=1.0, tokens_in=1, tokens_out=1,
+                                   estimated=False, error="", status=200)
+
+    r = LLMRouter(task="detection")
+    r.cloud, r.local, r.use_cloud = [Conn("qwen3.8-27b", True), Conn("openai/gpt-oss-120b", False)], Local(), True
+    raw, source = r.chat("p")
+    assert order == ["openai/gpt-oss-120b", "local"] and source.endswith("[Ollama]")   # qwen cloud jamais atteint
+    assert r.tier_order() == ["cloud_preferred", "local", "cloud_others"]
+    r.task = "patch"
+    assert r.tier_order() == ["cloud", "local"]                                        # autres tâches inchangées
+
+
+def test_modele_local_de_detection_plus_capable(monkeypatch):
+    from llm.llm_router import LLMRouter
+    monkeypatch.setattr(settings, "OLLAMA_MODEL_LIGHT", "qwen2.5-coder:3b")
+    monkeypatch.setattr(settings, "OLLAMA_DETECT_MODEL", "qwen2.5-coder:7b")
+    assert LLMRouter(task="detection").local.model == "qwen2.5-coder:7b"
+    assert LLMRouter(task="analysis").local.model == "qwen2.5-coder:3b"
+
+
+def test_rapport_dit_combien_de_morceaux_lus_et_qui_a_repondu(tmp_path, monkeypatch):
+    from collections import Counter
+    monkeypatch.setattr(settings, "LLM_DETECT_WORKERS", 1)
+    monkeypatch.setattr(settings, "LLM_MAX_CHUNKS_PER_FILE", 0)
+    monkeypatch.setattr(settings, "LLM_MAX_DETECT_CALLS", 3)
+    monkeypatch.setattr(settings, "LLM_DETECT_UNIT_CHARS", 300)
+    orch, profile, seen = _orch(tmp_path, {"m.py": _module(30)})
+    orch.detector.sources = Counter({"vieux": 9})                # remis à zéro à chaque analyse
+    orch._detect(str(tmp_path), profile)
+    note = orch.detection_coverage
+    assert "3 morceau(x) de code lu(s) sur" in note and "moins risqués n'ont pas été lus" in note
+    assert "vieux" not in note
+
+
+def test_detecteur_compte_les_sources():
+    from analyzer.llm_detector import LLMDetector
+
+    class Router:
+        use_cloud, cloud_model, ollama_model = True, "m", "m"
+        answers = iter([("[]", "openai/gpt-oss-120b [Cloud]"), (None, "STATIC_FALLBACK [Non-LLM]"),
+                        ("[]", "qwen2.5-coder:7b [Ollama]")])
+
+        def chat(self, prompt, **kw):
+            return next(self.answers)
+
+    d = LLMDetector(router=Router())
+    for i in range(3):
+        d.detect_in_code("m.py", f"x = {i}\n")
+    assert d.sources == {"openai/gpt-oss-120b": 1, "aucune réponse": 1, "qwen2.5-coder:7b (local)": 1}

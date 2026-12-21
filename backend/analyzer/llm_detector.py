@@ -35,6 +35,17 @@ class LLMDetector:
         self.router = router or LLMRouter(task="detection")
         self.use_cloud = self.router.use_cloud
         self.model = self.router.cloud_model if self.use_cloud else self.router.ollama_model
+        # Qui a répondu à chaque morceau (modèle, cache, personne) : rapporté tel quel, sans embellir
+        import threading
+        from collections import Counter
+        self.sources: Counter = Counter()
+        self._sources_lock = threading.Lock()
+
+    def _note_source(self, source: str, answered: bool) -> None:
+        label = "cache" if source == "cache" else (source.replace(" [Cloud]", "").replace(" [Ollama]", " (local)")
+                                                     if answered else "aucune réponse")
+        with self._sources_lock:
+            self.sources[label] += 1
 
     def detect_in_code(
         self,
@@ -72,6 +83,7 @@ class LLMDetector:
             raw_response, source = cached, "cache"
         else:
             raw_response, source = self._call_llm_with_source(prompt)
+        self._note_source(source, bool(raw_response))
         if not raw_response:
             return []
 

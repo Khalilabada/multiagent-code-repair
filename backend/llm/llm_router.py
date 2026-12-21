@@ -56,10 +56,15 @@ class LLMRouter:
         self.tracker = tracker or get_tracker()
 
         # --- Palier local (A5.1) ---
-        self.local = OllamaConnector(settings.OLLAMA_BASE_URL, settings.OLLAMA_MODEL_LIGHT,
+        # Détection : un modèle local plus capable (mesuré : le 3B ne trouve rien, le 7B trouve 1 bug réel sur 4)
+        local_model = settings.OLLAMA_MODEL_LIGHT
+        if task == "detection" and getattr(settings, "OLLAMA_DETECT_MODEL", ""):
+            local_model = settings.OLLAMA_DETECT_MODEL
+        self.local = OllamaConnector(settings.OLLAMA_BASE_URL, local_model,
                                      embed_model=settings.OLLAMA_EMBED_MODEL,
+                                     timeout=120.0 if task == "detection" else 60.0,
                                      num_ctx=getattr(settings, "OLLAMA_NUM_CTX", 0))
-        self.ollama_model = settings.OLLAMA_MODEL_LIGHT
+        self.ollama_model = local_model
         self.ollama_url = f"{settings.OLLAMA_BASE_URL}/api/chat"
 
         # --- Palier cloud (K5.1) : principal historique, puis fournisseurs gratuits, puis CLOUD2/3 ---
@@ -109,7 +114,19 @@ class LLMRouter:
             return ["cloud"]
         if self.policy == "frugal" and complexity == "simple":
             return ["local", "cloud"]
+        if getattr(self, "task", "") == "detection" and self._preferred_names():
+            # Mesuré : les modèles cloud non préférés répondent « [] » ; le modèle local trouve parfois le bug
+            return ["cloud_preferred", "local", "cloud_others"]
         return ["cloud", "local"]
+
+    @staticmethod
+    def _preferred_names() -> list[str]:
+        return [w.strip().lower() for w in getattr(settings, "DETECT_PREFERRED_MODELS", "").split(",") if w.strip()]
+
+    @classmethod
+    def _is_preferred(cls, conn) -> bool:
+        model = (getattr(conn, "model", "") or "").lower()
+        return any(w in model for w in cls._preferred_names())
 
     # ------------------------------------------------------------------
     def chat(
@@ -129,6 +146,10 @@ class LLMRouter:
         for tier in self.tier_order():
             if tier == "cloud":
                 out = self._try_cloud(messages, temperature)
+            elif tier == "cloud_preferred":
+                out = self._try_cloud(messages, temperature, only="preferred")
+            elif tier == "cloud_others":
+                out = self._try_cloud(messages, temperature, only="others")
             else:
                 out = self._try_local(messages, temperature)
             if out is not None:
@@ -174,8 +195,13 @@ class LLMRouter:
             ordered.sort(key=rank)   # tri stable : l'ordre adaptatif departage le reste
         return ordered
 
-    def _try_cloud(self, messages: list, temperature: float):
-        for conn in self._ordered_cloud():
+    def _try_cloud(self, messages: list, temperature: float, only: str = ""):
+        conns = self._ordered_cloud()
+        if only == "preferred":
+            conns = [c for c in conns if self._is_preferred(c)]
+        elif only == "others":
+            conns = [c for c in conns if not self._is_preferred(c)]
+        for conn in conns:
             if time.monotonic() < conn.until:
                 continue  # fournisseur recemment epuise : on ne perd pas de temps dessus
             # Un autre fournisseur est disponible : sur quota (429) ou timeout, on bascule sans réessayer ici
@@ -186,7 +212,7 @@ class LLMRouter:
             if res.ok:
                 return res.content, conn.name
             conn.until = time.monotonic() + self.cooldown
-        if self.cloud:
+        if conns and not only:
             print("   Cloud indisponible.")
         return None
 
