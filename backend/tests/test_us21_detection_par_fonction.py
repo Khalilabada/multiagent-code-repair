@@ -110,3 +110,67 @@ def test_detection_essaie_d_abord_les_modeles_qui_trouvent(monkeypatch):
     assert [c.model for c in r._ordered_cloud()] == ["openai/gpt-oss-120b", "gemini-3.5-flash-lite", "qwen3.8-27b"]
     r.task = "patch"                                                     # les autres tâches ne changent pas
     assert [c.model for c in r._ordered_cloud()][0] == "qwen3.8-27b"
+
+
+# ---------------- cache de détection ----------------
+
+def _detector_counting(answer, source):
+    from analyzer.llm_detector import LLMDetector
+    calls = []
+
+    class Router:
+        use_cloud, cloud_model, ollama_model = True, "m", "m"
+
+        def chat(self, prompt, **kw):
+            calls.append(prompt)
+            return answer, source
+
+    return LLMDetector(router=Router()), calls
+
+
+BUG = '[{"line_start": 2, "line_end": 2, "code_snippet": "return a / b", "defect_type": "RUNTIME_ERROR", ' \
+      '"description": "division par zéro si b vaut 0", "evidence": "b non vérifié", "confidence": 0.9}]'
+CODE = "def ratio(a, b):\n    return a / b\n"
+
+
+def test_cache_meme_code_un_seul_appel_llm(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "DETECT_CACHE", True)
+    monkeypatch.setattr(settings, "WORKSPACE_DIR", str(tmp_path))
+    det, calls = _detector_counting(BUG, "qwen3.8-27b [Cloud]")
+    first = det.detect_in_code("m.py", CODE)
+    second = det.detect_in_code("m.py", CODE)
+    assert len(calls) == 1 and len(first) == len(second) == 1
+    assert second[0].line_start == first[0].line_start
+    det.detect_in_code("m.py", CODE.replace("a / b", "a // b"))      # code modifié : le LLM est rappelé
+    assert len(calls) == 2
+
+
+def test_cache_ne_garde_pas_le_silence_d_un_modele_faible(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "DETECT_CACHE", True)
+    monkeypatch.setattr(settings, "WORKSPACE_DIR", str(tmp_path))
+    monkeypatch.setattr(settings, "DETECT_PREFERRED_MODELS", "gpt-oss-120b")
+    weak, calls = _detector_counting("[]", "qwen3.8-27b [Cloud]")
+    weak.detect_in_code("m.py", CODE)
+    weak.detect_in_code("m.py", CODE)
+    assert len(calls) == 2                                            # « rien » d'un modèle faible : jamais gardé
+    strong, calls2 = _detector_counting("[]", "openai/gpt-oss-120b [Cloud]")
+    strong.detect_in_code("m.py", CODE)
+    strong.detect_in_code("m.py", CODE)
+    assert len(calls2) == 1                                           # « rien » d'un bon modèle : gardé
+
+
+def test_cache_expire_et_desactivable(tmp_path, monkeypatch):
+    import json
+    monkeypatch.setattr(settings, "DETECT_CACHE", True)
+    monkeypatch.setattr(settings, "WORKSPACE_DIR", str(tmp_path))
+    det, calls = _detector_counting(BUG, "m [Cloud]")
+    det.detect_in_code("m.py", CODE)
+    (entry,) = (tmp_path / ".detect_cache").glob("*.json")
+    data = json.loads(entry.read_text(encoding="utf-8"))
+    data["at"] -= (settings.DETECT_CACHE_DAYS + 1) * 86400
+    entry.write_text(json.dumps(data), encoding="utf-8")
+    det.detect_in_code("m.py", CODE)
+    assert len(calls) == 2                                            # expiré : rappel du LLM
+    monkeypatch.setattr(settings, "DETECT_CACHE", False)
+    det.detect_in_code("m.py", CODE)
+    assert len(calls) == 3

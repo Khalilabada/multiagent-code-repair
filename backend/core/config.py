@@ -97,6 +97,8 @@ class Settings(BaseSettings):
     LLM_MAX_DETECT_CALLS: int = 100    # appels de détection pour tout le dépôt, aux morceaux les plus risqués (0 = illimité)
     # Détection : modèles essayés en PREMIER (mesuré sur 4 vrais bugs montrés fonction par fonction : gpt-oss-120b 4/4,
     # gemini flash-lite 2/4, qwen 27B 0 à 1/4). Le routeur adaptatif favorisait le plus rapide, qui répondait « rien ».
+    DETECT_CACHE: bool = True          # réutilise la réponse du LLM pour un morceau de code identique (relances, benchmark)
+    DETECT_CACHE_DAYS: int = 14        # durée de vie d'une réponse en cache
     DETECT_PREFERRED_MODELS: str = "gpt-oss-120b,gemini-3.5-flash-lite"
     TRIAGE_ENABLED          : bool = True   # vérification « vrai bug ? » par le LLM avant de choisir les défauts à réparer
     MYPY_ENABLED            : bool = True   # passe de typage mypy en plus de Ruff (bugs None, noms inconnus)
