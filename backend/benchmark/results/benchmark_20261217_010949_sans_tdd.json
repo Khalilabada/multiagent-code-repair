@@ -1,0 +1,119 @@
+{
+  "meta": {
+    "date": "2026-12-17 01:09",
+    "tdd_first": false,
+    "validate": true,
+    "max_defects": 6,
+    "iterations": 2
+  },
+  "summary": {
+    "cases": 7,
+    "detection_recall": 0.857,
+    "proven_fix_rate": 0.857,
+    "false_proofs": 0,
+    "proof_precision": 1.0,
+    "correct_patch_rate": 0.857,
+    "unproven_correct": 0,
+    "missed": 1,
+    "avg_seconds": 77.4,
+    "avg_extra_defects": 0.0
+  },
+  "rows": [
+    {
+      "detected": true,
+      "status": "FIXED",
+      "defect_id": "DEF-001",
+      "extra_defects": 0,
+      "patch_correct": true,
+      "reason": "Corrigé et prouvé à l'itération 1.",
+      "verdict": "PROVEN_FIX",
+      "case": "c01_moyenne",
+      "seconds": 85.1,
+      "pipeline_status": "COMPLETED",
+      "defects_detected": 1,
+      "errors": []
+    },
+    {
+      "detected": true,
+      "status": "FIXED",
+      "defect_id": "DEF-001",
+      "extra_defects": 0,
+      "patch_correct": true,
+      "reason": "Corrigé et prouvé à l'itération 1.",
+      "verdict": "PROVEN_FIX",
+      "case": "c02_pagination",
+      "seconds": 137.4,
+      "pipeline_status": "COMPLETED",
+      "defects_detected": 1,
+      "errors": []
+    },
+    {
+      "detected": true,
+      "status": "FIXED",
+      "defect_id": "DEF-001",
+      "extra_defects": 0,
+      "patch_correct": true,
+      "reason": "Corrigé et prouvé à l'itération 1.",
+      "verdict": "PROVEN_FIX",
+      "case": "c03_defaut_mutable",
+      "seconds": 57.2,
+      "pipeline_status": "COMPLETED",
+      "defects_detected": 1,
+      "errors": []
+    },
+    {
+      "detected": true,
+      "status": "FIXED",
+      "defect_id": "DEF-001",
+      "extra_defects": 0,
+      "patch_correct": true,
+      "reason": "Corrigé et prouvé à l'itération 1.",
+      "verdict": "PROVEN_FIX",
+      "case": "c04_seuil_senior",
+      "seconds": 64.8,
+      "pipeline_status": "COMPLETED",
+      "defects_detected": 1,
+      "errors": []
+    },
+    {
+      "detected": true,
+      "status": "FIXED",
+      "defect_id": "DEF-001",
+      "extra_defects": 0,
+      "patch_correct": true,
+      "reason": "Corrigé et prouvé à l'itération 1.",
+      "verdict": "PROVEN_FIX",
+      "case": "c05_division_zero",
+      "seconds": 85.2,
+      "pipeline_status": "COMPLETED",
+      "defects_detected": 1,
+      "errors": []
+    },
+    {
+      "verdict": "MISSED",
+      "detected": false,
+      "status": null,
+      "patch_correct": null,
+      "extra_defects": 0,
+      "case": "c06_recherche_casse",
+      "seconds": 4.2,
+      "pipeline_status": "COMPLETED",
+      "defects_detected": 0,
+      "errors": []
+    },
+    {
+      "detected": true,
+      "status": "FIXED",
+      "defect_id": "DEF-001",
+      "extra_defects": 0,
+      "patch_correct": true,
+      "reason": "Corrigé et prouvé à l'itération 1.",
+      "verdict": "PROVEN_FIX",
+      "case": "c07_cle_absente",
+      "seconds": 108.2,
+      "pipeline_status": "COMPLETED",
+      "defects_detected": 1,
+      "errors": []
+    }
+  ]
+}

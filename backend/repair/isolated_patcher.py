@@ -31,6 +31,23 @@ class PatchApplicationResult(BaseModel):
     message            : str
 
 
+_NEVER_COPY = {"venv", ".venv", "node_modules", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache",
+               ".tox", ".cache", "htmlcov", "workspace_temp"}
+
+
+def copy_ignore(directory: str, names: list) -> set:
+    """
+    Ce qu'on ne copie JAMAIS dans un espace isolé : environnements virtuels et dossiers de dépendances commités par
+    erreur dans le dépôt (cas réel : 11 660 fichiers de venv/ recopiés à chaque validation, plusieurs minutes perdues),
+    caches. Un dossier contenant pyvenv.cfg est un environnement virtuel, quel que soit son nom.
+    """
+    skipped = {n for n in names if n in _NEVER_COPY}
+    for n in names:
+        if n not in skipped and (Path(directory) / n / "pyvenv.cfg").is_file():
+            skipped.add(n)
+    return skipped
+
+
 class IsolatedPatcher:
     """
     Applique un ou plusieurs RepairPatch dans un workspace isolé
@@ -62,7 +79,7 @@ class IsolatedPatcher:
         )
         # copytree exige que la destination n'existe pas encore
         isolated_dir.rmdir()
-        shutil.copytree(src, isolated_dir)
+        shutil.copytree(src, isolated_dir, ignore=copy_ignore)
 
         # Si dépôt Git valide, créer une branche isolée dans la copie
         if (isolated_dir / ".git").exists():
@@ -161,8 +178,21 @@ class IsolatedPatcher:
                 message="search_block introuvable dans le fichier cible.",
             )
 
+        # Un bloc ambigu pourrait être appliqué au mauvais endroit : on refuse
+        if content.count(search_block) > 1:
+            return PatchApplicationResult(
+                success=False,
+                patch_id=patch.patch_id,
+                defect_id=patch.defect_id,
+                isolated_repo_path=str(root),
+                message="search_block ambigu : plusieurs occurrences dans le fichier cible.",
+            )
+
         # Remplacement minimal (1 seule occurrence)
         new_content = content.replace(search_block, replace_block, 1)
+        if patch.add_imports and target_file.suffix == ".py":
+            from repair.patch_guards import insert_imports
+            new_content = insert_imports(new_content, patch.add_imports)
         if eol != "\n":
             new_content = new_content.replace("\n", eol)
         target_file.write_bytes(new_content.encode("utf-8"))

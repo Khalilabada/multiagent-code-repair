@@ -1,0 +1,194 @@
+"""
+backend/analyzer/defect_triage.py
+Tri des défauts candidats : « est-ce un VRAI bug ? »
+
+Deux étages :
+  1. Classe DÉTERMINISTE (sans coût) : bug | audit | hygiene
+       bug      défaut probable (erreur logique, ressource non fermée, nom indéfini, ...)
+       audit    avertissement de sécurité à examiner, que le code ne peut pas « corriger » (S603, S105, ...)
+       hygiene  style ou propreté (try/except/pass, assert, simplifications, ...)
+  2. Vérification par le LLM, sur les meilleurs candidats seulement : REAL | NOISE | UNSURE.
+     Prudente : en cas de doute, UNSURE. Une défaillance du LLM laisse les candidats inchangés.
+
+Le palier (triage_tier) ordonne ensuite la file de réparation : bugs confirmés d'abord, bruit en dernier.
+"""
+
+import json
+import re
+import sys
+from pathlib import Path
+from typing import Optional
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from analyzer.defect_filter import AUDIT_RULES, is_hygiene
+from core.config import settings
+from core.schemas import DefectCandidate
+
+REAL, NOISE, UNSURE = "REAL", "NOISE", "UNSURE"
+VERDICTS = (REAL, NOISE, UNSURE)
+
+
+def triage_class(c: DefectCandidate) -> str:
+    """bug | audit | hygiene (déterministe)."""
+    if (c.linter_rule or "").upper() in AUDIT_RULES:
+        return "audit"
+    return "hygiene" if is_hygiene(c) else "bug"
+
+
+def triage_tier(c: DefectCandidate) -> int:
+    """0 = bug confirmé, 1 = bug probable, 2 = à auditer, 3 = hygiène ou bruit. Plus petit = traité d'abord."""
+    cls = triage_class(c)
+    verdict = getattr(c, "triage_verdict", None)
+    if cls == "hygiene" or verdict == NOISE:
+        return 3
+    base = 1 if cls == "bug" else 2
+    return max(0, base - 1) if verdict == REAL else base
+
+
+UNDEFINED_CLAIM = re.compile(
+    r"non défini|pas défini|n.est pas défini|jamais défini|non déclaré|not defined|undefined|"
+    r"non importé|pas importé|n.est pas importé|not imported|NameError|import manquant|missing import",
+    re.IGNORECASE)
+UNDEFINED_RULES = frozenset({"F821", "F822", "F823"})
+
+
+def crosscheck_undefined_names(candidates: list[DefectCandidate],
+                               rules_by_file: dict[str, set[str]]) -> list[DefectCandidate]:
+    """
+    Recoupement DÉTERMINISTE : une IA qui ne lit qu'un morceau de fichier peut croire qu'un nom est « non défini ».
+    Ruff lit le fichier entier : s'il ne signale aucun nom indéfini (F821…) dans ce fichier, la plainte de l'IA est
+    marquée bruit. N'agit que sur les candidats venus de l'IA seule ; à n'appeler que si Ruff a réellement tourné.
+    """
+    out = []
+    for c in candidates:
+        source = getattr(c.detection_source, "value", c.detection_source)
+        if (source == "llm" and UNDEFINED_CLAIM.search(f"{c.description} {c.evidence}")
+                and not (rules_by_file.get(c.file_path, set()) & UNDEFINED_RULES)):
+            c = c.model_copy(update={
+                "triage_verdict": NOISE,
+                "triage_reason": "Ruff, qui lit le fichier entier, ne signale aucun nom indéfini : "
+                                 "l'IA n'a probablement vu qu'un morceau du fichier."})
+        out.append(c)
+    return out
+
+
+def file_context(code: str, limit: int = 1500) -> str:
+    """Imports et noms définis au niveau module (via ast), pour éclairer l'IA qui ne lit qu'un morceau du fichier."""
+    import ast
+    try:
+        tree = ast.parse(code)
+    except (SyntaxError, ValueError):
+        return ""
+    imported, defined = [], []
+    for node in tree.body:
+        if isinstance(node, ast.Import):
+            imported += [(a.asname or a.name).split(".")[0] for a in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            imported += [a.asname or a.name for a in node.names]
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            defined.append(node.name)
+        elif isinstance(node, ast.Assign):
+            defined += [t.id for t in node.targets if isinstance(t, ast.Name)]
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            defined.append(node.target.id)
+    text = ""
+    if imported:
+        text += "Importés : " + ", ".join(dict.fromkeys(imported)) + "\n"
+    if defined:
+        text += "Définis au niveau du module : " + ", ".join(dict.fromkeys(defined)) + "\n"
+    return text[:limit]
+
+
+TRIAGE_PROMPT = """Tu es un relecteur de code Python senior. Pour chaque défaut CANDIDAT ci-dessous, décide s'il s'agit
+d'un VRAI BUG.
+
+- REAL   : le code produit un comportement incorrect observable (plantage, mauvais résultat, fuite de ressource,
+           faille exploitable) dans un usage réaliste.
+- NOISE  : le code est correct, ou l'avertissement ne correspond à aucun bug (style, avertissement de sécurité
+           générique, usage voulu, cas protégé ailleurs, hypothèse invraisemblable).
+- UNSURE : impossible de trancher avec cet extrait.
+
+Si un commentaire ou une docstring du code décrit le comportement signalé comme VOULU (ex. « pour des octets, rien ne se passe »), c'est NOISE.
+Sois PRUDENT : si tu n'es pas certain, réponds UNSURE. Ne réponds jamais REAL par défaut.
+Réponds UNIQUEMENT par un JSON, sans texte autour :
+{{"verdicts": [{{"id": "<id>", "verdict": "REAL|NOISE|UNSURE", "reason": "une phrase"}}]}}
+
+CANDIDATS :
+{blocks}
+"""
+
+
+class DefectTriager:
+    def __init__(self, router=None, max_candidates: Optional[int] = None, batch_size: Optional[int] = None):
+        self._router = router
+        self.max_candidates = settings.TRIAGE_MAX_CANDIDATES if max_candidates is None else max_candidates
+        self.batch_size = max(1, settings.TRIAGE_BATCH if batch_size is None else batch_size)
+
+    @property
+    def router(self):
+        if self._router is None:
+            from llm.llm_router import LLMRouter
+            self._router = LLMRouter(task="analysis")
+        return self._router
+
+    # ------------------------------------------------------------------
+    def triage(self, repo_path: str, candidates: list[DefectCandidate]) -> list[DefectCandidate]:
+        """Retourne la même liste (même ordre) avec triage_verdict / triage_reason renseignés quand le LLM a tranché."""
+        chosen = [c for c in candidates if triage_class(c) != "hygiene"]
+        # Les bugs « de sens » trouvés par l'IA passent avant les avertissements de sécurité du linter (S603...) :
+        # ce sont eux qui contiennent les vrais bugs, ils ne doivent pas être écartés par le plafond.
+        chosen.sort(key=lambda c: triage_class(c) == "audit")
+        if self.max_candidates:
+            chosen = chosen[: self.max_candidates]
+        verdicts: dict[str, tuple[str, str]] = {}
+        for i in range(0, len(chosen), self.batch_size):
+            batch = chosen[i:i + self.batch_size]
+            try:
+                raw, _ = self.router.chat(prompt=self._prompt(repo_path, batch))
+                verdicts.update(self._parse(raw, {c.id for c in batch}))
+            except Exception as exc:   # le tri est une aide : jamais bloquant
+                print(f"⚠️ Vérification IA des défauts impossible : {exc}")
+        if not verdicts:
+            return candidates
+        return [c.model_copy(update={"triage_verdict": verdicts[c.id][0], "triage_reason": verdicts[c.id][1]})
+                if c.id in verdicts else c for c in candidates]
+
+    # ------------------------------------------------------------------
+    def _prompt(self, repo_path: str, batch: list[DefectCandidate]) -> str:
+        blocks = []
+        for c in batch:
+            blocks.append(
+                f"### {c.id} | {c.file_path}:{c.line_start} | source={c.detection_source.value} | "
+                f"règle={c.linter_rule or '-'} | {c.description}\n{self._context(repo_path, c)}")
+        return TRIAGE_PROMPT.format(blocks="\n\n".join(blocks))
+
+    @staticmethod
+    def _context(repo_path: str, c: DefectCandidate, radius: int = 6) -> str:
+        """Lignes numérotées autour du défaut ; repli sur l'extrait du candidat."""
+        try:
+            lines = (Path(repo_path) / c.file_path).read_text(encoding="utf-8", errors="ignore").splitlines()
+            lo, hi = max(0, c.line_start - 1 - radius), min(len(lines), c.line_end + radius)
+            return "\n".join(f"{n + 1:>5}| {lines[n]}" for n in range(lo, hi))
+        except OSError:
+            return c.code_snippet
+
+    @staticmethod
+    def _parse(raw: Optional[str], allowed: set[str]) -> dict[str, tuple[str, str]]:
+        if not raw:
+            return {}
+        m = re.search(r"\{.*\}", raw, re.DOTALL)
+        if not m:
+            return {}
+        try:
+            items = json.loads(m.group(0)).get("verdicts", [])
+        except (ValueError, AttributeError):
+            return {}
+        out: dict[str, tuple[str, str]] = {}
+        for it in items if isinstance(items, list) else []:
+            if not isinstance(it, dict):
+                continue
+            cid, verdict = str(it.get("id", "")), str(it.get("verdict", "")).upper().strip()
+            if cid in allowed and verdict in VERDICTS:
+                out[cid] = (verdict, str(it.get("reason", ""))[:300])
+        return out

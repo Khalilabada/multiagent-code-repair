@@ -12,6 +12,7 @@ Responsable : Azza Jaziri
 """
 
 import hashlib
+import json
 import sys
 from pathlib import Path
 from typing import Optional
@@ -85,6 +86,12 @@ class DynamicRepairMemory:
         self.collection = self.client.get_or_create_collection(
             name=self.collection_name,
             metadata={"description": "Mémoire dynamique : corrections validées par les tests (US07)"},
+        )
+        # Mémoire NÉGATIVE (CdC §7.2) : corrections rejetées, identifiées comme telles et jamais mélangées
+        # aux corrections certifiées. Elle sert à ne pas reproposer une approche déjà refusée.
+        self.rejected = self.client.get_or_create_collection(
+            name=f"{self.collection_name}_rejected",
+            metadata={"description": "Corrections REJETÉES (revue ou tests) : approches à ne pas reproposer"},
         )
 
     # ------------------------------------------------------------------
@@ -181,6 +188,68 @@ class DynamicRepairMemory:
 
     def count(self) -> int:
         return self.collection.count()
+
+    # ------------------------------------------------------------------
+    # Mémoire négative : corrections rejetées
+    # ------------------------------------------------------------------
+
+    def record_rejection(self, candidate: DefectCandidate, analysis: Optional[DefectAnalysis],
+                         patch: RepairPatch, reason: str, repo_url: str = "") -> str:
+        """Mémorise une correction REJETÉE avec la raison du refus. Retourne l'identifiant (REJ-...)."""
+        rid = self.make_experience_id(candidate.language, patch.file_path,
+                                      patch.search_block, patch.replace_block).replace("EXP-", "REJ-", 1)
+        payload = {
+            "rejection_id": rid, "status": "REJECTED", "language": candidate.language.lower(),
+            "defect_type": candidate.defect_type.value, "linter_rule": candidate.linter_rule or "",
+            "defect_description": candidate.description, "file_path": patch.file_path,
+            "search_block": patch.search_block, "replace_block": patch.replace_block,
+            "reason": (reason or "")[:600], "repo_url": repo_url,
+        }
+        self.rejected.upsert(
+            ids=[rid], documents=[defect_query_text(candidate, analysis)],
+            metadatas=[{"language": payload["language"], "status": "REJECTED",
+                        "linter_rule": payload["linter_rule"] or "NONE", "payload": json.dumps(payload, ensure_ascii=False)}],
+        )
+        return rid
+
+    def count_rejected(self) -> int:
+        return self.rejected.count()
+
+    def retrieve_rejections(self, candidate: DefectCandidate, analysis: Optional[DefectAnalysis] = None,
+                            n_results: int = 2, max_distance: Optional[float] = None) -> list[dict]:
+        """Corrections rejetées les plus proches du défaut (même langage, sous le seuil de distance)."""
+        total = self.rejected.count()
+        if total == 0:
+            return []
+        max_distance = settings.DYNAMIC_RAG_MAX_DISTANCE if max_distance is None else max_distance
+        res = self.rejected.query(query_texts=[defect_query_text(candidate, analysis)],
+                                  n_results=min(n_results, total),
+                                  where={"language": candidate.language.lower().strip()},
+                                  include=["metadatas", "distances"])
+        out: list[dict] = []
+        for meta, dist in zip((res.get("metadatas") or [[]])[0], (res.get("distances") or [[]])[0]):
+            if dist is None or dist > max_distance:
+                continue
+            try:
+                out.append(json.loads(meta["payload"]))
+            except (KeyError, ValueError):
+                continue
+        return out
+
+    @staticmethod
+    def format_rejections_for_prompt(rejections: list[dict]) -> str:
+        """Bloc « approches déjà REFUSÉES » injecté dans le prompt de réparation (vide si aucune)."""
+        if not rejections:
+            return ""
+        blocks = []
+        for i, r in enumerate(rejections, 1):
+            blocks.append(
+                f"--- [CORRECTION DÉJÀ REFUSÉE {i}] {r['rejection_id']} | {r['defect_type']} ---\n"
+                f"Défaut  : {r['defect_description']}\n"
+                f"Remplacement refusé :\n{r['replace_block']}\n"
+                f"Raison du refus : {r['reason']}\n"
+                "Ne reproposer PAS cette approche : en choisir une différente.\n")
+        return "\n".join(blocks)
 
     def get(self, experience_id: str) -> Optional[RepairExperience]:
         res = self.collection.get(ids=[experience_id], include=["metadatas"])

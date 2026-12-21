@@ -1,0 +1,163 @@
+"""
+backend/benchmark/harness.py
+Harnais d'évaluation scientifique (CdC §15) : cas à bug connu + ORACLE indépendant.
+
+Chaque cas contient un dépôt Python avec un bug réaliste, des tests existants qui passent
+(ils ne couvrent pas le bug), un test « oracle » CACHÉ qui échoue avant la correction et
+passe après, et un correctif de référence. L'oracle sert à vérifier objectivement ce que
+le système prétend : une « correction prouvée » dont l'oracle échoue est une FAUSSE PREUVE.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Optional
+
+CASES_DIR = Path(__file__).resolve().parent / "cases"
+REAL_CASES_DIR = Path(__file__).resolve().parent / "cases_real"   # vrais bugs extraits de l'historique git (harvest.py)
+LINE_TOLERANCE = 4   # un défaut est « localisé » s'il est à +/- 4 lignes du bug
+
+
+@dataclass
+class Case:
+    id: str
+    root: Path
+    file: str
+    bug_line: int
+    description: str
+    search_block: str
+    replace_block: str
+
+    @property
+    def repo(self) -> Path:
+        return self.root / "repo"
+
+    @property
+    def oracle(self) -> Path:
+        return self.root / "oracle" / "test_oracle.py"
+
+
+def load_cases(only: Optional[list[str]] = None, real: bool = False) -> list[Case]:
+    cases = []
+    for meta in sorted((REAL_CASES_DIR if real else CASES_DIR).glob("*/case.json")):
+        d = json.loads(meta.read_text(encoding="utf-8"))
+        if only and not any(d["id"].startswith(o) for o in only):
+            continue
+        fix = d["reference_fix"]
+        cases.append(Case(d["id"], meta.parent, d["file"], d["bug_line"], d["description"],
+                          fix["search_block"], fix["replace_block"]))
+    return cases
+
+
+def copy_repo(case: Case, dest: Path) -> Path:
+    target = dest / case.id
+    if target.exists():
+        shutil.rmtree(target)
+    shutil.copytree(case.repo, target, ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache"))
+    return target
+
+
+def _pytest(cwd: Path, targets: list[str], timeout: int = 60) -> bool:
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(cwd), str(cwd / "src")]), "PYTHONDONTWRITEBYTECODE": "1"}
+    r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *targets],
+                       cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout)
+    return r.returncode == 0
+
+
+def existing_tests_pass(repo: Path) -> bool:
+    return _pytest(repo, ["tests"])
+
+
+def oracle_passes(case: Case, repo: Path) -> bool:
+    """Exécute l'oracle caché contre `repo` (copie du dépôt, éventuellement corrigée)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        shutil.copy(case.oracle, Path(tmp) / "test_oracle.py")
+        env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(repo), str(repo / "src")]), "PYTHONDONTWRITEBYTECODE": "1"}
+        r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "test_oracle.py"],
+                           cwd=tmp, env=env, capture_output=True, text=True, timeout=60)
+        return r.returncode == 0
+
+
+def apply_reference_fix(case: Case, repo: Path) -> None:
+    f = repo / case.file
+    text = f.read_text(encoding="utf-8").replace("\r\n", "\n")
+    assert text.count(case.search_block) == 1, case.id
+    f.write_text(text.replace(case.search_block, case.replace_block, 1), encoding="utf-8", newline="\n")
+
+
+def selfcheck(case: Case, workdir: Path) -> dict:
+    """Valide le cas lui-même : bug réel, oracle discriminant, correctif de référence correct."""
+    buggy = copy_repo(case, workdir / "buggy")
+    fixed = copy_repo(case, workdir / "fixed")
+    apply_reference_fix(case, fixed)
+    return {
+        "existing_pass_buggy": existing_tests_pass(buggy),
+        "oracle_fails_buggy": not oracle_passes(case, buggy),
+        "existing_pass_fixed": existing_tests_pass(fixed),
+        "oracle_passes_fixed": oracle_passes(case, fixed),
+    }
+
+
+# ----------------------------------------------------------------------------
+# Jugement d'un résultat du pipeline
+# ----------------------------------------------------------------------------
+
+def _norm(path: str) -> str:
+    return path.replace("\\", "/").lstrip("./")
+
+
+def judge(case: Case, outcomes: list, workdir: Path) -> dict:
+    """
+    Compare le résultat du pipeline à la vérité terrain.
+    Verdicts : PROVEN_FIX (prouvé ET oracle OK) | FALSE_PROOF (prouvé mais oracle KO) |
+               UNPROVEN_CORRECT / UNPROVEN_WRONG (non prouvé, oracle OK / KO) | NO_FIX | MISSED.
+    """
+    target = None
+    for o in outcomes:
+        d = o.defect
+        if _norm(d.file_path) == _norm(case.file) and abs(d.line_start - case.bug_line) <= LINE_TOLERANCE:
+            target = o
+            break
+    if target is None:
+        return {"verdict": "MISSED", "detected": False, "status": None, "patch_correct": None,
+                "extra_defects": len(outcomes)}
+
+    from repair.isolated_patcher import IsolatedPatcher
+    result = {"detected": True, "status": target.status.value, "defect_id": target.defect.id,
+              "extra_defects": len(outcomes) - 1, "patch_correct": None, "reason": target.reason}
+    patch = target.final_patch
+    if patch is None:
+        result["verdict"] = "NO_FIX"
+        return result
+    repo = copy_repo(case, workdir / "judged")
+    applied = IsolatedPatcher(base_workspace_dir=str(workdir / "ws")).apply_patch(
+        str(repo), patch, write_repro_test=False)
+    correct = bool(applied.success) and oracle_passes(case, repo) and existing_tests_pass(repo)
+    result["patch_correct"] = correct
+    proven = target.status.value == "FIXED"
+    result["verdict"] = ("PROVEN_FIX" if correct else "FALSE_PROOF") if proven else \
+                        ("UNPROVEN_CORRECT" if correct else "UNPROVEN_WRONG")
+    return result
+
+
+def aggregate(rows: list[dict]) -> dict:
+    n = len(rows) or 1
+    count = lambda v: sum(1 for r in rows if r["verdict"] == v)
+    proven = count("PROVEN_FIX") + count("FALSE_PROOF")
+    return {
+        "cases": len(rows),
+        "detection_recall": round(sum(1 for r in rows if r["detected"]) / n, 3),
+        "proven_fix_rate": round(count("PROVEN_FIX") / n, 3),
+        "false_proofs": count("FALSE_PROOF"),
+        "proof_precision": round(count("PROVEN_FIX") / proven, 3) if proven else None,
+        "correct_patch_rate": round(sum(1 for r in rows if r.get("patch_correct")) / n, 3),
+        "unproven_correct": count("UNPROVEN_CORRECT"),
+        "missed": count("MISSED"),
+        "avg_seconds": round(sum(r.get("seconds", 0) for r in rows) / n, 1),
+        "avg_extra_defects": round(sum(r.get("extra_defects", 0) for r in rows) / n, 1),
+    }

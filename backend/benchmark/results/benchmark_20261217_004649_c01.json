@@ -1,0 +1,35 @@
+{
+  "meta": {
+    "date": "2026-12-17 00:46",
+    "tdd_first": true,
+    "validate": true,
+    "max_defects": 4,
+    "iterations": 2
+  },
+  "summary": {
+    "cases": 1,
+    "detection_recall": 0.0,
+    "proven_fix_rate": 0.0,
+    "false_proofs": 0,
+    "proof_precision": null,
+    "correct_patch_rate": 0.0,
+    "unproven_correct": 0,
+    "missed": 1,
+    "avg_seconds": 1.7,
+    "avg_extra_defects": 0.0
+  },
+  "rows": [
+    {
+      "verdict": "MISSED",
+      "detected": false,
+      "status": null,
+      "patch_correct": null,
+      "extra_defects": 0,
+      "case": "c01_moyenne",
+      "seconds": 1.7,
+      "pipeline_status": "REJECTED",
+      "defects_detected": 0,
+      "errors": []
+    }
+  ]
+}

@@ -15,6 +15,7 @@ from typing import Optional
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from core.schemas import DefectCandidate, DefectType, DetectionSource
+from core.config import settings
 from rag.retriever import StaticRAGRetriever
 from llm.llm_router import LLMRouter
 
@@ -31,7 +32,7 @@ class LLMDetector:
         router: Optional[LLMRouter] = None,
     ):
         self.retriever = retriever or StaticRAGRetriever()
-        self.router = router or LLMRouter()
+        self.router = router or LLMRouter(task="detection")
         self.use_cloud = self.router.use_cloud
         self.model = self.router.cloud_model if self.use_cloud else self.router.ollama_model
 
@@ -41,14 +42,19 @@ class LLMDetector:
         code: str,
         language: str = "python",
         static_signals: Optional[list[DefectCandidate]] = None,
+        file_context: str = "",
     ) -> list[DefectCandidate]:
         """
         Analyse un fichier de code pour détecter les défauts sémantiques et logiques.
         """
         # 1. Récupération du contexte RAG (A2.4)
-        rag_query = f"Bugs et erreurs courantes dans du code {language} :\n{code[:300]}"
-        retrieved_docs = self.retriever.retrieve(query=rag_query, language=language, n_results=2)
-        rag_context = self.retriever.format_context_for_prompt(retrieved_docs)
+        # Désactivé par défaut en détection : aucun bénéfice mesuré (7/7 avec et sans RAG) et une fiche qui
+        # « ressemble » a déjà fait inventer un défaut (KB-PY-034). Le RAG reste actif pour la réparation.
+        rag_context = ""
+        if settings.RAG_IN_DETECTION:
+            rag_query = f"Bugs et erreurs courantes dans du code {language} :\n{code[:300]}"
+            retrieved_docs = self.retriever.retrieve(query=rag_query, language=language, n_results=2)
+            rag_context = self.retriever.format_context_for_prompt(retrieved_docs)
 
         # 2. Construction du prompt
         prompt = self._build_detection_prompt(
@@ -57,6 +63,7 @@ class LLMDetector:
             language=language,
             static_signals=static_signals or [],
             rag_context=rag_context,
+            file_context=file_context,
         )
 
         # 3. Appel du modèle LLM via le routeur unifié
@@ -80,6 +87,7 @@ class LLMDetector:
         language: str,
         static_signals: list[DefectCandidate],
         rag_context: str,
+        file_context: str = "",
     ) -> str:
         if static_signals:
             signals_summary = (
@@ -91,6 +99,12 @@ class LLMDetector:
             signals_summary = "Aucun signal statique préliminaire."
 
         # Lignes numérotées : le LLM ne compte plus les lignes lui-même (source d'erreurs ±1)
+        context_block = ""
+        if file_context:
+            context_block = (
+                "CONTEXTE DU FICHIER : le code ci-dessous n'est qu'UN MORCEAU du fichier. Ces noms sont déjà importés "
+                "ou définis AILLEURS dans le fichier ; ne les signale JAMAIS comme « non définis » ou « non importés » :\n"
+                f"{file_context}\n")
         numbered = "\n".join(f"{i:>4} | {line}" for i, line in enumerate(code.splitlines(), start=1))
 
         return f"""Tu es un expert mondial en ingénierie logicielle et détection de défauts (APR).
@@ -99,12 +113,13 @@ Analyse le code suivant pour identifier les anomalies logiques, de sécurité ou
 FICHIER : {file_path}
 LANGAGE : {language}
 
-CONNAISSANCES DE RÉFÉRENCE (RAG) :
+CONNAISSANCES DE RÉFÉRENCE (RAG) — documentation générale, PAS une preuve : ne signale JAMAIS un défaut parce qu'une fiche y
+ressemble ; il doit être visible dans le code ci-dessous :
 {rag_context}
 
 {signals_summary}
 
-CODE SOURCE (chaque ligne est préfixée de son numéro et de " | ", qui ne font PAS partie du code) :
+{context_block}CODE SOURCE (chaque ligne est préfixée de son numéro et de " | ", qui ne font PAS partie du code) :
 ```
 {numbered}
 ```
@@ -113,6 +128,10 @@ MISSION : trouve surtout ce qu'un linter NE VOIT PAS, en suivant chaque chemin d
 - variable utilisée sans être initialisée sur une branche (if/elif sans else, boucle vide) ;
 - erreurs de bornes (range(len(x) - 1), <= au lieu de <), division par zéro ou liste vide ;
 - None non géré, mauvaise condition, résultat incorrect pour une entrée valide ;
+- code qui CONTREDIT sa propre spécification : lis chaque docstring, commentaire et nom de fonction comme un
+  contrat, puis vérifie que le code le respecte, y compris aux valeurs limites (ex. « insensible à la casse »
+  mais comparaison stricte ; « 65 ans et plus » mais `> 65` ; page « 1-indexée » mais indice partant de 0 ;
+  « 0 si absent » mais KeyError) ;
 - ressources non fermées, failles de sécurité (eval, injection, secrets en dur).
 Ne signale que des défauts AVÉRÉS, avec le numéro de ligne exact indiqué à gauche.
 "code_snippet" = la ligne fautive SANS son numéro.

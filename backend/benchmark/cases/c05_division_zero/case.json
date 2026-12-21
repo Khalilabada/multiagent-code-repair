@@ -1,0 +1,10 @@
+{
+  "id": "c05_division_zero",
+  "file": "metrics.py",
+  "bug_line": 3,
+  "description": "Division par zéro quand il n'y a aucune visite",
+  "reference_fix": {
+    "search_block": "    return orders / visits * 100",
+    "replace_block": "    if visits == 0:\n        return 0.0\n    return orders / visits * 100"
+  }
+}

@@ -39,12 +39,28 @@ def render_markdown(report: PipelineReport, max_diff_lines: int = 20) -> str:
     if report.baseline_passed is not None:
         lines.append(f"- **Tests d'origine** : {report.baseline_passed} réussi(s), "
                      f"{report.baseline_failed} en échec")
+        if getattr(report, "baseline_failures", None):
+            lines.append("- **Tests déjà en échec avant toute modification** (à examiner en priorité) :")
+            lines += [f"  - `{t}`" for t in report.baseline_failures]
     lines += [
         f"- **Défauts** : {report.defects_detected} détecté(s), {len(report.outcomes)} traité(s) — "
         f"corrigés {report.count(DefectStatus.FIXED)}, à revoir {report.count(DefectStatus.AUDIT_ONLY)}, "
         f"échecs {report.count(DefectStatus.FAILED)}, non traités {report.count(DefectStatus.SKIPPED)} "
         f"| {report.total_attempts} itération(s) au total (max {report.max_iterations} par défaut)",
     ]
+    u = getattr(report, "llm_usage", None) or {}
+    if u.get("totals", {}).get("calls"):
+        t = u["totals"]
+        approx = " (tokens estimés)" if t.get("tokens_estimated") else ""
+        lines += ["", "## Usage LLM", "",
+                  f"- **{t['calls']} appel(s)** ({t['failed']} en échec), {t['tokens_in']} tokens en entrée, "
+                  f"{t['tokens_out']} en sortie{approx}, {t['latency_s']} s cumulées",
+                  "", "| Tâche | Appels | Tokens (in/out) | Latence |", "|---|---|---|---|"]
+        for task, v in sorted(u.get("by_task", {}).items(), key=lambda kv: -kv[1]["latency_s"]):
+            lines.append(f"| {task} | {v['calls']} | {v['tokens_in']}/{v['tokens_out']} | {v['latency_s']} s |")
+        lines += ["", "| Modèle | Appels | Échecs | Latence |", "|---|---|---|---|"]
+        for model, v in sorted(u.get("by_model", {}).items(), key=lambda kv: -kv[1]["calls"]):
+            lines.append(f"| {model} | {v['calls']} | {v['failed']} | {v['latency_s']} s |")
     if report.errors:
         lines += ["", "## Incidents", *[f"- {e.splitlines()[0]}" for e in report.errors]]
 

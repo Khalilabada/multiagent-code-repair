@@ -1,3 +1,5 @@
+import os
+import re
 import sys
 import json
 import shutil
@@ -53,7 +55,7 @@ class StaticAnalyzer:
         lang = language.lower()
 
         if lang == "python":
-            return self._analyze_python_ruff(path)
+            return self._analyze_python_ruff(path) + self._analyze_python_mypy(path) + self._analyze_python_semgrep(path)
         elif lang == "javascript":
             return self._analyze_javascript_eslint(path)
         elif lang == "java":
@@ -139,6 +141,135 @@ class StaticAnalyzer:
         except Exception as e:
             print(f"❌ Erreur lors de l'exécution de Ruff : {e}")
             return []
+
+    # =========================================================================
+    # TYPAGE PYTHON : MYPY (None non géré, opérations impossibles, noms inconnus)
+    # =========================================================================
+    # Seuls les codes qui désignent de vrais bugs d'exécution sont retenus (le reste est du bruit de typage).
+    MYPY_CODES = {
+        "union-attr": ("Accès à un attribut sur une valeur qui peut être None", 0.6),
+        "name-defined": ("Nom non défini", 0.75),
+        "operator": ("Opération impossible entre ces types", 0.55),
+        "index": ("Indexation impossible sur ce type", 0.55),
+        "call-arg": ("Arguments d'appel incorrects", 0.6),
+        "call-overload": ("Appel incompatible avec les signatures", 0.5),
+        "return": ("Retour de fonction manquant ou invalide", 0.5),
+    }
+    _MYPY_LINE = re.compile(r"^(?P<file>.+?):(?P<line>\d+):(?:\d+:)?\s*error:\s*(?P<msg>.*?)\s*\[(?P<code>[\w-]+)\]\s*$")
+
+    def _analyze_python_mypy(self, path: Path) -> list[DefectCandidate]:
+        """
+        Passe de typage mypy : complète Ruff avec des bugs qu'un linter ne voit pas (ex. `x.attr` quand x peut être None).
+        Désactivable (MYPY_ENABLED=false) ; toute défaillance est silencieuse : la détection continue sans.
+        """
+        from core.config import settings
+        if not getattr(settings, "MYPY_ENABLED", True):
+            return []
+        try:
+            res = subprocess.run(
+                [sys.executable, "-m", "mypy", "--ignore-missing-imports", "--follow-imports=skip",
+                 "--check-untyped-defs", "--no-error-summary", "--no-color-output", "--no-pretty",
+                 "--show-column-numbers", "--show-error-codes", "--cache-dir=nul" if sys.platform == "win32"
+                 else "--cache-dir=/dev/null", "--exclude", r"(^|/)(venv|\.venv|node_modules|tests?|build|dist)(/|$)",
+                 str(path)],
+                cwd=str(path), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                encoding="utf-8", errors="ignore", timeout=getattr(settings, "MYPY_TIMEOUT", 120),
+            )
+        except Exception as exc:   # mypy absent, délai dépassé... : la détection se poursuit sans cette passe
+            print(f"⚠️ Passe mypy ignorée : {type(exc).__name__}")
+            return []
+
+        out: list[DefectCandidate] = []
+        for raw in res.stdout.splitlines():
+            m = self._MYPY_LINE.match(raw.strip())
+            if not m or m.group("code") not in self.MYPY_CODES:
+                continue
+            file_abs = Path(m.group("file"))
+            if not file_abs.is_absolute():
+                file_abs = path / file_abs
+            try:
+                file_rel = str(file_abs.resolve().relative_to(path))
+            except Exception:
+                file_rel = str(file_abs)
+            line = int(m.group("line"))
+            code = m.group("code")
+            label, confidence = self.MYPY_CODES[code]
+            out.append(DefectCandidate(
+                id=f"DEF-MY-{len(out) + 1:03d}", language="python", file_path=file_rel,
+                line_start=line, line_end=line, code_snippet=self._extract_snippet(file_abs, line, line),
+                defect_type=DefectType.RUNTIME_ERROR if code in ("union-attr", "name-defined") else DefectType.TYPE_ERROR,
+                linter_rule=f"MYPY:{code}", description=f"{label} : {m.group('msg')}",
+                evidence=f"mypy [{code}] ligne {line}: {m.group('msg')}", confidence=confidence,
+                detection_source=DetectionSource.LINTER,
+            ))
+        return out
+
+    # =========================================================================
+    # MOTIFS DE BUGS : SEMGREP (règles locales embarquées : analyzer/semgrep_rules.yml)
+    # =========================================================================
+    @staticmethod
+    def _semgrep_command() -> "str | None":
+        exe = Path(sys.executable).parent / ("semgrep.exe" if sys.platform == "win32" else "semgrep")
+        if exe.is_file():
+            return str(exe)
+        return shutil.which("semgrep")
+
+    def _analyze_python_semgrep(self, path: Path) -> list[DefectCandidate]:
+        """
+        Règles Semgrep écrites pour ce projet (None après .get(), moyenne sans test de liste vide, assert sur un tuple...).
+        100 % local : pas de règles téléchargées, pas de télémétrie. Désactivable (SEMGREP_ENABLED=false) ; toute
+        défaillance est silencieuse et la détection continue sans cette passe.
+        """
+        from core.config import settings
+        if not getattr(settings, "SEMGREP_ENABLED", True):
+            return []
+        exe = self._semgrep_command()
+        rules = Path(__file__).resolve().parent / "semgrep_rules.yml"
+        if exe is None or not rules.is_file():
+            return []
+        try:
+            res = subprocess.run(
+                [exe, "scan", "--config", str(rules), "--json", "--metrics=off", "--disable-version-check", "--quiet",
+                 "--exclude", "venv", "--exclude", ".venv", "--exclude", "node_modules", "--exclude", "tests",
+                 "--exclude", "test_*.py", "--exclude", "examples", "--exclude", "docs", str(path)],
+                cwd=str(path), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                errors="ignore", timeout=getattr(settings, "SEMGREP_TIMEOUT", 120),
+                env={**os.environ, "SEMGREP_SEND_METRICS": "off", "PYTHONUTF8": "1"},
+            )
+            data = json.loads(res.stdout or "{}")
+        except Exception as exc:
+            print(f"⚠️ Passe Semgrep ignorée : {type(exc).__name__}")
+            return []
+
+        type_map = {"RUNTIME_ERROR": DefectType.RUNTIME_ERROR, "LOGIC_ERROR": DefectType.LOGIC_ERROR,
+                    "RESOURCE_LEAK": DefectType.RESOURCE_LEAK, "SECURITY": DefectType.SECURITY}
+        out: list[DefectCandidate] = []
+        for r in data.get("results", []):
+            extra = r.get("extra", {})
+            meta = extra.get("metadata", {})
+            rule_id = str(r.get("check_id", "")).split(".")[-1]
+            file_abs = Path(r.get("path", ""))
+            if not file_abs.is_absolute():
+                file_abs = path / file_abs
+            try:
+                file_rel = str(file_abs.resolve().relative_to(path))
+            except Exception:
+                file_rel = str(file_abs)
+            line = int(r.get("start", {}).get("line", 1))
+            end = int(r.get("end", {}).get("line", line))
+            try:
+                confidence = float(meta.get("confidence", 0.5))
+            except (TypeError, ValueError):
+                confidence = 0.5
+            out.append(DefectCandidate(
+                id=f"DEF-SG-{len(out) + 1:03d}", language="python", file_path=file_rel,
+                line_start=line, line_end=max(line, end), code_snippet=self._extract_snippet(file_abs, line, max(line, end)),
+                defect_type=type_map.get(str(meta.get("kind", "")), DefectType.LOGIC_ERROR),
+                linter_rule=f"SEMGREP:{rule_id}", description=extra.get("message", rule_id),
+                evidence=f"Semgrep [{rule_id}] ligne {line}: {extra.get('message', '')}",
+                confidence=confidence, detection_source=DetectionSource.LINTER,
+            ))
+        return out
 
     # =========================================================================
     # LINTER JAVASCRIPT : ESLINT

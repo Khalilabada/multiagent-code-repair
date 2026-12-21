@@ -1,0 +1,158 @@
+[
+  {
+    "doc_id": "KB-PY-036",
+    "language": "python",
+    "defect_type": "LOGIC_ERROR",
+    "linter_rule": "",
+    "title": "Décalage d'indice (off-by-one) dans une pagination",
+    "cause": "Une page numérotée à partir de 1 est traitée comme un indice à partir de 0 : la première page saute des éléments.",
+    "symptoms": [
+      "Premier élément manquant, dernière page vide ou en trop"
+    ],
+    "fix_rule": "Convertir : début = (page - 1) * taille.",
+    "examples": [
+      {
+        "description": "Décalage d'indice (off-by-one) dans une pagination",
+        "buggy_code": "def paginate(items, page, size):\n    start = page * size\n    return items[start:start + size]",
+        "fixed_code": "def paginate(items, page, size):\n    start = (page - 1) * size\n    return items[start:start + size]",
+        "explanation": "La page 1 commence à l'indice 0."
+      }
+    ],
+    "source": "Erreur classique de décalage d'indice (off-by-one)",
+    "tags": [
+      "python",
+      "logic-error",
+      "logique"
+    ]
+  },
+  {
+    "doc_id": "KB-PY-037",
+    "language": "python",
+    "defect_type": "RUNTIME_ERROR",
+    "linter_rule": "",
+    "title": "Division par zéro non gardée",
+    "cause": "Un dénominateur calculé (nombre de visites, longueur d'une liste) peut valoir 0.",
+    "symptoms": [
+      "ZeroDivisionError à l'exécution"
+    ],
+    "fix_rule": "Tester le dénominateur et renvoyer une valeur par défaut documentée.",
+    "examples": [
+      {
+        "description": "Division par zéro non gardée",
+        "buggy_code": "def rate(orders, visits):\n    return orders / visits * 100",
+        "fixed_code": "def rate(orders, visits):\n    if visits == 0:\n        return 0.0\n    return orders / visits * 100",
+        "explanation": "Le cas limite est géré explicitement."
+      }
+    ],
+    "source": "ZeroDivisionError (documentation Python)",
+    "tags": [
+      "python",
+      "runtime-error",
+      "logique"
+    ]
+  },
+  {
+    "doc_id": "KB-PY-038",
+    "language": "python",
+    "defect_type": "LOGIC_ERROR",
+    "linter_rule": "",
+    "title": "Borne exclue au lieu d'incluse (< au lieu de <=)",
+    "cause": "Un seuil décrit « n et plus » mais le code utilise > ou < strict : la valeur frontière est mal classée.",
+    "symptoms": [
+      "Clients exactement au seuil traités comme les autres"
+    ],
+    "fix_rule": "Aligner l'opérateur sur la spécification (>= pour « et plus »).",
+    "examples": [
+      {
+        "description": "Borne exclue au lieu d'incluse (< au lieu de <=)",
+        "buggy_code": "def is_senior(age):\n    return age > 65",
+        "fixed_code": "def is_senior(age):\n    return age >= 65",
+        "explanation": "65 ans est inclus."
+      }
+    ],
+    "source": "Erreur de condition aux limites (boundary condition)",
+    "tags": [
+      "python",
+      "logic-error",
+      "logique"
+    ]
+  },
+  {
+    "doc_id": "KB-PY-039",
+    "language": "python",
+    "defect_type": "LOGIC_ERROR",
+    "linter_rule": "",
+    "title": "Comparaison sensible à la casse là où elle devrait être insensible",
+    "cause": "Une recherche compare les chaînes telles quelles : « Paris » ne correspond pas à « paris ».",
+    "symptoms": [
+      "Résultats manquants selon la casse saisie"
+    ],
+    "fix_rule": "Normaliser les deux côtés (lower() ou casefold()).",
+    "examples": [
+      {
+        "description": "Comparaison sensible à la casse là où elle devrait être insensible",
+        "buggy_code": "[n for n in names if q in n]",
+        "fixed_code": "[n for n in names if q.casefold() in n.casefold()]",
+        "explanation": "casefold gère aussi les cas Unicode."
+      }
+    ],
+    "source": "str.casefold (documentation Python)",
+    "tags": [
+      "python",
+      "logic-error",
+      "logique"
+    ]
+  },
+  {
+    "doc_id": "KB-PY-040",
+    "language": "python",
+    "defect_type": "RUNTIME_ERROR",
+    "linter_rule": "",
+    "title": "KeyError sur une clé de dictionnaire absente",
+    "cause": "Accès direct d[\"cle\"] sur des données optionnelles (profil, configuration, réponse d'API).",
+    "symptoms": [
+      "KeyError quand une clé manque"
+    ],
+    "fix_rule": "Utiliser d.get(cle, defaut), y compris en cascade pour les dictionnaires imbriqués.",
+    "examples": [
+      {
+        "description": "KeyError sur une clé de dictionnaire absente",
+        "buggy_code": "discount = user['profile']['discount']",
+        "fixed_code": "discount = user.get('profile', {}).get('discount', 0)",
+        "explanation": "Les clés absentes donnent 0."
+      }
+    ],
+    "source": "dict.get (documentation Python)",
+    "tags": [
+      "python",
+      "runtime-error",
+      "logique"
+    ]
+  },
+  {
+    "doc_id": "KB-PY-045",
+    "language": "python",
+    "defect_type": "LOGIC_ERROR",
+    "linter_rule": "",
+    "title": "Dénominateur incorrect dans une moyenne (n+1)",
+    "cause": "Un décalage d'un élément dans un calcul statistique (len(xs) + 1) fausse tous les résultats.",
+    "symptoms": [
+      "Moyenne systématiquement trop faible"
+    ],
+    "fix_rule": "Diviser exactement par le nombre d'éléments.",
+    "examples": [
+      {
+        "description": "Dénominateur incorrect dans une moyenne (n+1)",
+        "buggy_code": "def average(xs):\n    return sum(xs) / (len(xs) + 1)",
+        "fixed_code": "def average(xs):\n    return sum(xs) / len(xs)",
+        "explanation": "Dénominateur = nombre d'éléments."
+      }
+    ],
+    "source": "Erreur de décalage d'indice (off-by-one)",
+    "tags": [
+      "python",
+      "logic-error",
+      "logique"
+    ]
+  }
+]

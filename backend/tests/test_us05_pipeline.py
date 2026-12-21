@@ -1,15 +1,4 @@
-"""
-backend/tests/test_us05_pipeline.py
-Suite de tests d'intégration US05 — Correction automatique.
-Valide :
-  K2.1 : Schémas RepairPatch, RepairStrategy, PatchReview, PatchReviewStatus
-  K2.2 : PatchGenerator (diff unifié, syntaxe, génération avec LLMRouter ou mock propre)
-  K2.3 : IsolatedPatcher (copie isolée, application sans toucher l'original, anti path traversal)
-  K2.4 : PatchReviewer (cohérence, portée minimale, détection de régression)
-  K2.5 : Intégration complète US05 (Génération -> Isolation -> Application -> Revue)
 
-Responsable : Azza Jaziri & Khalil Ben Abada
-"""
 
 import sys
 import tempfile

@@ -1,122 +1,69 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import './App.css'
+import { BrowserRouter, Link, NavLink, Route, Routes } from 'react-router-dom'
+import Icon, { LogoMark } from './components/Icons.jsx'
+import CiPage from './pages/CiPage.jsx'
+import History from './pages/History.jsx'
+import Home from './pages/Home.jsx'
+import Job from './pages/Job.jsx'
 
-function App() {
-  const [count, setCount] = useState(0)
+const NAV = [
+  { to: '/', label: 'Nouvelle analyse', icon: 'search', end: true },
+  { to: '/history', label: 'Historique', icon: 'history' },
+  { to: '/ci', label: 'Intégration CI', icon: 'workflow' },
+]
 
+export default function App() {
   return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
+    <BrowserRouter>
+      <header className="no-print bg-ink-900 text-white">
+        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-4">
+          <Link to="/" className="flex items-center gap-3">
+            <LogoMark />
+            <span className="leading-tight">
+              <span className="block text-sm font-semibold tracking-tight">Multiagent Code Repair</span>
+              <span className="block text-[11px] text-slate-400">Détection, correction et preuve par les tests</span>
+            </span>
+          </Link>
+          <nav className="flex items-center gap-1" aria-label="Navigation principale">
+            {NAV.map((n) => (
+              <NavLink
+                key={n.to}
+                to={n.to}
+                end={n.end}
+                className={({ isActive }) =>
+                  `flex items-center gap-2 rounded-md px-3 py-1.5 text-sm transition ${
+                    isActive ? 'bg-ink-700 text-white' : 'text-slate-300 hover:bg-ink-800 hover:text-white'
+                  }`
+                }
+              >
+                <Icon name={n.icon} size={16} />
+                <span className="hidden sm:inline">{n.label}</span>
+              </NavLink>
+            ))}
+          </nav>
         </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.jsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
-
-      <div className="ticks"></div>
-
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
+      </header>
+      <main className="mx-auto max-w-6xl px-4 py-8">
+        <Routes>
+          <Route path="/" element={<Home />} />
+          <Route path="/jobs/:jobId" element={<Job />} />
+          <Route path="/history" element={<History />} />
+          <Route path="/ci" element={<CiPage />} />
+          <Route
+            path="*"
+            element={
+              <p className="text-slate-600">
+                Page introuvable.{' '}
+                <Link className="font-medium text-brand-700 underline" to="/">
+                  Retour à l'accueil
+                </Link>
+              </p>
+            }
+          />
+        </Routes>
+      </main>
+      <footer className="no-print mx-auto max-w-6xl px-4 pb-8 text-xs text-slate-500">
+        Projet de fin d'études, Azza Jaziri et Khalil Ben Abada. Le dépôt analysé n'est jamais modifié.
+      </footer>
+    </BrowserRouter>
   )
 }
-
-export default App

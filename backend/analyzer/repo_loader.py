@@ -1,7 +1,9 @@
 
 import os
 import shutil
+import stat
 import subprocess
+import sys
 import tempfile
 from typing import Optional
 
@@ -31,6 +33,7 @@ class RepoLoader:
                 cmd = ["git", "clone", "--depth", "1"]
                 if branch:
                     cmd.extend(["--branch", branch])
+                cmd.extend(["--single-branch", "--no-tags"])   # clone minimal, sans sous-modules
                 cmd.extend([repo_url_or_path, temp_dir])
 
                 result = subprocess.run(
@@ -47,7 +50,8 @@ class RepoLoader:
             # Cas 2 : Dossier local (très pratique pour tester rapidement)
             elif os.path.isdir(repo_url_or_path):
                 shutil.rmtree(temp_dir)
-                shutil.copytree(repo_url_or_path, temp_dir)
+                from repair.isolated_patcher import copy_ignore
+                shutil.copytree(repo_url_or_path, temp_dir, ignore=copy_ignore)
 
             else:
                 raise RepoLoaderError(f"Cible invalide : '{repo_url_or_path}' n'est ni une URL ni un dossier.")
@@ -77,7 +81,15 @@ class RepoLoader:
     def cleanup(self, target_dir: str) -> None:
         """Supprime le dossier temporaire pour libérer l'espace disque."""
         if target_dir and os.path.exists(target_dir):
+            def _force_writable(func, path, _exc):
+                # Windows : les objets .git sont en lecture seule et bloquent rmtree
+                os.chmod(path, stat.S_IWRITE)
+                func(path)
+
             try:
-                shutil.rmtree(target_dir)
-            except Exception:
-                subprocess.run(["rmdir", "/S", "/Q", target_dir], shell=True, stderr=subprocess.DEVNULL)
+                if sys.version_info >= (3, 12):
+                    shutil.rmtree(target_dir, onexc=_force_writable)
+                else:
+                    shutil.rmtree(target_dir, onerror=_force_writable)
+            except OSError:
+                pass   # nettoyage au mieux : un fichier verrouillé ne doit pas faire échouer l'analyse
