@@ -77,6 +77,7 @@ def main() -> int:
     ap.add_argument("--no-validate", action="store_true")
     ap.add_argument("--verbose", action="store_true")
     ap.add_argument("--label", default="")
+    ap.add_argument("--repeat", type=int, default=1, help="nombre de passages complets (mesure de la variance)")
     ap.add_argument("--real", action="store_true", help="cas réels extraits de dépôts publics (cases_real/)")
     args = ap.parse_args()
 
@@ -89,19 +90,28 @@ def main() -> int:
 
     rows = []
     with tempfile.TemporaryDirectory(prefix="bench_") as tmp:
-        for case in cases:
-            print(f"▶ {case.id} : {case.description}")
-            try:
-                row = run_case(case, Path(tmp) / case.id, args)
-            except Exception as exc:   # un cas qui plante ne doit pas arrêter le benchmark
-                row = {"case": case.id, "verdict": "ERROR", "detected": False, "status": None,
-                       "patch_correct": None, "seconds": 0, "error": f"{type(exc).__name__}: {exc}"}
-            rows.append(row)
-            print(f"   → {row['verdict']} ({row.get('seconds')} s)")
+        for run in range(1, max(1, args.repeat) + 1):
+            for case in cases:
+                print(f"▶ [passage {run}] {case.id} : {case.description}")
+                try:
+                    row = run_case(case, Path(tmp) / f"{case.id}_r{run}", args)
+                except Exception as exc:   # un cas qui plante ne doit pas arrêter le benchmark
+                    row = {"case": case.id, "verdict": "ERROR", "detected": False, "status": None,
+                           "patch_correct": None, "seconds": 0, "error": f"{type(exc).__name__}: {exc}"}
+                row["run"] = run
+                rows.append(row)
+                print(f"   → {row['verdict']} ({row.get('seconds')} s)")
 
     summary = aggregate(rows)
+    if args.repeat > 1:
+        import statistics
+        per_run = [aggregate([r for r in rows if r["run"] == k])["proven_fix_rate"] for k in range(1, args.repeat + 1)]
+        summary["runs"] = args.repeat
+        summary["proven_fix_rate_per_run"] = per_run
+        summary["proven_fix_rate_std"] = round(statistics.pstdev(per_run), 3)
     meta = {"date": datetime.now().strftime("%Y-%m-%d %H:%M"), "tdd_first": settings.TDD_FIRST, "rag": settings.RAG_ENABLED,
-            "validate": not args.no_validate, "max_defects": args.max_defects, "iterations": args.iterations}
+            "validate": not args.no_validate, "max_defects": args.max_defects, "iterations": args.iterations,
+            "repeat": args.repeat}
     RESULTS_DIR.mkdir(exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S") + (f"_{args.label}" if args.label else "")
     (RESULTS_DIR / f"benchmark_{stamp}.json").write_text(
