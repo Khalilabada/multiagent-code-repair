@@ -7,8 +7,8 @@
 | **Auteurs** | Azza Jaziri & Khalil Ben Abada |
 | **Année** | 2026 – 2027 |
 | **Langages Supportés** | Python, JavaScript/TypeScript, Java, Go |
-| **Stack Principale** | FastAPI, React, Docker Sandboxes, ChromaDB, LangGraph |
-| **Statut** | US01 à US07 implémentées \| US08 (orchestration) à venir |
+| **Stack Principale** | FastAPI, React + Vite + Tailwind, Docker Sandboxes, ChromaDB, orchestrateur Python maison |
+| **Statut** | US01 à US11 implémentées (analyse → réparation → validation Docker → mémoire → orchestration → skills → IA frugale → interface web) |
 
 ---
 
@@ -218,3 +218,106 @@ ID_TACHE: description courte en minuscules
 
 * **Azza Jaziri** — Ingestion & Profilage (US01), RAG Statique & Dynamique (US02), Agent de Détection
 * **Khalil Ben Abada** — Agent de Réparation, Agent de Validation (Docker), Orchestration, API & Frontend
+
+
+---
+
+## Lancer et tester l'application
+
+### 1. Installation (une seule fois)
+
+```powershell
+cd backend
+python -m venv venv
+.\venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+copy .env.example .env        # puis renseigner au moins une clé LLM (GEMINI_API_KEY, GROQ_API_KEY...) ou lancer Ollama
+cd ..\frontend
+npm install
+```
+
+Validation Docker (Python uniquement) : construire l'image sandbox depuis la racine du projet :
+
+```powershell
+docker build -f docker/sandboxes/Dockerfile.python --build-arg PYTHON_VERSION=3.11 -t sandbox-python:3.11 -t sandbox-python:latest docker/sandboxes
+```
+
+### 2. Démarrer
+
+```powershell
+# terminal 1 : API (http://127.0.0.1:8000, doc interactive sur /docs)
+cd backend ; .\venv\Scripts\Activate.ps1 ; uvicorn main:app --port 8000
+
+# terminal 2 : interface (http://localhost:5173)
+cd frontend ; npm run dev
+```
+
+Puis coller l'URL d'un dépôt GitHub public dans l'interface. Sans interface :
+
+```powershell
+curl.exe -X POST http://127.0.0.1:8000/analyze -H "Content-Type: application/json" -d "{\"repo_url\": \"https://github.com/<owner>/<repo>\", \"max_defects\": 3}"
+curl.exe http://127.0.0.1:8000/status/<job_id>
+curl.exe http://127.0.0.1:8000/results/<job_id>/report.md
+```
+
+L'orchestrateur s'utilise aussi en ligne de commande (sans Docker avec `--no-validate`, un LLM reste nécessaire) : `cd backend ; python -m orchestrator --url <URL> --max-defects 3 --no-validate --report rapport.md`.
+
+### 3. Tests
+
+```powershell
+cd backend
+pytest                                   # tests hermétiques (sans LLM ni réseau) : US05 à US12
+pytest --ignore=tests/test_us06_pipeline.py   # idem sans Docker
+$env:RUN_LIVE_TESTS=1 ; pytest           # ajoute les scénarios live US01-US04 + E2E (vrais LLM, réseau)
+cd ..\frontend ; npm run build          # vérifie que le frontend compile
+```
+
+### Limites connues
+
+- La **preuve par tests** (sandbox Docker + pytest) n'existe que pour **Python** ; pour JavaScript, Java et Go les patchs restent « à revoir par un humain » (`AUDIT_ONLY`).
+- Les analyses sont conservées en mémoire (perdues au redémarrage de l'API) ; une seule analyse à la fois par défaut (`API_MAX_CONCURRENT_JOBS`).
+- Définir `API_KEY` dans `.env` pour exiger l'en-tête `X-API-Key` sur `POST /analyze` (le navigateur n'envoie pas d'en-tête sur le flux SSE, qui reste ouvert).
+
+## Évaluation scientifique (benchmark)
+
+Le dossier `backend/benchmark/` contient 7 petits dépôts Python avec un **bug réaliste connu**, des tests
+existants qui passent, un **test « oracle » caché** (rouge avant correction, vert après) et un correctif de
+référence. L'oracle vérifie objectivement ce que le système affirme : une « correction prouvée » dont l'oracle
+échoue est une **fausse preuve**.
+
+```powershell
+cd backend
+python -m benchmark.run_benchmark                    # tous les cas (LLM + Docker requis)
+python -m benchmark.run_benchmark --cases c01 c03    # une sélection
+python -m benchmark.run_benchmark --no-tdd           # ablation : sans « test d'abord »
+pytest tests/test_us14_benchmark.py -q               # valide les cas eux-mêmes (sans LLM ni Docker)
+```
+
+Métriques (CdC §15) : rappel de détection, taux de corrections prouvées, fausses preuves, précision des
+preuves, corrections justes non prouvées, durée. Rapports dans `backend/benchmark/results/`.
+
+**« Test d'abord » (TDD agentique).** Avant de générer le patch, le système écrit le test de reproduction,
+le vérifie ROUGE sur le code d'origine (Docker), puis impose ce test au patch. Désactivable : `TDD_FIRST=false`.
+
+**Garde-fous anti-hallucination** (`repair/patch_guards.py`) : import manquant ajouté ou patch refusé,
+diagnostic Ruff encore présent après le patch, test qui lit le texte du code source.
+
+## Lancement en une commande, rapidité et validation humaine
+
+```powershell
+.\start.ps1                 # diagnostic + API (8000) + interface (5173)
+cd backend; .\venv\Scripts\python doctor.py   # diagnostic seul : clés, Docker, image sandbox, ports
+```
+
+- **Human-in-the-loop à deux endroits.**
+  1. *Avant la réparation* : après la détection, l'analyse se met en pause (statut `awaiting_review`). Vous cochez les
+     défauts à réparer et pouvez ajouter une indication (« regarde la branche adulte »), qui est transmise aux agents
+     d'analyse et de réparation. Sans réponse sous `REVIEW_TIMEOUT` (900 s), la présélection automatique s'applique.
+     API : `POST /analyze {"review_defects": true}`, `GET /jobs/{id}/candidates`, `POST /jobs/{id}/selection`.
+  2. *Après la réparation* : vous acceptez ou refusez chaque correctif ; seuls les correctifs acceptés vont dans le
+     `.diff` ou la Pull Request. La fusion reste toujours humaine.
+- **Plus rapide** : la baseline Docker (dépendances + suite de tests d'origine) tourne en parallèle de la détection LLM.
+  Le temps d'attente de la baseline et le temps de réflexion humain ne consomment pas le budget `PIPELINE_TIMEOUT`.
+  Mesure sur le cas `c01_moyenne` du benchmark : 81 s au lieu de ~104 s, preuve L3 identique (un seul essai, à confirmer).
+- **Résultats conservés** : chaque analyse terminée et vos décisions sont écrites dans `backend/jobs_data/` et
+  rechargées au redémarrage de l'API (`JOBS_DIR=""` pour désactiver).

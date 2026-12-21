@@ -78,8 +78,8 @@ frontend/
 ├── src/
 │   ├── pages/
 │   │   ├── Home.jsx        # Formulaire URL GitHub
-│   │   └── Dashboard.jsx   # Suivi en direct + Diff coloré
-│   └── components/         # Composants réutilisables
+│   │   └── Job.jsx         # Suivi en direct (SSE) + tableau de bord des défauts
+│   └── components/         # Dashboard, DefectCard, DiffView, ExportBar, ProgressTracker
 └── public/
 ```
 
