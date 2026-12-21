@@ -530,3 +530,49 @@ def test_un_defaut_qui_plante_ne_fait_pas_perdre_les_autres(monkeypatch):
     report = orch.run("x")
     assert [o.status.value for o in report.outcomes] == ["FIXED", "FAILED", "FIXED"]
     assert "panne inattendue" in report.outcomes[1].reason
+# ---------------- étape 5 : même cause = un seul défaut ; étape 6 : présélection courte ----------------
+
+def _cand(i, line, rule="F821", desc="Undefined name `timedelta`", path="services/weather.py"):
+    return DefectCandidate(id=f"DEF-PY-{i:03d}", language="python", file_path=path, line_start=line, line_end=line,
+                           code_snippet="x", defect_type=DefectType.RUNTIME_ERROR, linter_rule=rule,
+                           description=desc, evidence=f"Ruff {rule}", confidence=0.9)
+
+
+def test_meme_nom_non_defini_a_plusieurs_lignes_devient_un_seul_defaut():
+    from analyzer.defect_filter import DefectFilter
+    out = DefectFilter().filter_and_score(candidates=[
+        _cand(1, 45), _cand(2, 63),                                  # même cause : un seul import à ajouter
+        _cand(3, 70, desc="Undefined name `requests`"),              # autre nom : défaut distinct
+        _cand(4, 12, path="services/flights.py"),                   # autre fichier : défaut distinct
+    ])
+    assert len(out) == 3
+    tdelta = [c for c in out if "timedelta" in c.description and c.file_path == "services/weather.py"]
+    assert len(tdelta) == 1 and tdelta[0].line_start == 45
+    assert "63" in tdelta[0].description and "63" in tdelta[0].evidence
+
+
+def test_regles_differentes_ne_sont_pas_fusionnees():
+    from analyzer.defect_filter import DefectFilter
+    out = DefectFilter().filter_and_score(candidates=[
+        _cand(1, 10, rule="B006", desc="Do not use mutable data structures `items`"),
+        _cand(2, 20, rule="B006", desc="Do not use mutable data structures `items`"),
+    ])
+    assert len(out) == 2                         # seule la famille « nom non défini » partage un correctif
+
+
+def test_presélection_limitee_avec_humain_mais_pas_en_mode_automatique(monkeypatch):
+    from core.config import settings
+    from test_us08_pipeline import build
+    monkeypatch.setattr(settings, "PRESELECT_MAX", 2)
+    seen = {}
+
+    def select(defects, preselected_ids):
+        seen["pre"] = list(preselected_ids)
+        return None                              # pas de réponse : la présélection est appliquée
+
+    orch, _ = build(n_defects=4, select_defects=select)
+    report = orch.run("x")
+    assert len(seen["pre"]) == 2 and len(report.outcomes) == 2
+
+    orch, _ = build(n_defects=4)                 # sans humain (benchmark, CLI) : max_defects s'applique
+    assert len(orch.run("x").outcomes) == 4

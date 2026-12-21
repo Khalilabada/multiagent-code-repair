@@ -4,6 +4,7 @@ Tâche A3.4 : Filtrage, déduplication et scoring des candidats défauts.
 Responsable : Azza Jaziri & Khalil Ben Abada
 """
 
+import re
 import sys
 from pathlib import Path
 
@@ -51,6 +52,10 @@ def is_hygiene(c) -> bool:
 
 
 DEFAULT_CONFIDENCE_THRESHOLD: float = 0.55
+
+# Nom non défini : Ruff F821/F822/F823 et mypy name-defined ; le nom est entre accents graves ou guillemets
+_UNDEFINED_RULES = {"F821", "F822", "F823", "MYPY:NAME-DEFINED"}
+_UNDEFINED_NAME = re.compile(r"[`'\"]([A-Za-z_][A-Za-z0-9_.]*)[`'\"]")
 
 
 def is_test_file(file_path: str) -> bool:
@@ -125,6 +130,7 @@ class DefectFilter:
         if not self.include_tests:
             all_candidates = [c for c in all_candidates if not is_test_file(c.file_path)]
         merged   = self._deduplicate_and_merge(all_candidates)
+        merged   = self._merge_same_cause(merged)
         filtered = self._apply_threshold(merged)
         sorted_  = self._sort(filtered)
         numbered = self._renumber(sorted_)
@@ -132,6 +138,33 @@ class DefectFilter:
         return numbered
 
     
+    @staticmethod
+    def _merge_same_cause(candidates: list[DefectCandidate]) -> list[DefectCandidate]:
+        """Un même nom non défini signalé à plusieurs lignes d'un fichier = UNE cause, UN correctif (l'import).
+        Cas réel : `timedelta` non importé, signalé lignes 45 et 63 -> deux défauts, deux réparations pour un seul import.
+        Le premier signalement est conservé ; les autres lignes sont citées dans sa description et sa preuve."""
+        out: list[DefectCandidate] = []
+        first_by_key: dict[tuple[str, str], int] = {}
+        extra_lines: dict[int, list[int]] = {}
+        for c in candidates:
+            rule = (c.linter_rule or "").upper()
+            name = _UNDEFINED_NAME.search(c.description or "")
+            if rule in _UNDEFINED_RULES and name:
+                key = (c.file_path.replace("\\", "/"), name.group(1))
+                if key in first_by_key:
+                    extra_lines.setdefault(first_by_key[key], []).append(c.line_start)
+                    continue
+                first_by_key[key] = len(out)
+            out.append(c)
+        for idx, lines in extra_lines.items():
+            c = out[idx]
+            others = ", ".join(str(n) for n in sorted(set(lines)))
+            out[idx] = c.model_copy(update={
+                "description": f"{c.description} (même cause aussi ligne(s) {others})",
+                "evidence": f"{c.evidence} | même nom non défini aussi ligne(s) {others}",
+            })
+        return out
+
     def _deduplicate_and_merge(
         self, candidates: list[DefectCandidate]
     ) -> list[DefectCandidate]:
