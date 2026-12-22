@@ -6,7 +6,7 @@
 |---|---|
 | **Auteurs** | Azza Jaziri & Khalil Ben Abada |
 | **Année** | 2026 – 2027 |
-| **Langages Supportés** | Python, JavaScript/TypeScript, Java, Go |
+| **Langages Supportés** | Python (V1, CdC §4.1) ; JavaScript/TypeScript, Java et Go détectés mais refusés au préflight (prévus en V2) |
 | **Stack Principale** | FastAPI, React + Vite + Tailwind, Docker Sandboxes, ChromaDB, orchestrateur Python maison |
 | **Statut** | US01 à US11 implémentées (analyse → réparation → validation Docker → mémoire → orchestration → skills → IA frugale → interface web) |
 
@@ -22,7 +22,7 @@ URL GitHub ──► Ingestion & Profilage ──► RAG Statique ──► Dét
 
 1. **Ingestion & Profilage Universel (US01) :** Clonage isolé, détection automatique du langage (Python, JS/TS, Java, Go), analyse des dépendances et de la suite de tests (avec bascule automatique en mode Audit si 0 test).
 2. **Base de Connaissances & RAG Statique (US02) :** Base vectorielle ChromaDB contenant les patrons de défauts internationaux (CWE, PEP, ESLint, SpotBugs, Effective Go), indexée et interrogeable sémantiquement par les agents.
-3. **Détection Multi-Langages (US03) :** Analyseurs statiques (Ruff, ESLint, Checkstyle, Golangci-lint) + détection par LLM.
+3. **Détection (US03) :** Analyse statique Python (Ruff, mypy, Semgrep) + détection par LLM fonction par fonction, puis tri « vrai bug ou bruit ? ».
 4. **Analyse de Cause Racine (US04) :** RCA catégorisée et priorisée selon la sévérité.
 5. **Génération de Patchs (US05) :** Patch Search/Replace minimal + test unitaire de reproduction (TDD).
 6. **Validation en Sandbox Docker (US06) :** Exécution hermétique et sécurisée dans des conteneurs dédiés.
@@ -60,7 +60,7 @@ multiagent-code-repair/
 │   ├── repair/                       ► Génération de patchs & tests de repro
 │   ├── validation/                   ► Validation Docker & Sandbox Runner
 │   ├── llm/                          ► Router LLM (Ollama / OpenRouter)
-│   ├── orchestrator/                 ► Orchestration LangGraph
+│   ├── orchestrator/                 ► Orchestrateur Python maison (machine à états, workflow.py)
 │   ├── api/                          ► Routes de l'API REST
 │   └── tests/                        ► Suites de tests d'intégration du système
 │       ├── test_us01_pipeline.py     ► Pipeline d'intégration US01 (Analyse & Profilage)
@@ -191,10 +191,10 @@ python tests/test_us03_pipeline.py --real-repos
 | **Base Vectorielle (RAG)** | ChromaDB (Collection `static_knowledge_base`) |
 | **Environnements Sandbox** | Docker (`sandbox-python`, `sandbox-node`, `sandbox-java`, `sandbox-go`) |
 | **Linters & Qualité** | Ruff, ESLint, Checkstyle, Golangci-lint |
-| **Orchestration Multi-Agents**| LangGraph |
+| **Orchestration Multi-Agents**| Orchestrateur Python maison (`orchestrator/workflow.py`) |
 | **LLMs Supportés** | Ollama (`qwen2.5-coder`), OpenRouter (`claude-3.5-sonnet`) |
 | **Backend API** | FastAPI + Uvicorn |
-| **Frontend UI** | React 18 + Vite + Tailwind CSS v3 |
+| **Frontend UI** | React 19 + Vite + Tailwind CSS v3 |
 
 ---
 

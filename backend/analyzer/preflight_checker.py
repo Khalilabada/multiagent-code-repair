@@ -196,6 +196,22 @@ class PreflightChecker:
                 )
             )
 
+        # La V1 ne sait PROUVER une correction (pytest en sandbox) qu'en Python : ailleurs, chaque patch finirait
+        # « À revoir » après avoir consommé appels LLM et temps Docker (CdC §4.1).
+        if detected_lang != "python":
+            return PreflightReport(
+                status=PreflightStatus.REJECTED,
+                is_eligible=False,
+                detected_language=detected_lang,
+                docker_image=cfg["docker_image"],
+                build_file=build_file,
+                test_command=cfg["default_test_cmd"],
+                linter_command=cfg["default_linter"],
+                total_source_files=total_files,
+                message=(f"Dépôt {detected_lang.upper()} détecté ({total_files} fichiers) : la V1 ne valide les "
+                         "corrections qu'en Python (CdC §4.1)."),
+            )
+
         # --- 4. Dépôt parfaitement éligible ! ---
         return PreflightReport(
             status=PreflightStatus.ELIGIBLE,
