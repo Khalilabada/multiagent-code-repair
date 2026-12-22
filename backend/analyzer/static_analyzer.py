@@ -113,7 +113,7 @@ class StaticAnalyzer:
                 rule_code = issue.get("code", "UNKNOWN")
                 file_abs = Path(issue.get("filename", ""))
                 try:
-                    file_rel = str(file_abs.relative_to(path))
+                    file_rel = file_abs.relative_to(path).as_posix()
                 except Exception:
                     file_rel = file_abs.name
 
@@ -221,9 +221,9 @@ class StaticAnalyzer:
             if not file_abs.is_absolute():
                 file_abs = path / file_abs
             try:
-                file_rel = str(file_abs.resolve().relative_to(path))
+                file_rel = file_abs.resolve().relative_to(path).as_posix()
             except Exception:
-                file_rel = str(file_abs)
+                file_rel = file_abs.as_posix()
             line = int(m.group("line"))
             code = m.group("code")
             label, confidence = self.MYPY_CODES[code]
@@ -285,9 +285,9 @@ class StaticAnalyzer:
             if not file_abs.is_absolute():
                 file_abs = path / file_abs
             try:
-                file_rel = str(file_abs.resolve().relative_to(path))
+                file_rel = file_abs.resolve().relative_to(path).as_posix()
             except Exception:
-                file_rel = str(file_abs)
+                file_rel = file_abs.as_posix()
             line = int(r.get("start", {}).get("line", 1))
             end = int(r.get("end", {}).get("line", line))
             try:
@@ -330,7 +330,7 @@ class StaticAnalyzer:
             for file_entry in files_report:
                 file_abs = Path(file_entry.get("filePath", ""))
                 try:
-                    file_rel = str(file_abs.relative_to(path))
+                    file_rel = file_abs.relative_to(path).as_posix()
                 except Exception:
                     file_rel = file_abs.name
 

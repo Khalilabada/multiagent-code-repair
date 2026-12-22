@@ -155,3 +155,21 @@ def test_corrections_verifiees_ensemble(tmp_path):
     assert agent.validate_together(str(repo), [a, c], baseline) is None
     assert "test_ecart" in agent.validate_together(str(repo), [a, b], baseline)   # chacune bonne, ensemble non
     assert "DEF-3" in agent.validate_together(str(repo), [b, c], baseline)        # mêmes lignes
+
+
+# ---------------- Diff exporté ----------------
+
+def test_chemins_en_slash_et_diff_applicable(tmp_path):
+    from analyzer.project_profiler import ProjectProfiler
+    from analyzer.static_analyzer import StaticAnalyzer
+    from repair.patch_generator import PatchGenerator
+    code = "def f(x=[]):\n    return x\n"
+    _write(tmp_path, {"pkg/m.py": code, "tests/test_m.py": "def test_a():\n    assert True\n"})
+    profile = ProjectProfiler().build("x", str(tmp_path))
+    found = StaticAnalyzer()._analyze_python_ruff(tmp_path.resolve())
+    assert "pkg/m.py" in profile.source_files and profile.test_profile.test_files == ["tests/test_m.py"]
+    path = next(c.file_path for c in found if c.linter_rule == "B006")
+    diff = PatchGenerator._compute_unified_diff(None, code, code.replace("[]", "()"), path)
+    _git(tmp_path, "init", "-q")
+    (tmp_path / "c.diff").write_text(diff, encoding="utf-8", newline="\n")
+    _git(tmp_path, "apply", "--check", "c.diff")          # lève une erreur si git refuse le diff
