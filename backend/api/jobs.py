@@ -12,6 +12,7 @@ import json
 import threading
 import time
 import uuid
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from enum import Enum
@@ -85,6 +86,7 @@ class Job:
             "awaiting_review": self.status == JobStatus.AWAITING_REVIEW,
             "pipeline_status": r.status.value if r else None,
             "defects_detected": r.defects_detected if r else None,
+            "outcomes": dict(Counter(o.status.value for o in r.outcomes)) if r else None,
         }
 
 

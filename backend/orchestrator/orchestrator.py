@@ -171,6 +171,7 @@ class RepairOrchestrator:
         self.localization_used = False
         self.localization_embedder = None   # None = embeddings locaux de ChromaDB ; injectable (tests)
         self.detection_coverage = ""
+        self.detected: list[DefectCandidate] = []   # tous les défauts détectés, classés (évaluation §15)
         self._emit_lock = threading.Lock()
         self._last_progress = 0
 
@@ -276,6 +277,7 @@ class RepairOrchestrator:
             defects = self._triage(local_path, defects, stage)
             defects = self._rank_by_testability(local_path, defects)
             report.defects_detected = len(defects)
+            self.detected = list(defects)
             # Présélection : si le tri a tourné, seuls les bugs confirmés ou probables (palier 0-1) sont présélectionnés.
             # Bruit, hygiène et avertissements non confirmés restent listés (l'humain peut les cocher) mais ne coûtent
             # pas d'itérations de réparation.

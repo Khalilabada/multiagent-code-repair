@@ -7,6 +7,8 @@ API REST du systeme (T3.1) :
   GET  /results/{job_id}           rapport final (JSON structure)
   GET  /results/{job_id}/report.md | report.json    rapports telechargeables (T3.4)
   GET  /jobs                       historique
+  GET  /memory, /memory/search     contenu du RAG statique et dynamique
+  GET  /benchmarks                 mesures enregistrees (CdC 15)
 """
 
 from __future__ import annotations
@@ -18,12 +20,13 @@ import time
 from typing import Literal
 from urllib.parse import urlparse
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from pydantic import BaseModel, Field, field_validator
 
+from api import insights
 from api.github_pr import GitHubError, GitHubPR, build_body
 from api.jobs import JobManager
 from core.config import settings
@@ -158,6 +161,18 @@ def create_app(manager: JobManager | None = None) -> FastAPI:
     @app.get("/jobs")
     def list_jobs():
         return [j.summary() for j in jobs.list()]
+
+    @app.get("/memory")
+    def memory():
+        return insights.memory_overview(*insights._stores())
+
+    @app.get("/memory/search")
+    def memory_search(q: str = Query(..., min_length=2, max_length=500)):
+        return insights.memory_search(insights._stores()[0], q)
+
+    @app.get("/benchmarks")
+    def benchmarks():
+        return insights.benchmark_runs()
 
     @app.post("/jobs/{job_id}/cancel")
     def cancel_job(job_id: str):
