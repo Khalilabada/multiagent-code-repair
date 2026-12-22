@@ -88,3 +88,17 @@ def test_preuve_sans_verification_des_regressions_pas_acceptee(tmp_path):
     from types import SimpleNamespace
     assert evidence_level(SimpleNamespace(final_patch=patch, validation=v))["level"] == "L2"
 
+
+
+# ---------------- Sécurité ----------------
+
+def test_cle_api_protege_aussi_la_lecture(monkeypatch):
+    from fastapi.testclient import TestClient
+    from api.app import create_app
+    from api.jobs import JobManager
+    monkeypatch.setattr(settings, "API_KEY", "k")
+    client = TestClient(create_app(JobManager(store_dir="")))
+    assert client.get("/health").status_code == 200
+    assert client.get("/jobs").status_code == 401                 # rapports et code des dépôts : protégés
+    assert client.get("/results/inconnu/report.md").status_code == 401
+    assert client.get("/jobs", headers={"X-API-Key": "k"}).status_code == 200
