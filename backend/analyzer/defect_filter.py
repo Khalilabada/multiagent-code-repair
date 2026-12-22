@@ -184,6 +184,10 @@ class DefectFilter:
         def same_defect(a: DefectCandidate, b: DefectCandidate) -> bool:
             if a.file_path != b.file_path:
                 return False
+            # Un bug du LLM et un signal d'hygiène du linter (E501, SIM...) sur la même ligne sont deux défauts :
+            # fusionnés, le bug prendrait le type STYLE du linter et sortirait de la file de réparation.
+            if DetectionSource.LLM in (a.detection_source, b.detection_source) and is_hygiene(a) != is_hygiene(b):
+                return False
             if a.line_start == b.line_start and a.defect_type == b.defect_type:
                 return True
             llm_involved = DetectionSource.LLM in (a.detection_source, b.detection_source)

@@ -136,7 +136,8 @@ CODE = "def ratio(a, b):\n    return a / b\n"
 def test_cache_meme_code_un_seul_appel_llm(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "DETECT_CACHE", True)
     monkeypatch.setattr(settings, "WORKSPACE_DIR", str(tmp_path))
-    det, calls = _detector_counting(BUG, "qwen3.8-27b [Cloud]")
+    monkeypatch.setattr(settings, "DETECT_PREFERRED_MODELS", "gpt-oss-120b")
+    det, calls = _detector_counting(BUG, "openai/gpt-oss-120b [Cloud]")   # seul un modèle préféré est mis en cache
     first = det.detect_in_code("m.py", CODE)
     second = det.detect_in_code("m.py", CODE)
     assert len(calls) == 1 and len(first) == len(second) == 1
@@ -163,7 +164,8 @@ def test_cache_expire_et_desactivable(tmp_path, monkeypatch):
     import json
     monkeypatch.setattr(settings, "DETECT_CACHE", True)
     monkeypatch.setattr(settings, "WORKSPACE_DIR", str(tmp_path))
-    det, calls = _detector_counting(BUG, "m [Cloud]")
+    monkeypatch.setattr(settings, "DETECT_PREFERRED_MODELS", "gpt-oss-120b")
+    det, calls = _detector_counting(BUG, "openai/gpt-oss-120b [Cloud]")
     det.detect_in_code("m.py", CODE)
     (entry,) = (tmp_path / ".detect_cache").glob("*.json")
     data = json.loads(entry.read_text(encoding="utf-8"))

@@ -19,6 +19,7 @@ TASK_COMPLEXITY = {
     "classification": "simple",
     "analysis": "simple",      # cause racine / taxonomie : sortie courte et structuree
     "detection": "complex",    # lecture d'un fichier entier
+    "triage": "complex",       # « vrai bug ? » : même juge que la détection (un modèle faible annulerait ses bugs)
     "patch": "complex",        # generation de correctif + test de reproduction
     "review": "simple",
     "complex": "complex",
@@ -58,11 +59,11 @@ class LLMRouter:
         # --- Palier local (A5.1) ---
         # Détection : un modèle local plus capable (mesuré : le 3B ne trouve rien, le 7B trouve 1 bug réel sur 4)
         local_model = settings.OLLAMA_MODEL_LIGHT
-        if task == "detection" and getattr(settings, "OLLAMA_DETECT_MODEL", ""):
+        if task in ("detection", "triage") and getattr(settings, "OLLAMA_DETECT_MODEL", ""):
             local_model = settings.OLLAMA_DETECT_MODEL
         self.local = OllamaConnector(settings.OLLAMA_BASE_URL, local_model,
                                      embed_model=settings.OLLAMA_EMBED_MODEL,
-                                     timeout=120.0 if task == "detection" else 60.0,
+                                     timeout=120.0 if task in ("detection", "triage") else 60.0,
                                      num_ctx=getattr(settings, "OLLAMA_NUM_CTX", 0),
                                      keep_alive=getattr(settings, "OLLAMA_KEEP_ALIVE", ""))
         self.ollama_model = local_model
@@ -115,7 +116,7 @@ class LLMRouter:
             return ["cloud"]
         if self.policy == "frugal" and complexity == "simple":
             return ["local", "cloud"]
-        if getattr(self, "task", "") == "detection" and self._preferred_names():
+        if getattr(self, "task", "") in ("detection", "triage") and self._preferred_names():
             # Mesuré : les modèles cloud non préférés répondent « [] » ; le modèle local trouve parfois le bug
             return ["cloud_preferred", "local", "cloud_others"]
         return ["cloud", "local"]
@@ -186,7 +187,7 @@ class LLMRouter:
     def _ordered_cloud(self) -> list:
         """Ordre d'essai : le fournisseur le plus rapide et le plus fiable d'abord (ordre configure en cas d'egalite)."""
         ordered = sorted(self.cloud, key=self._cost) if getattr(settings, "ROUTER_ADAPTIVE", True) else list(self.cloud)
-        if getattr(self, "task", "") == "detection":
+        if getattr(self, "task", "") in ("detection", "triage"):
             # Rapide n'est pas bon : un modele qui repond « [] » tout de suite gagnerait le tri par latence
             wanted = [w.strip().lower() for w in getattr(settings, "DETECT_PREFERRED_MODELS", "").split(",") if w.strip()]
 

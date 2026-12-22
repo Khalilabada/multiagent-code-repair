@@ -128,7 +128,7 @@ class DefectTriager:
     def router(self):
         if self._router is None:
             from llm.llm_router import LLMRouter
-            self._router = LLMRouter(task="analysis")
+            self._router = LLMRouter(task="triage")   # même juge que la détection : un modèle faible ne doit pas l'annuler
         return self._router
 
     # ------------------------------------------------------------------
@@ -163,14 +163,27 @@ class DefectTriager:
         return TRIAGE_PROMPT.format(blocks="\n\n".join(blocks))
 
     @staticmethod
-    def _context(repo_path: str, c: DefectCandidate, radius: int = 6) -> str:
-        """Lignes numérotées autour du défaut ; repli sur l'extrait du candidat."""
+    def _context(repo_path: str, c: DefectCandidate, radius: int = 6, max_lines: int = 80) -> str:
+        """Lignes numérotées : la fonction entière qui contient le défaut (sa docstring est le contrat que le
+        détecteur a vérifié), sinon ±radius lignes ; repli sur l'extrait du candidat."""
+        import ast
         try:
-            lines = (Path(repo_path) / c.file_path).read_text(encoding="utf-8", errors="ignore").splitlines()
-            lo, hi = max(0, c.line_start - 1 - radius), min(len(lines), c.line_end + radius)
-            return "\n".join(f"{n + 1:>5}| {lines[n]}" for n in range(lo, hi))
+            text = (Path(repo_path) / c.file_path).read_text(encoding="utf-8", errors="ignore")
         except OSError:
             return c.code_snippet
+        lines = text.splitlines()
+        lo, hi = max(0, c.line_start - 1 - radius), min(len(lines), c.line_end + radius)
+        try:
+            spans = [(n.lineno - 1, n.end_lineno) for n in ast.walk(ast.parse(text))
+                     if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                     and n.lineno <= c.line_start <= (n.end_lineno or n.lineno)]
+        except (SyntaxError, ValueError):
+            spans = []
+        if spans:
+            a, b = min(spans, key=lambda s: s[1] - s[0])   # la fonction la plus interne
+            if b - a <= max_lines:
+                lo, hi = min(lo, a), max(hi, b)
+        return "\n".join(f"{n + 1:>5}| {lines[n]}" for n in range(lo, hi))
 
     @staticmethod
     def _parse(raw: str | None, allowed: set[str]) -> dict[str, tuple[str, str]]:

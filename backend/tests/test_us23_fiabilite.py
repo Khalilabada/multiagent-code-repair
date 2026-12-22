@@ -1,0 +1,64 @@
+"""
+US23 — Fiabilité : un test par défaut corrigé lors de l'audit (détection, preuve, sécurité, PR, routeur, robustesse).
+Chaque test échoue sur le code d'avant la correction.
+"""
+
+import json
+import time
+
+import pytest
+
+from core.config import settings
+from core.schemas import (DefectCandidate, DefectType, DetectionSource, RepairPatch,
+                          TestRunResult, ValidationVerdict)
+
+
+# ---------------- Détection ----------------
+
+def test_cache_refuse_la_reponse_d_un_modele_faible(tmp_path, monkeypatch):
+    from analyzer import detection_cache
+    monkeypatch.setattr(settings, "WORKSPACE_DIR", str(tmp_path))
+    monkeypatch.setattr(settings, "DETECT_CACHE", True)
+    monkeypatch.setattr(settings, "DETECT_PREFERRED_MODELS", "gpt-oss-120b")
+    detection_cache.put("p", '[{"line_start": 1}]', "qwen2.5-coder:7b [Ollama]", empty=False)
+    assert detection_cache.get("p") is None                     # réponse partielle d'un modèle faible : jamais gardée
+    detection_cache.put("p", "[]", "openai/gpt-oss-120b [Cloud]", empty=True)
+    assert detection_cache.get("p") == "[]"
+
+
+def test_bug_llm_pas_masque_par_un_avertissement_de_style():
+    from analyzer.defect_filter import DefectFilter
+    base = dict(file_path="m.py", line_start=5, line_end=5, code_snippet="x", evidence="e")
+    lint = DefectCandidate(id="L1", defect_type=DefectType.STYLE_VIOLATION, linter_rule="E501",
+                           description="Line too long", confidence=0.6,
+                           detection_source=DetectionSource.LINTER, **base)
+    llm = DefectCandidate(id="M1", defect_type=DefectType.LOGIC_ERROR, linter_rule="LLM_DETECT",
+                          description="borne fausse", confidence=0.9,
+                          detection_source=DetectionSource.LLM, **base)
+    out = DefectFilter().filter_and_score([], static_candidates=[lint], llm_candidates=[llm])
+    assert any(c.defect_type == DefectType.LOGIC_ERROR and c.description == "borne fausse" for c in out)
+
+
+def test_un_element_invalide_ne_perd_pas_les_autres():
+    from analyzer.llm_detector import LLMDetector
+    d = LLMDetector.__new__(LLMDetector)          # sans routeur ni RAG
+    raw = ('Voir [1].\n[{"line_start": "12-14", "description": "a"},'
+           ' {"line_start": 2, "code_snippet": "return x", "description": "b", "evidence": "e", "confidence": 0.9}]')
+    out = d._parse_llm_response(raw, "m.py", "python", "", code="def f(x):\n    return x\n")
+    assert [c.description for c in out] == ["b"]
+
+
+def test_tri_voit_la_docstring_de_la_fonction(tmp_path):
+    from analyzer.defect_triage import DefectTriager
+    body = ('def tarif(age):\n    """Réduction pour 65 ans et plus."""\n'
+            + "    x = 1\n" * 10 + "    return age > 65\n")
+    (tmp_path / "p.py").write_text(body, encoding="utf-8")
+    c = DefectCandidate(id="DEF-001", file_path="p.py", line_start=13, line_end=13,
+                        code_snippet="return age > 65", defect_type=DefectType.LOGIC_ERROR,
+                        description="d", evidence="e", confidence=0.9)
+    assert "65 ans et plus" in DefectTriager._context(str(tmp_path), c)
+
+
+def test_tri_utilise_les_modeles_de_detection():
+    from llm.llm_router import TASK_COMPLEXITY
+    assert TASK_COMPLEXITY["triage"] == "complex"               # jamais le modèle local d'abord en politique frugale

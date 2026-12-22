@@ -197,17 +197,22 @@ Si aucun défaut avéré n'est présent, réponds : [].
     ) -> list[DefectCandidate]:
         candidates: list[DefectCandidate] = []
         code_lines = code.splitlines()
+        # Premier tableau JSON qui commence par un objet ou qui est vide : ignore « voir [1] » dans le texte autour
+        match = re.search(r"\[\s*[{\]]", raw_response or "")
+        if not match:
+            return []
         try:
-            match = re.search(r"\[.*\]", raw_response, re.DOTALL)
-            if not match:
-                return []
+            items, _ = json.JSONDecoder().raw_decode(raw_response[match.start():])
+        except ValueError:
+            return []
+        if not isinstance(items, list):
+            return []
+        valid_types = {e.value for e in DefectType}
 
-            items = json.loads(match.group(0))
-            valid_types = {e.value for e in DefectType}
-
-            for idx, item in enumerate(items, start=1):
-                if not isinstance(item, dict):
-                    continue
+        for idx, item in enumerate(items, start=1):
+            if not isinstance(item, dict):
+                continue
+            try:   # un élément mal formé est ignoré, les autres défauts du morceau restent
                 snippet = str(item.get("code_snippet") or "N/A")
                 line_start = max(1, int(item.get("line_start", 1)))
                 line_end = max(line_start, int(item.get("line_end", line_start)))
@@ -235,8 +240,8 @@ Si aucun défaut avéré n'est présent, réponds : [].
                         rag_context=rag_context[:300],
                     )
                 )
-        except Exception:
-            pass
+            except (TypeError, ValueError):   # ValidationError de pydantic hérite de ValueError
+                continue
 
         return candidates
 
