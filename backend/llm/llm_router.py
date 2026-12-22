@@ -63,7 +63,8 @@ class LLMRouter:
         self.local = OllamaConnector(settings.OLLAMA_BASE_URL, local_model,
                                      embed_model=settings.OLLAMA_EMBED_MODEL,
                                      timeout=120.0 if task == "detection" else 60.0,
-                                     num_ctx=getattr(settings, "OLLAMA_NUM_CTX", 0))
+                                     num_ctx=getattr(settings, "OLLAMA_NUM_CTX", 0),
+                                     keep_alive=getattr(settings, "OLLAMA_KEEP_ALIVE", ""))
         self.ollama_model = local_model
         self.ollama_url = f"{settings.OLLAMA_BASE_URL}/api/chat"
 
@@ -147,7 +148,7 @@ class LLMRouter:
             if tier == "cloud":
                 out = self._try_cloud(messages, temperature)
             elif tier == "cloud_preferred":
-                out = self._try_cloud(messages, temperature, only="preferred")
+                out = self._try_preferred_waiting(messages, temperature)
             elif tier == "cloud_others":
                 out = self._try_cloud(messages, temperature, only="others")
             else:
@@ -211,10 +212,35 @@ class LLMRouter:
             self._record("cloud", conn.label, res)
             if res.ok:
                 return res.content, conn.name
-            conn.until = time.monotonic() + self.cooldown
+            # Pause égale au délai annoncé (15 s pour une limite par minute, 15 min pour un quota du jour)
+            wait = getattr(res, "retry_after", None)
+            pause = max(1.0, float(wait)) if isinstance(wait, (int, float)) else self.cooldown
+            conn.until = time.monotonic() + pause
         if conns and not only:
             print("   Cloud indisponible.")
         return None
+
+    def _try_preferred_waiting(self, messages: list, temperature: float):
+        """Détection : si le bon modèle est seulement limité par minute, on l'attend plutôt que
+        de passer à un modèle qui répond « [] » (mesuré : gpt-oss-120b 4/4, modèle local 1/4)."""
+        max_wait = float(getattr(settings, "DETECT_MAX_WAIT", 30) or 0)
+        rounds = int(getattr(settings, "DETECT_WAIT_ROUNDS", 3) or 0)
+        for attempt in range(rounds + 1):
+            out = self._try_cloud(messages, temperature, only="preferred")
+            if out is not None or attempt == rounds:
+                return out
+            now = time.monotonic()
+            waits = [c.until - now for c in self.cloud if self._is_preferred(c) and c.until > now]
+            if not waits or min(waits) > max_wait:
+                return None   # aucun modèle préféré, ou quota du jour : on passe au palier suivant
+            delay = min(waits) + 0.5
+            print(f"   Modèle de détection limité par minute : attente {delay:.0f}s puis nouvel essai.")
+            self._sleep(delay)
+        return None
+
+    @staticmethod
+    def _sleep(seconds: float) -> None:
+        time.sleep(seconds)
 
     def _try_local(self, messages: list, temperature: float):
         res = self.local.chat(messages, temperature)

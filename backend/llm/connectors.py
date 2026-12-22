@@ -8,6 +8,7 @@ Chaque appel retourne un ConnectorResult ; aucune exception ne remonte a l'appel
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Callable
 
@@ -30,6 +31,7 @@ class ConnectorResult(BaseModel):
     tokens_in: int = 0
     tokens_out: int = 0
     estimated: bool = False
+    retry_after: float | None = None   # délai annoncé par le fournisseur sur un refus (429), en secondes
 
     @property
     def ok(self) -> bool:
@@ -38,6 +40,29 @@ class ConnectorResult(BaseModel):
 
 def _messages_text(messages: list[dict]) -> str:
     return "\n".join(m.get("content", "") for m in messages)
+
+
+_WAIT_TEXT = re.compile(r"(?:try again|retry)\s+in\s+((?:\d+(?:\.\d+)?h)?(?:\d+(?:\.\d+)?m(?!s))?(?:\d+(?:\.\d+)?s)?)",
+                        re.IGNORECASE)
+_WAIT_FIELD = re.compile(r'"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"')
+
+
+def announced_wait(headers, body: str) -> float | None:
+    """Délai demandé par le fournisseur : en-tête Retry-After, « try again in 1m2.5s » (Groq), retryDelay (Gemini)."""
+    try:
+        value = float((headers or {}).get("retry-after", ""))
+        if value >= 0:
+            return value
+    except (TypeError, ValueError):
+        pass
+    m = _WAIT_TEXT.search(body or "")
+    if m and m.group(1):
+        total = 0.0
+        for amount, unit in re.findall(r"(\d+(?:\.\d+)?)([hms])", m.group(1)):
+            total += float(amount) * {"h": 3600, "m": 60, "s": 1}[unit]
+        return total
+    m = _WAIT_FIELD.search(body or "")
+    return float(m.group(1)) if m else None
 
 
 def retry_delay(headers, attempt: int) -> float:
@@ -54,12 +79,14 @@ def retry_delay(headers, attempt: int) -> float:
 class OllamaConnector:
     tier = "local"
 
-    def __init__(self, base_url: str, model: str, embed_model: str = "", timeout: float = 60.0, num_ctx: int = 0):
+    def __init__(self, base_url: str, model: str, embed_model: str = "", timeout: float = 60.0, num_ctx: int = 0,
+                 keep_alive: str = ""):
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.embed_model = embed_model
         self.timeout = timeout
         self.num_ctx = num_ctx   # 0 = defaut du modele (souvent 32k : gourmand en memoire)
+        self.keep_alive = keep_alive   # "" = defaut d'Ollama (5 min)
 
     @property
     def name(self) -> str:
@@ -88,12 +115,12 @@ class OllamaConnector:
     def chat(self, messages: list[dict], temperature: float = 0.1) -> ConnectorResult:
         start = time.perf_counter()
         try:
+            body = {"model": self.model, "messages": messages, "stream": False,
+                    "options": self._options(temperature)}
+            if self.keep_alive:
+                body["keep_alive"] = self.keep_alive
             with httpx.Client(timeout=self.timeout) as client:
-                res = client.post(
-                    f"{self.base_url}/api/chat",
-                    json={"model": self.model, "messages": messages, "stream": False,
-                          "options": self._options(temperature)},
-                )
+                res = client.post(f"{self.base_url}/api/chat", json=body)
             elapsed = round(time.perf_counter() - start, 3)
             if res.status_code != 200:
                 return ConnectorResult(model=self.model, status=res.status_code, latency_s=elapsed,
@@ -175,7 +202,13 @@ class CloudConnector:
                         tokens_out=tout if tout is not None else estimate_tokens(content),
                         estimated=tin is None or tout is None)
                 retryable = res.status_code in RETRYABLE_STATUS and not (self.fast_fail and res.status_code == 429)
-                last = ConnectorResult(model=self.model, status=res.status_code,
+                wait = None
+                if res.status_code == 429:
+                    try:
+                        wait = announced_wait(res.headers, res.text)
+                    except Exception:  # noqa: BLE001
+                        wait = None
+                last = ConnectorResult(model=self.model, status=res.status_code, retry_after=wait,
                                        error=f"{self.label} HTTP {res.status_code}")
                 print(f"⚠️ {self.label} non disponible ({res.status_code}).")
             except Exception as e:  # noqa: BLE001
