@@ -461,6 +461,39 @@ class ValidationAgent:
         finally:
             self.patcher.cleanup(iso)
 
+    def validate_together(self, repo_path: str, patches: list[RepairPatch], baseline: TestBaseline) -> str | None:
+        """Applique toutes les corrections dans UNE copie et relance les tests. None = tout tient ensemble,
+        sinon le problème en clair (lignes en conflit, correction ou test d'origine cassé)."""
+        if baseline.sandbox_image and self.runner.mode == "docker":
+            self.runner.image = baseline.sandbox_image
+        iso = self.patcher.create_isolated_workspace(repo_path)
+        try:
+            repro: list[str] = []
+            for i, patch in enumerate(patches):
+                applied = self.patcher.apply_patch(iso, patch, write_repro_test=False)
+                if not applied.success:
+                    return f"{patch.defect_id} touche les mêmes lignes qu'une autre correction"
+                target = Path(patch.repro_test_file or "tests/test_repro.py")
+                # un fichier par défaut : deux défauts du même module ont le même nom de test
+                rel = self._write_test_file(iso, str(target.with_name(f"{target.stem}_{i}.py")), patch.repro_test_code)
+                if rel:
+                    repro.append(rel)
+            run = self.runner.run_pytest(iso, baseline.deps_dir, repro, timeout=settings.SCOPED_TIMEOUT)
+            if not run.all_passed:
+                return "au moins un test de reproduction échoue (" + ", ".join(run.failed_tests[:3]) + ")"
+            base = baseline.test_run
+            if base.timed_out or base.duration_seconds > settings.SCOPED_SUITE_THRESHOLD:
+                return None   # shortcut: suite trop longue, régressions croisées non cherchées ; à cibler si besoin
+            budget = self.suite_budget(base.duration_seconds)
+            broken = set(base.passed_tests)
+            for _ in range(2):   # seul un échec reproduit compte (tests instables)
+                if not broken:
+                    break
+                broken -= set(self.runner.run_pytest(iso, baseline.deps_dir, ignore=repro, timeout=budget).passed_tests)
+            return f"{len(broken)} test(s) d'origine cassé(s) ({', '.join(sorted(broken)[:3])})" if broken else None
+        finally:
+            self.patcher.cleanup(iso)
+
     # ------------------------------------------------------------------
     # Utilitaires
     # ------------------------------------------------------------------

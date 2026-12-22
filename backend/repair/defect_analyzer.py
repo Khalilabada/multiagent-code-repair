@@ -11,7 +11,6 @@ Responsable : Khalil Ben Abada
 """
 
 import sys
-import json
 import re
 from pathlib import Path
 
@@ -22,6 +21,7 @@ from core.schemas import (
     DefectType, Severity, TaxonomyCategory,
 )
 from rag.retriever import StaticRAGRetriever
+from llm.json_reply import parse_json_object
 from llm.llm_router import LLMRouter
 
 
@@ -111,7 +111,10 @@ class DefectAnalyzer:
         # 4. Sévérité, priorité et CWE dynamique (K1.4)
         severity = self._compute_severity(candidate)
         priority = self._compute_priority(candidate, severity)
-        cwe_id = self._valid_cwe(llm_result.get("cwe_id")) or TYPE_TO_CWE.get(candidate.defect_type)
+        # Le LLM a répondu « aucun CWE » : on le croit. Le CWE par type (ex. toute faille = injection SQL)
+        # n'est qu'un secours quand aucun LLM n'a répondu.
+        cwe_id = self._valid_cwe(llm_result.get("cwe_id")) or (
+            None if llm_result else TYPE_TO_CWE.get(candidate.defect_type))
 
         fix_complexity = str(llm_result.get("fix_complexity") or "").strip().upper()
         if fix_complexity not in ("LOW", "MEDIUM", "HIGH"):
@@ -283,11 +286,4 @@ Réponds UNIQUEMENT avec ce JSON (sans texte autour) :
         return f"CWE-{match.group(1)}" if match else None
 
     def _parse_llm_json(self, raw: str) -> dict:
-        try:
-            match = re.search(r"\{.*\}", raw, re.DOTALL)
-            if match:
-                parsed = json.loads(match.group(0))
-                return parsed if isinstance(parsed, dict) else {}
-        except Exception:
-            pass
-        return {}
+        return parse_json_object(raw)

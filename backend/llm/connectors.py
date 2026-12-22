@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 import time
 from collections.abc import Callable
+from functools import lru_cache
 
 import httpx
 from pydantic import BaseModel
@@ -36,6 +37,13 @@ class ConnectorResult(BaseModel):
     @property
     def ok(self) -> bool:
         return bool(self.content)
+
+
+@lru_cache(maxsize=4)
+def _http(client_class) -> httpx.Client:
+    """Client HTTP partagé (utilisable par plusieurs threads) : rouvrir une connexion TLS à chaque appel LLM
+    coûtait 0,8 s mesurées. La classe sert de clé : un test qui la remplace obtient son propre client."""
+    return client_class(limits=httpx.Limits(keepalive_expiry=60))
 
 
 def _messages_text(messages: list[dict]) -> str:
@@ -119,8 +127,7 @@ class OllamaConnector:
                     "options": self._options(temperature)}
             if self.keep_alive:
                 body["keep_alive"] = self.keep_alive
-            with httpx.Client(timeout=self.timeout) as client:
-                res = client.post(f"{self.base_url}/api/chat", json=body)
+            res = _http(httpx.Client).post(f"{self.base_url}/api/chat", json=body, timeout=self.timeout)
             elapsed = round(time.perf_counter() - start, 3)
             if res.status_code != 200:
                 return ConnectorResult(model=self.model, status=res.status_code, latency_s=elapsed,
@@ -188,8 +195,7 @@ class CloudConnector:
             res = None
             retryable = True
             try:
-                with httpx.Client(timeout=self.timeout) as client:
-                    res = client.post(self.url, headers=headers, json=payload)
+                res = _http(httpx.Client).post(self.url, headers=headers, json=payload, timeout=self.timeout)
                 if res.status_code == 200:
                     data = res.json()
                     content = data["choices"][0]["message"]["content"]

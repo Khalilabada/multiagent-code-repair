@@ -8,7 +8,6 @@ Responsable : Khalil Ben Abada
 
 import ast
 import difflib
-import json
 import re
 import sys
 from pathlib import Path
@@ -23,6 +22,7 @@ from core.schemas import (
     RepairStrategy,
 )
 from core.config import settings
+from llm.json_reply import parse_json_object
 from llm.llm_router import LLMRouter
 from repair import intent_context, patch_guards
 from rag.dynamic_memory import DynamicRepairMemory
@@ -171,6 +171,9 @@ class PatchGenerator:
                 static_issues.append(
                     f"Le patch utilise des noms non définis : {', '.join(unresolved)} (importe-les ou définis-les)."
                 )
+            changed = patch_guards.changed_signature(source_code, patched_code)
+            if changed:
+                static_issues.append(changed)
             if candidate.linter_rule:
                 unresolved_defect = patch_guards.unresolved_linter_defect(
                     source_code, patched_code, candidate.linter_rule, candidate.line_start)
@@ -580,10 +583,4 @@ Réponds UNIQUEMENT avec ce JSON valide :
         return ext_map.get(language.lower(), f"tests/test_repro_{stem}.py")
 
     def _parse_llm_json(self, raw: str) -> dict:
-        try:
-            match = re.search(r"\{.*\}", raw, re.DOTALL)
-            if match:
-                return json.loads(match.group(0))
-        except Exception:
-            pass
-        return {}
+        return parse_json_object(raw)

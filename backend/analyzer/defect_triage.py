@@ -13,7 +13,6 @@ Deux étages :
 Le palier (triage_tier) ordonne ensuite la file de réparation : bugs confirmés d'abord, bruit en dernier.
 """
 
-import json
 import re
 import sys
 from pathlib import Path
@@ -23,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from analyzer.defect_filter import AUDIT_RULES, is_hygiene
 from core.config import settings
 from core.schemas import DefectCandidate
+from llm.json_reply import parse_json_object
 
 REAL, NOISE, UNSURE = "REAL", "NOISE", "UNSURE"
 VERDICTS = (REAL, NOISE, UNSURE)
@@ -187,15 +187,7 @@ class DefectTriager:
 
     @staticmethod
     def _parse(raw: str | None, allowed: set[str]) -> dict[str, tuple[str, str]]:
-        if not raw:
-            return {}
-        m = re.search(r"\{.*\}", raw, re.DOTALL)
-        if not m:
-            return {}
-        try:
-            items = json.loads(m.group(0)).get("verdicts", [])
-        except (ValueError, AttributeError):
-            return {}
+        items = parse_json_object(raw).get("verdicts", [])
         out: dict[str, tuple[str, str]] = {}
         for it in items if isinstance(items, list) else []:
             if not isinstance(it, dict):

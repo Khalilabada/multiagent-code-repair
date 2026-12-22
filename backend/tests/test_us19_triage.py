@@ -611,19 +611,17 @@ def test_jeton_github_seulement_si_active_et_vers_github(monkeypatch):
 
 
 def test_clone_prive_jeton_hors_ligne_de_commande_et_masque(monkeypatch, tmp_path):
-    import subprocess
-    from types import SimpleNamespace as NS
     from analyzer.repo_loader import RepoLoader, RepoLoaderError
     from core.config import settings
     monkeypatch.setattr(settings, "CLONE_WITH_TOKEN", True)
     monkeypatch.setattr(settings, "GITHUB_TOKEN", "ghp_secret")
     seen = {}
 
-    def fake_run(cmd, **kw):
-        seen["cmd"], seen["env"] = cmd, kw["env"]
-        return NS(returncode=128, stdout="", stderr="fatal: Authentication failed for ghp_secret")
+    def fake_git(self, cmd, env, deadline):
+        seen["cmd"], seen["env"] = cmd, env
+        return 128, "fatal: Authentication failed for ghp_secret"
 
-    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(RepoLoader, "_run_git", fake_git)
     try:
         RepoLoader(base_workspace_dir=str(tmp_path)).clone_repository("https://github.com/org/prive")
         raise AssertionError("le clone aurait dû échouer")

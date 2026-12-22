@@ -34,6 +34,12 @@ REQUIREMENT_FILES = [
 ]
 
 
+def _partial_output(exc: subprocess.TimeoutExpired) -> str:
+    """Sortie déjà lue avant l'interruption : des octets sous Linux, même avec text=True."""
+    out = exc.stdout or ""
+    return out.decode("utf-8", errors="replace") if isinstance(out, bytes) else out
+
+
 class SandboxUnavailableError(RuntimeError):
     """Docker n'est pas disponible alors que le mode docker est exigé."""
 
@@ -331,7 +337,7 @@ class SandboxRunner:
             return res.returncode, res.stdout, False
         except subprocess.TimeoutExpired as e:
             self._kill(name)
-            out = e.stdout if isinstance(e.stdout, str) else ""
+            out = _partial_output(e)
             return -1, out + f"\n[TIMEOUT] Suite interrompue après {limit}s.", True
 
     def _run_local(self, ws: Path, deps_dir: str | None, pytest_args: list[str], limit: int):
@@ -352,7 +358,7 @@ class SandboxRunner:
             )
             return res.returncode, res.stdout, False
         except subprocess.TimeoutExpired as e:
-            out = e.stdout if isinstance(e.stdout, str) else ""
+            out = _partial_output(e)
             return -1, out + f"\n[TIMEOUT] Suite interrompue après {limit}s.", True
 
     @staticmethod

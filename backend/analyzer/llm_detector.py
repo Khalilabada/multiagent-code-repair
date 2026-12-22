@@ -202,7 +202,7 @@ Si aucun défaut avéré n'est présent, réponds : [].
         if not match:
             return []
         try:
-            items, _ = json.JSONDecoder().raw_decode(raw_response[match.start():])
+            items, _ = json.JSONDecoder(strict=False).raw_decode(raw_response[match.start():])
         except ValueError:
             return []
         if not isinstance(items, list):

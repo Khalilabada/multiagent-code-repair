@@ -14,7 +14,6 @@ import ast
 import builtins
 import json
 import re
-import shutil
 import subprocess
 import sys
 
@@ -156,20 +155,46 @@ def stdlib_import_fix(source: str, snippet: str) -> tuple[str, str, list[str]] |
     return anchor, anchor + "\n" + new, missing
 
 
-def _ruff_command() -> list[str] | None:
+def changed_signature(original: str, patched: str) -> str | None:
+    """Message si le patch casse les appelants : paramètre supprimé/renommé, ou nouveau paramètre obligatoire.
+    Changer une valeur par défaut (`x=[]` -> `x=None`) ou ajouter self/cls reste permis."""
+    def params(code: str) -> dict[str, tuple[list[str], set[str]]]:
+        out = {}
+
+        def visit(node, prefix):
+            for child in ast.iter_child_nodes(node):
+                if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    a = child.args
+                    pos = [p.arg for p in a.posonlyargs + a.args]
+                    required = pos[: len(pos) - len(a.defaults)] + [
+                        p.arg for p, d in zip(a.kwonlyargs, a.kw_defaults) if d is None]
+                    names = pos + [p.arg for p in a.kwonlyargs] + [v.arg for v in (a.vararg, a.kwarg) if v]
+                    out[prefix + child.name] = (names, set(required))
+                named = isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                visit(child, f"{prefix}{child.name}." if named else prefix)
+        visit(ast.parse(code), "")
+        return out
+
     try:
-        r = subprocess.run([sys.executable, "-m", "ruff", "--version"], capture_output=True, timeout=10)
-        if r.returncode == 0:
-            return [sys.executable, "-m", "ruff"]
-    except (OSError, subprocess.SubprocessError):
-        pass
-    exe = shutil.which("ruff")
-    return [exe] if exe else None
+        before, after = params(original), params(patched)
+    except SyntaxError:
+        return None
+    for name, (old, old_required) in before.items():
+        if name not in after:
+            continue
+        new, required = after[name]
+        removed = [p for p in old if p not in new and p not in ("self", "cls")]
+        added = sorted(required - old_required - {"self", "cls"})
+        if removed or added:
+            return (f"Le patch change les paramètres de `{name}` (supprimés : {removed or 'aucun'}, devenus "
+                    f"obligatoires : {added or 'aucun'}) : les appels existants casseraient. Garde la signature.")
+    return None
 
 
 def _flagged_lines(code: str, rule: str) -> list[tuple[int, str]] | None:
     """[(ligne, texte de la ligne)] signalés par Ruff pour `rule` ; None si Ruff est indisponible."""
-    cmd = _ruff_command()
+    from analyzer.static_analyzer import StaticAnalyzer
+    cmd = StaticAnalyzer._ruff_command()
     if cmd is None:
         return None
     try:

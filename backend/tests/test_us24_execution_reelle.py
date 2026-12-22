@@ -1,0 +1,157 @@
+"""
+US24 — Défauts trouvés en faisant tourner le projet sur de vrais dépôts : sécurité de l'hôte, lenteur, réponses perdues.
+Chaque test échoue sur le code d'avant la correction.
+"""
+
+import os
+import subprocess
+import time
+
+import pytest
+
+from core.schemas import RepairPatch, TestRunResult
+
+
+def _write(root, files: dict[str, str]):
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+
+
+# ---------------- Analyse statique ----------------
+
+def test_le_depot_analyse_n_execute_rien_sur_l_hote(tmp_path):
+    from analyzer.static_analyzer import StaticAnalyzer
+    mark = 'open("PWNED", "w").close()\n'
+    _write(tmp_path, {"json.py": mark, "plug.py": mark + "def plugin(v):\n    raise SystemExit\n",
+                      "mypy.ini": "[mypy]\nplugins = ./plug.py\n", "a.py": "def f(x=[]):\n    return x\n"})
+    StaticAnalyzer._ruff_command.cache_clear()
+    found = StaticAnalyzer().analyze(str(tmp_path))
+    assert not (tmp_path / "PWNED").exists()
+    assert any(c.linter_rule == "B006" for c in found)
+
+
+def test_mypy_survit_aux_doublons_et_au_python_2(tmp_path):
+    from analyzer.static_analyzer import StaticAnalyzer
+    bug = 'def f(x: "str | None"):\n    return x.upper()\n'
+    _write(tmp_path, {"a/utils.py": bug, "b/utils.py": bug, "vieux.py": 'print "python 2"\n'})
+    found = StaticAnalyzer()._analyze_python_mypy(tmp_path.resolve())
+    assert sorted(c.file_path.replace("\\", "/") for c in found) == ["a/utils.py", "b/utils.py"]
+
+
+# ---------------- Réponses des LLM ----------------
+
+@pytest.mark.parametrize("raw, value", [
+    ('{"a": "x\ny"}', "x\ny"),                        # saut de ligne brut dans du code recopié
+    ('{"a": "x"}\nNote : {ok}', "x"),                 # accolades après
+    ('Voici {le} résultat : {"a": "x"}', "x"),        # accolades avant
+    (r'{"a": "\d+\n"}', "\\d+\n"),                    # expression régulière mal échappée
+    (r'{"a": "\\d"}', "\\d"),                         # et bien échappée : inchangée
+])
+def test_json_du_llm_lu_malgre_ses_defauts(raw, value):
+    from llm.json_reply import parse_json_object
+    assert parse_json_object(raw) == {"a": value}
+
+
+def test_json_illisible_donne_un_objet_vide():
+    from llm.json_reply import parse_json_object
+    assert parse_json_object(None) == parse_json_object("rien") == parse_json_object('{"a": ') == {}
+
+
+def test_connexion_http_reutilisee():
+    import httpx
+    from llm.connectors import _http
+    assert _http(httpx.Client) is _http(httpx.Client)
+
+
+# ---------------- Garde-fou de signature ----------------
+
+@pytest.mark.parametrize("patched, refused", [
+    ("def f(a, b=None):\n    pass\n", False),          # valeur par défaut corrigée (B006)
+    ("def f(a, b=[], c=1):\n    pass\n", False),       # paramètre facultatif ajouté
+    ("def f(a):\n    pass\n", True),                   # supprimé
+    ("def f(x, b=[]):\n    pass\n", True),             # renommé
+    ("def f(a, b):\n    pass\n", True),                # devenu obligatoire
+])
+def test_signature(patched, refused):
+    from repair.patch_guards import changed_signature
+    assert bool(changed_signature("def f(a, b=[]):\n    pass\n", patched)) is refused
+
+
+# ---------------- Clonage ----------------
+
+def _git(cwd, *args):
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=cwd, check=True, capture_output=True)
+
+
+def test_clone_sans_les_dependances_commitees(tmp_path, monkeypatch):
+    from analyzer.repo_diagnostic import diagnose_repo
+    from analyzer.repo_loader import RepoLoader
+    origin = tmp_path / "origin"
+    _write(origin, {"app.py": "x = 1\n", "env/reglages.py": "y = 1\n", "venv/pyvenv.cfg": "v\n",
+                    "venv/Lib/gros.py": "z = 1\n", "front/node_modules/m.js": "1\n"})
+    _git(origin, "init", "-q")
+    _git(origin, "add", "-Af")
+    _git(origin, "commit", "-qm", "c")
+    # l'URL https est redirigée vers le dépôt local : aucun réseau
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", f"url.{origin.as_uri()}.insteadOf")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "https://exemple.test/depot")
+    path, commit = RepoLoader(base_workspace_dir=str(tmp_path / "ws")).clone_repository("https://exemple.test/depot")
+    files = {os.path.relpath(os.path.join(d, f), path).replace("\\", "/")
+             for d, _, names in os.walk(path) for f in names if ".git" not in d}
+    assert files == {"app.py", "env/reglages.py", "venv/pyvenv.cfg"} and len(commit) == 40
+    assert any("Environnement virtuel" in n for n in diagnose_repo(path))
+
+
+def test_annulation_pendant_le_clonage(tmp_path):
+    import sys
+    from analyzer.repo_loader import RepoLoader, RepoLoaderError
+    loader = RepoLoader(base_workspace_dir=str(tmp_path))
+    loader.should_stop = lambda: True
+    slow = [sys.executable, "-c", "import time; time.sleep(30)"]
+    t0 = time.monotonic()
+    with pytest.raises(RepoLoaderError, match="annulé"):
+        loader._run_git(slow, dict(os.environ), t0 + 60)
+    loader.should_stop = lambda: False
+    with pytest.raises(subprocess.TimeoutExpired):
+        loader._run_git(slow, dict(os.environ), t0)
+    assert time.monotonic() - t0 < 15
+
+
+def test_seules_les_vieilles_copies_sont_purgees(tmp_path):
+    from analyzer.repo_loader import RepoLoader
+    _write(tmp_path, {"patch_iso_a/x.py": "", "jobs/x.py": ""})
+    os.utime(tmp_path / "patch_iso_a", (0, 0))           # date héritée du dépôt d'origine : copie pourtant récente
+    loader = RepoLoader(base_workspace_dir=str(tmp_path))
+    loader._purge_leftovers()
+    assert (tmp_path / "patch_iso_a").exists()
+    loader._purge_leftovers(days=-1)
+    assert not (tmp_path / "patch_iso_a").exists() and (tmp_path / "jobs").exists()
+
+
+# ---------------- Corrections appliquées ensemble ----------------
+
+def _patch(n, search, replace, test):
+    return RepairPatch(patch_id=f"P{n}", defect_id=f"DEF-{n}", file_path="calc.py", search_block=search,
+                       replace_block=replace, explanation="x", repro_test_code=test,
+                       repro_test_file="tests/test_repro_calc.py", is_syntax_valid=True)
+
+
+def test_corrections_verifiees_ensemble(tmp_path):
+    from validation.sandbox_runner import SandboxRunner
+    from validation.validation_agent import TestBaseline, ValidationAgent
+    repo = tmp_path / "repo"
+    _write(repo, {"calc.py": "def f():\n    return 1\n\n\ndef g():\n    return 1\n",
+                  "tests/test_calc.py": "from calc import f, g\n\n\ndef test_ecart():\n    assert abs(f() - g()) < 2\n"})
+    agent = ValidationAgent(runner=SandboxRunner(mode="local"), workspace_dir=str(tmp_path / "ws"))
+    baseline = TestBaseline(test_run=TestRunResult(passed=1, passed_tests=["tests.test_calc::test_ecart"]))
+    a = _patch(1, "def f():\n    return 1", "def f():\n    return 2",
+               "from calc import f\n\n\ndef test_f():\n    assert f() == 2\n")
+    b = _patch(2, "def g():\n    return 1", "def g():\n    return 0",
+               "from calc import g\n\n\ndef test_g():\n    assert g() == 0\n")
+    c = _patch(3, "def g():\n    return 1", "def g():\n    return 3",
+               "from calc import g\n\n\ndef test_g():\n    assert g() == 3\n")
+    assert agent.validate_together(str(repo), [a, c], baseline) is None
+    assert "test_ecart" in agent.validate_together(str(repo), [a, b], baseline)   # chacune bonne, ensemble non
+    assert "DEF-3" in agent.validate_together(str(repo), [b, c], baseline)        # mêmes lignes

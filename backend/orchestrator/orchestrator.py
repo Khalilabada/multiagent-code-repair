@@ -240,6 +240,7 @@ class RepairOrchestrator:
 
             # --- INGESTION (US01) ---
             self._emit(stage, f"Clonage et profilage de {repo_url}", 2)
+            self.loader.should_stop = lambda: self._cancelled   # une annulation interrompt aussi le clonage
             with self._timed(report, stage):
                 local_path, commit = self.loader.clone_repository(repo_url)
                 profile = self.profiler.build(repo_url=repo_url, local_path=local_path)
@@ -328,11 +329,15 @@ class RepairOrchestrator:
             stage = report.stage_reached = workflow.next_stage(stage)
             with self._timed(report, stage):
                 report.outcomes.extend(self._repair_all(defects, local_path, baseline, repo_url, stage))
+                self._check_together(report, local_path, baseline, stage)
 
             stage = report.stage_reached = workflow.next_stage(stage)   # REPORT
             return report
 
         except Exception as exc:  # K4.4 : défaillance bloquante -> rapport propre
+            if self._cancelled:   # clonage interrompu à la demande : annulation, pas panne
+                report.status, report.stage_reached = PipelineStatus.PARTIAL, stage
+                return report
             report.status = PipelineStatus.FAILED
             report.stage_reached = stage
             report.errors.append(f"{stage.value} : {type(exc).__name__}: {exc}")
@@ -347,6 +352,21 @@ class RepairOrchestrator:
             if local_path and self.loader is not None:
                 self._safe(report, "nettoyage clone", self.loader.cleanup, local_path)
             self._finalize(report, started)
+
+    def _check_together(self, report: PipelineReport, local_path: str, baseline, stage: PipelineStage) -> None:
+        """Chaque correction a été prouvée SEULE : on vérifie aussi qu'elles tiennent toutes ensemble."""
+        patches = [o.final_patch for o in report.outcomes if o.status == DefectStatus.FIXED and o.final_patch]
+        if len(patches) < 2 or self._time_left() <= 0 or not hasattr(self.validator, "validate_together"):
+            return
+        self._emit(stage, f"Vérification des {len(patches)} corrections appliquées ensemble", 96)
+        try:
+            problem = self.validator.validate_together(local_path, patches, baseline)
+        except Exception as exc:
+            problem = f"vérification impossible ({type(exc).__name__}: {exc})"
+        note = (f"Corrections appliquées ENSEMBLE : {problem}. Acceptez-les une par une." if problem else
+                f"Les {len(patches)} corrections prouvées ont aussi été testées ensemble : aucun conflit.")
+        report.diagnostics.append(note)
+        self._emit(stage, note, 97)
 
     def _triage(self, local_path: str, defects: list[DefectCandidate], stage: PipelineStage) -> list[DefectCandidate]:
         """Vérification « est-ce un vrai bug ? » : recoupement déterministe puis avis du LLM (aide : jamais bloquante)."""
@@ -446,7 +466,8 @@ class RepairOrchestrator:
                  if not is_test_file(f) and not (settings.EXCLUDE_EXAMPLES and is_example_file(f))
                  and (root / f).is_file() and (root / f).stat().st_size > 0]
         files.sort(key=lambda f: (-signals.get(f, 0), -(root / f).stat().st_size))
-        if self.max_llm_files:
+        skipped_files = max(0, len(files) - self.max_llm_files) if self.max_llm_files else 0
+        if skipped_files:
             files = files[: self.max_llm_files]
 
         # Un gros fichier est découpé (au lieu d'être tronqué) : aucun défaut au-delà du début n'est ignoré
@@ -523,6 +544,9 @@ class RepairOrchestrator:
                     llm.extend(found)
 
         self.detection_coverage = self._coverage_note(len(tasks), self._units_total, sources, self.localization_used)
+        if skipped_files:
+            self.detection_coverage += (f" Attention : {skipped_files} fichier(s) NON lus par l'IA "
+                                        f"(réglage MAX_LLM_FILES={self.max_llm_files} ; 0 = tous).")
         return self.defect_filter.filter_and_score(candidates=[], static_candidates=static, llm_candidates=llm)
 
     def _rag_rerank(self, ranked: list) -> list:
