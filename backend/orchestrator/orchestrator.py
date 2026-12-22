@@ -168,6 +168,8 @@ class RepairOrchestrator:
         self._cancelled = False
         self._memory_lock = threading.Lock()
         self._units_total = 0
+        self.localization_used = False
+        self.localization_embedder = None   # None = embeddings locaux de ChromaDB ; injectable (tests)
         self.detection_coverage = ""
         self._emit_lock = threading.Lock()
         self._last_progress = 0
@@ -480,7 +482,10 @@ class RepairOrchestrator:
             ranked += per_file
         ranked.sort(key=lambda x: x[0])
         self._units_total = len(ranked)
+        self.localization_used = False
         if settings.LLM_MAX_DETECT_CALLS > 0 and len(ranked) > settings.LLM_MAX_DETECT_CALLS:
+            if settings.DETECT_RAG_LOCALIZE:
+                ranked = self._rag_rerank(ranked)
             print(f"   Détection LLM : {settings.LLM_MAX_DETECT_CALLS} morceaux les plus risqués sur {len(ranked)}")
             ranked = ranked[: settings.LLM_MAX_DETECT_CALLS]
         tasks = [task for _, _, task in sorted(ranked, key=lambda x: x[1])]   # ordre du dépôt : résultats stables
@@ -517,17 +522,41 @@ class RepairOrchestrator:
                 for found in pool.map(detect_one, tasks):   # pool.map conserve l'ordre des tâches
                     llm.extend(found)
 
-        self.detection_coverage = self._coverage_note(len(tasks), self._units_total, sources)
+        self.detection_coverage = self._coverage_note(len(tasks), self._units_total, sources, self.localization_used)
         return self.defect_filter.filter_and_score(candidates=[], static_candidates=static, llm_candidates=llm)
 
+    def _rag_rerank(self, ranked: list) -> list:
+        """
+        RAG de localisation : budget insuffisant pour tout lire, on combine (par les RANGS, méthode de Borda)
+        le score de risque lexical et la similarité avec des motifs de bugs logiques. Les morceaux signalés
+        par le linter restent en tête. Échec (embeddings indisponibles) : ordre inchangé.
+        """
+        try:
+            from rag.localizer import similarity_scores
+            sem = similarity_scores([task[2] for _, _, task in ranked], embed=self.localization_embedder)
+        except Exception as exc:
+            print(f"⚠️ RAG de localisation indisponible ({type(exc).__name__}) : ordre par risque seul")
+            return ranked
+        def ranks(values: list[float]) -> list[int]:
+            # Rang « de compétition » : des valeurs égales partagent le même rang (sinon l'ordre du fichier départage)
+            return [sum(1 for w in values if w > v) for v in values]
+
+        risk = ranks([-item[0][1] for item in ranked])      # item[0] = (-nb signaux, -risque)
+        similarity = ranks(sem)
+        order = sorted(range(len(ranked)), key=lambda i: (ranked[i][0][0], risk[i] + similarity[i]))
+        self.localization_used = True
+        return [ranked[i] for i in order]
+
     @staticmethod
-    def _coverage_note(read: int, total: int, sources) -> str:
+    def _coverage_note(read: int, total: int, sources, localized: bool = False) -> str:
         """Une ligne honnête pour le rapport : combien de morceaux de code l'IA a lus, et QUI a répondu."""
         if not total:
             return ""
         note = f"Détection IA : {read} morceau(x) de code lu(s) sur {total}"
         if read < total:
-            note += f" (budget LLM_MAX_DETECT_CALLS atteint : les {total - read} moins risqués n'ont pas été lus)"
+            how = "risque + RAG de localisation" if localized else "risque"
+            note += (f" (budget LLM_MAX_DETECT_CALLS atteint : choix par {how}, "
+                     f"les {total - read} jugés les moins suspects n'ont pas été lus)")
         if sources:
             parts = ", ".join(f"{name} {n}" for name, n in sorted(sources.items(), key=lambda kv: -kv[1]))
             note += f". Réponses : {parts}"
@@ -580,6 +609,8 @@ class RepairOrchestrator:
         rejected: list[tuple[RepairPatch, str]] = []   # corrections refusées (revue ou tests) -> mémoire négative
         environment_ok = baseline is not None and not baseline.sandbox_error and not baseline.environment_broken
         feedback = self._with_hint(candidate, "")
+        if self.generator is not None and getattr(self.generator, "repo_root", "absent") is None:
+            self.generator.repo_root = local_path   # même dépôt pour tous les défauts : appels et tests existants
 
         try:
             source = (Path(local_path) / candidate.file_path).read_text(encoding="utf-8", errors="ignore")

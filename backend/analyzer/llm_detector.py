@@ -124,6 +124,12 @@ class LLMDetector:
                 "CONTEXTE DU FICHIER : le code ci-dessous n'est qu'UN MORCEAU du fichier. Ces noms sont déjà importés "
                 "ou définis AILLEURS dans le fichier ; ne les signale JAMAIS comme « non définis » ou « non importés » :\n"
                 f"{file_context}\n")
+        # Bloc RAG envoyé seulement s'il contient quelque chose (RAG désactivé en détection par défaut : ~60 jetons par appel)
+        rag_block = ""
+        if rag_context.strip():
+            rag_block = ("CONNAISSANCES DE RÉFÉRENCE (RAG) — documentation générale, PAS une preuve : ne signale JAMAIS un défaut "
+                         "parce qu'une fiche y ressemble ; il doit être visible dans le code ci-dessous :\n"
+                         f"{rag_context}\n\n")
         numbered = "\n".join(f"{i:>4} | {line}" for i, line in enumerate(code.splitlines(), start=1))
 
         return f"""Tu es un expert mondial en ingénierie logicielle et détection de défauts (APR).
@@ -132,11 +138,7 @@ Analyse le code suivant pour identifier les anomalies logiques, de sécurité ou
 FICHIER : {file_path}
 LANGAGE : {language}
 
-CONNAISSANCES DE RÉFÉRENCE (RAG) — documentation générale, PAS une preuve : ne signale JAMAIS un défaut parce qu'une fiche y
-ressemble ; il doit être visible dans le code ci-dessous :
-{rag_context}
-
-{signals_summary}
+{rag_block}{signals_summary}
 
 {context_block}CODE SOURCE (chaque ligne est préfixée de son numéro et de " | ", qui ne font PAS partie du code) :
 ```

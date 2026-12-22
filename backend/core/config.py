@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     OLLAMA_MODEL_LIGHT: str = "qwen2.5-coder:7b"
     OLLAMA_EMBED_MODEL: str = "nomic-embed-text"
     OLLAMA_NUM_CTX    : int = 8192   # fenetre de contexte demandee (0 = defaut du modele, souvent 32k : gourmand en RAM/VRAM)
+    OLLAMA_KEEP_ALIVE : str = "30m"  # garde le modele en memoire entre deux appels (un rechargement coute 11 a 15 s)
 
     # LLM Cloud (OpenRouter)
     OPENROUTER_API_KEY : str = ""
@@ -100,12 +101,16 @@ class Settings(BaseSettings):
     REPAIR_WORKERS: int = 3              # défauts réparés simultanément (1 = séquentiel ; chaque validation a sa copie isolée)
     LLM_MAX_CHUNKS_PER_FILE: int = 0   # plafond par fichier, les plus risqués d'abord (0 = aucun : seul le budget global compte)
     LLM_DETECT_UNIT_CHARS: int = 3000  # Python : morceaux alignés sur les fonctions (un bug ne se dilue pas dans 6 000 car.)
-    LLM_MAX_DETECT_CALLS: int = 40     # appels (quota gratuit Groq ~200 000 jetons/jour : plusieurs analyses par jour) de détection pour tout le dépôt, aux morceaux les plus risqués (0 = illimité)
+    LLM_MAX_DETECT_CALLS: int = 120    # appels de détection par dépôt, aux morceaux les plus risqués (0 = illimité). Mesuré sur 4 vrais bugs (~100 morceaux par dépôt) : 40 appels -> bug lu 1/4, 60 -> 2/4, 80 -> 3/4 ; à 40 le benchmark réel tombait à 0/4
     # Détection : modèles essayés en PREMIER (mesuré sur 4 vrais bugs montrés fonction par fonction : gpt-oss-120b 4/4,
     # gemini flash-lite 2/4, qwen 27B 0 à 1/4). Le routeur adaptatif favorisait le plus rapide, qui répondait « rien ».
     OLLAMA_DETECT_MODEL: str = "qwen2.5-coder:7b"   # secours local de la détection (vide = OLLAMA_MODEL_LIGHT)
+    DETECT_RAG_LOCALIZE: bool = False  # RAG de localisation : mesuré sans effet (bug lu 1/4, 2/4, 3/4 avec ou sans) et 2 à 3 fois plus lent : désactivé
     DETECT_CACHE: bool = True          # réutilise la réponse du LLM pour un morceau de code identique (relances, benchmark)
     DETECT_CACHE_DAYS: int = 14        # durée de vie d'une réponse en cache
+    REPAIR_INTENT_CONTEXT: bool = True  # le réparateur voit docstring, fonction entière, appels et tests existants
+    DETECT_MAX_WAIT: float = 30       # s : un modèle préféré limité par minute est attendu (au-delà : quota du jour, on passe)
+    DETECT_WAIT_ROUNDS: int = 3        # nombre d'attentes successives par appel de détection
     DETECT_PREFERRED_MODELS: str = "gpt-oss-120b,gemini-3.5-flash-lite"
     TRIAGE_ENABLED          : bool = True   # vérification « vrai bug ? » par le LLM avant de choisir les défauts à réparer
     MYPY_ENABLED            : bool = True   # passe de typage mypy en plus de Ruff (bugs None, noms inconnus)

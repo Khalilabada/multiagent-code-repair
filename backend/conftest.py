@@ -55,3 +55,14 @@ def _no_detection_cache(monkeypatch):
     except Exception:
         pass
     yield
+
+
+@pytest.fixture(autouse=True)
+def _no_rag_localization(monkeypatch):
+    """Le RAG de localisation charge un modèle d'embeddings : désactivé par défaut, injecté dans ses propres tests."""
+    try:
+        from core.config import settings
+        monkeypatch.setattr(settings, "DETECT_RAG_LOCALIZE", False)
+    except Exception:
+        pass
+    yield
