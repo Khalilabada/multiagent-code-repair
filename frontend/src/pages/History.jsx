@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { errorMessage, listJobs } from '../api.js'
 import Icon from '../components/Icons.jsx'
+import { repoName } from '../status.js'
 
 const STATE = {
   completed: { label: 'Terminée', cls: 'bg-emerald-50 text-emerald-800 ring-1 ring-inset ring-emerald-200' },
@@ -13,7 +14,6 @@ const STATE = {
   cancelled: { label: 'Annulée', cls: 'bg-slate-100 text-slate-700 ring-1 ring-inset ring-slate-200' },
 }
 
-const repoName = (url) => (url || '').replace(/^https?:\/\/[^/]+\//, '').replace(/\.git$/, '')
 const when = (ts) => (ts ? new Date(ts * 1000).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' }) : '')
 function duration(j) {
   if (!j.started_at || !j.finished_at) return ''
@@ -40,7 +40,7 @@ export default function History() {
     <div className="space-y-6">
       <div>
         <p className="eyebrow">Traçabilité</p>
-        <h1 className="mt-1 text-2xl font-semibold tracking-tight">Historique des analyses</h1>
+        <h1 className="mt-1 page-title">Historique des analyses</h1>
         <p className="mt-1 text-sm text-slate-600">
           Chaque analyse conserve son rapport, ses décisions et ses correctifs, même après un redémarrage du serveur.
         </p>
@@ -55,7 +55,7 @@ export default function History() {
       {jobs && jobs.length === 0 && (
         <div className="card p-8 text-center text-sm text-slate-500">
           Aucune analyse pour le moment.{' '}
-          <Link to="/" className="font-medium text-brand-700 underline">
+          <Link to="/analyser" className="font-medium text-brand-700 underline">
             Lancer la première
           </Link>
         </div>

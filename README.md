@@ -125,6 +125,8 @@ Endpoints principaux :
 | GET | `/events/{job_id}` | Progression en direct (Server-Sent Events) |
 | GET | `/results/{job_id}` | Rapport final structuré (défauts, patchs, validation) |
 | GET | `/results/{job_id}/report.json` ou `report.md` | Rapport téléchargeable |
+| GET | `/memory`, `/memory/search?q=` | Contenu du RAG et essai de la recherche |
+| GET | `/benchmarks` | Mesures enregistrées (CdC §15) |
 
 Une seule analyse tourne à la fois (`API_MAX_CONCURRENT_JOBS`) ; les suivantes sont mises en file d'attente. Si le port 8000
 est déjà pris, lancer l'API sur un autre port et démarrer le front avec `VITE_API_TARGET=http://127.0.0.1:<port>`.
@@ -144,9 +146,23 @@ npm run dev
 Accès à l'application Web :
 * **Interface Web :** [http://localhost:5173](http://localhost:5173)
 
-Le front appelle `/api/*`, que Vite redirige vers FastAPI. Écrans : saisie de l'URL, suivi en direct des agents, tableau de
-bord des défauts (diff coloré avant/après, logs de tests, décision de validation) et export du rapport (JSON, Markdown, PDF via
-l'impression du navigateur). Vérification : `npm run lint` puis `npm run build`.
+Le front appelle `/api/*`, que Vite redirige vers FastAPI.
+
+| Page | Contenu |
+|---|---|
+| `/` | Accueil : sculpture 3D du dépôt (three.js) pilotée par le défilement |
+| `/tableau-de-bord` | Bilan de toutes les analyses, analyses en cours |
+| `/analyser` | Lancement d'une analyse |
+| `/jobs/:id` | Suivi en direct, puis défauts, diffs, tests, décisions et export (JSON, Markdown, PDF) |
+| `/history` | Historique |
+| `/memoire` | RAG : fiches, corrections prouvées, corrections refusées, essai de la recherche |
+| `/evaluation` | Mesures du benchmark |
+| `/ci` | Workflow GitHub Actions |
+
+**Évaluer :** `python -m benchmark.run_benchmark --rag none|static|full` (ajouter `--real` pour les vrais bugs). La mémoire
+dynamique du benchmark est vide au départ et séparée de celle de l'application.
+
+Vérification : `npm run lint` puis `npm run build`.
 
 ---
 

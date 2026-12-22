@@ -1,69 +1,89 @@
-import { BrowserRouter, Link, NavLink, Route, Routes } from 'react-router-dom'
+import { lazy, Suspense } from 'react'
+import { BrowserRouter, Link, NavLink, Outlet, Route, Routes } from 'react-router-dom'
 import Icon, { LogoMark } from './components/Icons.jsx'
-import CiPage from './pages/CiPage.jsx'
-import History from './pages/History.jsx'
-import Home from './pages/Home.jsx'
-import Job from './pages/Job.jsx'
+import Landing from './pages/Landing.jsx'
+
+const Overview = lazy(() => import('./pages/Overview.jsx'))
+const Analyse = lazy(() => import('./pages/Analyse.jsx'))
+const Job = lazy(() => import('./pages/Job.jsx'))
+const History = lazy(() => import('./pages/History.jsx'))
+const Memory = lazy(() => import('./pages/Memory.jsx'))
+const Evaluation = lazy(() => import('./pages/Evaluation.jsx'))
+const CiPage = lazy(() => import('./pages/CiPage.jsx'))
 
 const NAV = [
-  { to: '/', label: 'Nouvelle analyse', icon: 'search', end: true },
+  { to: '/tableau-de-bord', label: 'Tableau de bord', icon: 'grid' },
+  { to: '/analyser', label: 'Nouvelle analyse', icon: 'search' },
   { to: '/history', label: 'Historique', icon: 'history' },
+  { to: '/memoire', label: 'Mémoire RAG', icon: 'memory' },
+  { to: '/evaluation', label: 'Évaluation', icon: 'gauge' },
   { to: '/ci', label: 'Intégration CI', icon: 'workflow' },
 ]
+
+/** Espace de travail : navigation à gauche (en haut sur mobile), page à droite. */
+function Workspace() {
+  return (
+    <div className="lg:grid lg:min-h-screen lg:grid-cols-[15rem_1fr]">
+      <a href="#contenu" className="skip-link">Aller au contenu</a>
+      <aside className="no-print border-b border-slate-200 bg-slate-50 lg:sticky lg:top-0 lg:h-screen lg:border-b-0 lg:border-r">
+        <Link to="/" className="flex items-center gap-3 px-5 pb-2 pt-4 lg:pb-6 lg:pt-6">
+          <LogoMark />
+          <span className="text-sm font-semibold leading-tight text-slate-900">Multiagent Code Repair</span>
+        </Link>
+        <nav aria-label="Navigation principale" className="flex gap-1 overflow-x-auto px-3 pb-3 lg:flex-col">
+          {NAV.map((n) => (
+            <NavLink
+              key={n.to}
+              to={n.to}
+              className={({ isActive }) =>
+                `flex shrink-0 items-center gap-2.5 rounded-md px-3 py-2 text-sm font-medium transition ${
+                  isActive ? 'bg-ink-900 text-white' : 'text-slate-600 hover:bg-slate-200/70 hover:text-slate-900'
+                }`
+              }
+            >
+              <Icon name={n.icon} size={17} />
+              {n.label}
+            </NavLink>
+          ))}
+        </nav>
+      </aside>
+      <div className="min-w-0">
+        <main id="contenu" className="mx-auto max-w-6xl px-4 py-8 sm:px-8 lg:py-10">
+          <Suspense fallback={<p className="text-sm text-slate-500">Chargement...</p>}>
+            <Outlet />
+          </Suspense>
+        </main>
+      </div>
+    </div>
+  )
+}
 
 export default function App() {
   return (
     <BrowserRouter>
-      <header className="no-print bg-ink-900 text-white">
-        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-4">
-          <Link to="/" className="flex items-center gap-3">
-            <LogoMark />
-            <span className="leading-tight">
-              <span className="block text-sm font-semibold tracking-tight">Multiagent Code Repair</span>
-              <span className="block text-[11px] text-slate-400">Détection, correction et preuve par les tests</span>
-            </span>
-          </Link>
-          <nav className="flex items-center gap-1" aria-label="Navigation principale">
-            {NAV.map((n) => (
-              <NavLink
-                key={n.to}
-                to={n.to}
-                end={n.end}
-                className={({ isActive }) =>
-                  `flex items-center gap-2 rounded-md px-3 py-1.5 text-sm transition ${
-                    isActive ? 'bg-ink-700 text-white' : 'text-slate-300 hover:bg-ink-800 hover:text-white'
-                  }`
-                }
-              >
-                <Icon name={n.icon} size={16} />
-                <span className="hidden sm:inline">{n.label}</span>
-              </NavLink>
-            ))}
-          </nav>
-        </div>
-      </header>
-      <main className="mx-auto max-w-6xl px-4 py-8">
-        <Routes>
-          <Route path="/" element={<Home />} />
+      <Routes>
+        <Route path="/" element={<Landing />} />
+        <Route element={<Workspace />}>
+          <Route path="/tableau-de-bord" element={<Overview />} />
+          <Route path="/analyser" element={<Analyse />} />
           <Route path="/jobs/:jobId" element={<Job />} />
           <Route path="/history" element={<History />} />
+          <Route path="/memoire" element={<Memory />} />
+          <Route path="/evaluation" element={<Evaluation />} />
           <Route path="/ci" element={<CiPage />} />
           <Route
             path="*"
             element={
-              <p className="text-slate-600">
-                Page introuvable.{' '}
-                <Link className="font-medium text-brand-700 underline" to="/">
+              <div>
+                <h1 className="page-title">Page introuvable</h1>
+                <Link className="mt-3 inline-block font-medium text-brand-700 underline" to="/">
                   Retour à l'accueil
                 </Link>
-              </p>
+              </div>
             }
           />
-        </Routes>
-      </main>
-      <footer className="no-print mx-auto max-w-6xl px-4 pb-8 text-xs text-slate-500">
-        Projet de fin d'études, Azza Jaziri et Khalil Ben Abada. Le dépôt analysé n'est jamais modifié.
-      </footer>
+        </Route>
+      </Routes>
     </BrowserRouter>
   )
 }

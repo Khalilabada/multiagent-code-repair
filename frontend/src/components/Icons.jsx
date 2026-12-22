@@ -97,6 +97,16 @@ const PATHS = {
     </>
   ),
   arrow: <path d="M5 12h14M13 6l6 6-6 6" />,
+  home: <path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4.5v-6h-5v6H5a1 1 0 0 1-1-1v-8z" />,
+  grid: <path d="M4 4h7v7H4zM13 4h7v4h-7zM13 11h7v9h-7zM4 14h7v6H4z" />,
+  memory: (
+    <>
+      <ellipse cx="12" cy="6" rx="7.5" ry="3" />
+      <path d="M4.5 6v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6" />
+      <path d="M4.5 12v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-6" />
+    </>
+  ),
+  gauge: <path d="M4 19V11M9.3 19V5M14.7 19v-5M20 19V8" />,
   diff: (
     <>
       <path d="M8 4v10a3 3 0 0 0 3 3h5" />
@@ -114,16 +124,17 @@ export default function Icon({ name, size = 20, className = '' }) {
   )
 }
 
-/** Marque du produit : un noeud central relié à trois agents (architecture multi-agent). */
+/** Marque : des lignes de code, dont une dépasse. */
 export function LogoMark({ size = 28 }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 32 32" fill="none" aria-hidden="true">
-      <rect width="32" height="32" rx="7" fill="#2554e0" />
-      <circle cx="16" cy="16" r="3.2" fill="#fff" />
-      <circle cx="8" cy="9" r="2" fill="#bdd1ff" />
-      <circle cx="24" cy="9" r="2" fill="#bdd1ff" />
-      <circle cx="16" cy="25" r="2" fill="#bdd1ff" />
-      <path d="M9.5 10.3l4.6 3.8M22.5 10.3l-4.6 3.8M16 19.2V23" stroke="#fff" strokeWidth="1.4" strokeLinecap="round" />
+    <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
+      <rect width="32" height="32" rx="7" fill="#141c19" />
+      <g fill="#ebeeec">
+        <rect x="6" y="7" width="13" height="3.4" rx="1.2" />
+        <rect x="6" y="12.2" width="9" height="3.4" rx="1.2" />
+        <rect x="6" y="22.6" width="11" height="3.4" rx="1.2" />
+      </g>
+      <rect x="14" y="17.4" width="13" height="3.4" rx="1.2" fill="#e2401b" />
     </svg>
   )
 }

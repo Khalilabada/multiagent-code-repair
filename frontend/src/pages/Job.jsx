@@ -4,6 +4,11 @@ import { cancelJob, errorMessage, eventsUrl, getCandidates, getResults, getStatu
 import Dashboard from '../components/Dashboard.jsx'
 import ProgressTracker from '../components/ProgressTracker.jsx'
 import ReviewPanel from '../components/ReviewPanel.jsx'
+import Sculpture from '../components/Sculpture.jsx'
+import { repoName } from '../status.js'
+
+// Étape réelle du pipeline -> étape montrée par la sculpture
+const PHASE = { INGESTION: 0, DETECTION: 1, BASELINE: 1, REPAIR: 2, REPORT: 3, DONE: 3 }
 
 /** Suivi en direct d'une analyse (SSE), puis affichage du tableau de bord des résultats. */
 /** key={jobId} : l'état est réinitialisé par remontage quand on change d'analyse. */
@@ -114,12 +119,12 @@ function Job({ jobId }) {
       <div className="no-print flex items-center justify-between">
         <div>
           <p className="eyebrow">Analyse <span className="font-mono normal-case tracking-normal">{jobId}</span></p>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight">
-            {status?.repo_url ? status.repo_url.replace(/^https?:\/\/[^/]+\//, '').replace(/\.git$/, '') : 'Analyse en cours'}
+          <h1 className="mt-1 page-title">
+            {repoName(status?.repo_url) || 'Analyse en cours'}
           </h1>
           {status?.repo_url && <p className="font-mono text-xs text-slate-500">{status.repo_url}</p>}
         </div>
-        <Link to="/" className="btn">
+        <Link to="/analyser" className="btn">
           Nouvelle analyse
         </Link>
       </div>
@@ -151,6 +156,12 @@ function Job({ jobId }) {
           timeoutSeconds={review.timeout_seconds}
           onDone={() => setReview(null)}
         />
+      )}
+
+      {!report && !finished && (
+        <div className="no-print h-64 overflow-hidden rounded-xl border border-slate-200 bg-slate-200/60 sm:h-80">
+          <Sculpture phase={PHASE[status?.stage] ?? 0} frame={[0, 0, 0.72]} />
+        </div>
       )}
 
       {!report && (
