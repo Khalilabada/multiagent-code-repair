@@ -202,7 +202,7 @@ class JobManager:
 
     # ---- persistance : résultats et décisions survivent à un redémarrage ------------
     def save(self, job: Job) -> None:
-        if self.store_dir is None or not job.done:
+        if self.store_dir is None:
             return
         try:
             self.store_dir.mkdir(parents=True, exist_ok=True)
@@ -224,8 +224,12 @@ class JobManager:
         for f in sorted(self.store_dir.glob("*.json")):
             try:
                 d = json.loads(f.read_text(encoding="utf-8"))
+                status = JobStatus(d["status"])
+                if status not in (JobStatus.COMPLETED, JobStatus.FAILED, JobStatus.CANCELLED):
+                    # Sauvegardée en cours (démarrage) puis serveur arrêté : elle ne reprendra pas, on le dit
+                    status, d["error"] = JobStatus.FAILED, "Interrompue par un redémarrage du serveur"
                 job = Job(id=d["id"], repo_url=d["repo_url"], options=d.get("options", {}),
-                          status=JobStatus(d["status"]), stage=d.get("stage", "DONE"),
+                          status=status, stage=d.get("stage", "DONE"),
                           progress=d.get("progress", 100), message=d.get("message", ""),
                           error=d.get("error"), decisions=d.get("decisions", {}),
                           created_at=d.get("created_at", 0.0), started_at=d.get("started_at"),
@@ -260,6 +264,7 @@ class JobManager:
         job.status = JobStatus.RUNNING
         job.started_at = time.time()
         job.add_event("STARTING", "Analyse démarrée", 0)
+        self.save(job)   # visible dans l'historique même si le serveur s'arrête (uvicorn --reload)
         try:
             options = dict(job.options)
             if options.pop("review", False):   # human-in-the-loop : pause après la détection

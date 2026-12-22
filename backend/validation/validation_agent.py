@@ -110,6 +110,7 @@ class ValidationAgent:
                                 install_ok=False, sandbox_error=str(e),
                                 sandbox_image=self.runner.image, python_info=python_info)
 
+        self._purge_deps_cache()
         iso = self.patcher.create_isolated_workspace(repo_path)
         # Cache : mêmes fichiers de dépendances + même image = mêmes paquets. On évite ainsi de
         # réinstaller (plusieurs minutes) à chaque analyse d'un dépôt déjà vu.
@@ -118,6 +119,7 @@ class ValidationAgent:
         deps_dir = str(cache_dir) if cache_dir is not None else make_temp_dir("deps_", self.workspace_dir)
         try:
             if cached:
+                (cache_dir / ".ok").touch()   # date de dernière utilisation : lue par _purge_deps_cache
                 from validation.sandbox_runner import InstallResult
                 install = InstallResult(success=True, deps_dir=deps_dir,
                                         message="Dépendances réutilisées depuis le cache.")
@@ -144,6 +146,15 @@ class ValidationAgent:
             )
         finally:
             self.patcher.cleanup(iso)
+
+    def _purge_deps_cache(self, days: int = 30) -> None:
+        """Supprime les dépendances en cache inutilisées depuis `days` jours (sinon le dossier grossit sans fin)."""
+        limit = time.time() - days * 86400
+        for d in (Path(self.workspace_dir).resolve() / ".deps_cache").glob("*"):
+            ok = d / ".ok"
+            # dossier modifié récemment = installation peut-être en cours (sans .ok) : on n'y touche pas
+            if d.is_dir() and d.stat().st_mtime < limit and (not ok.is_file() or ok.stat().st_mtime < limit):
+                remove_dir(str(d))
 
     @staticmethod
     def _repo_has_tests(path: str) -> bool:

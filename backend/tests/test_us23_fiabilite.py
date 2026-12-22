@@ -176,3 +176,60 @@ def test_pause_de_quota_partagee_entre_agents(monkeypatch):
     for c in r2.cloud:
         monkeypatch.setattr(c, "chat", lambda *a, **k: pytest.fail("quota en pause : aucun appel attendu"))
     assert r2._try_cloud([{"role": "user", "content": "x"}], 0.1) is None
+
+
+# ---------------- Ingestion ----------------
+
+def test_depot_non_python_refuse_en_v1(tmp_path):
+    from analyzer.preflight_checker import PreflightChecker
+    from core.schemas import PreflightStatus
+    (tmp_path / "package.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "index.js").write_text("module.exports = 1\n", encoding="utf-8")
+    rep = PreflightChecker().check(str(tmp_path))
+    assert rep.status == PreflightStatus.REJECTED and "Python" in rep.message
+
+
+# ---------------- Robustesse ----------------
+
+def test_analyse_interrompue_marquee_echouee(tmp_path):
+    from api.jobs import JobManager, JobStatus
+    (tmp_path / "ab12.json").write_text(json.dumps(
+        {"id": "ab12", "repo_url": "https://github.com/o/r", "status": "running"}), encoding="utf-8")
+    job = JobManager(store_dir=str(tmp_path)).get("ab12")
+    assert job.status == JobStatus.FAILED and "redémarrage" in job.error
+
+
+def test_analyse_en_cours_sauvegardee_des_le_demarrage(tmp_path):
+    import threading
+    from api.jobs import JobManager
+    started, release = threading.Event(), threading.Event()
+
+    class Slow:
+        def run(self, url):
+            started.set()
+            release.wait(5)
+            raise RuntimeError("fin")
+
+    mgr = JobManager(factory=lambda **kw: Slow(), store_dir=str(tmp_path))
+    job = mgr.submit("https://github.com/o/r")
+    assert started.wait(5)
+    saved = json.loads((tmp_path / f"{job.id}.json").read_text(encoding="utf-8"))
+    release.set()
+    mgr.shutdown()
+    assert saved["status"] == "running"
+
+
+def test_cache_des_dependances_purge_les_vieux_dossiers(tmp_path):
+    import os
+    from validation.sandbox_runner import SandboxRunner
+    from validation.validation_agent import ValidationAgent
+    cache = tmp_path / ".deps_cache"
+    old, recent = cache / "old", cache / "recent"
+    for d in (old, recent):
+        d.mkdir(parents=True)
+        (d / ".ok").write_text("ok", encoding="utf-8")
+    past = time.time() - 40 * 86400
+    for p in (old / ".ok", old):
+        os.utime(p, (past, past))
+    ValidationAgent(runner=SandboxRunner(mode="local"), workspace_dir=str(tmp_path))._purge_deps_cache()
+    assert not old.exists() and recent.exists()
