@@ -278,10 +278,12 @@ def create_app(manager: JobManager | None = None) -> FastAPI:
                   "level": evidence_level(o)["level"], "explanation": o.final_patch.explanation} for o in accepted]
         try:
             gh = (app.state.github_factory or GitHubPR)(settings.GITHUB_TOKEN)
+            commit = getattr(job.report, "commit_hash", "") or None
+            commit = None if commit == "unknown_commit" else commit
             return gh.create_pull_request(
                 job.repo_url, [o.final_patch for o in accepted],
                 title=req.title or f"Corrections automatiques ({len(accepted)}) - analyse {job_id}",
-                body=build_body(job_id, items), base=req.base_branch)
+                body=build_body(job_id, items), base=req.base_branch, commit_sha=commit)
         except GitHubError as e:
             raise HTTPException(status_code=502, detail=str(e)) from e
 

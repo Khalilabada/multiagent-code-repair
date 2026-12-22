@@ -102,3 +102,63 @@ def test_cle_api_protege_aussi_la_lecture(monkeypatch):
     assert client.get("/jobs").status_code == 401                 # rapports et code des dépôts : protégés
     assert client.get("/results/inconnu/report.md").status_code == 401
     assert client.get("/jobs", headers={"X-API-Key": "k"}).status_code == 200
+
+
+# ---------------- Pull Request ----------------
+
+class _Resp:
+    def __init__(self, code, data=None):
+        self.status_code, self._data = code, data or {}
+
+    def json(self):
+        return self._data
+
+
+def _patch(**kw):
+    base = dict(patch_id="P1", defect_id="DEF-001", file_path="m.py", search_block="a = 1",
+                replace_block="a = 2", explanation="x")
+    base.update(kw)
+    return RepairPatch(**base)
+
+
+def test_pr_echouee_supprime_sa_branche():
+    from api.github_pr import GitHubError, GitHubPR
+
+    class Session:
+        calls = []
+
+        def request(self, method, url, **kw):
+            Session.calls.append(method)
+            if method == "GET" and "/contents/" in url:
+                return _Resp(404, {"message": "Not Found"})
+            return _Resp(204 if method == "DELETE" else 201)
+
+    with pytest.raises(GitHubError):
+        GitHubPR("t", session=Session()).create_pull_request(
+            "https://github.com/o/r", [_patch()], "T", "B", base="main", commit_sha="abc")
+    assert "DELETE" in Session.calls                               # pas de branche orpheline
+
+
+def test_pr_part_du_commit_analyse_et_contient_les_tests():
+    import base64
+    from api.github_pr import GitHubPR
+
+    class Session:
+        calls = []
+
+        def request(self, method, url, json=None, **kw):
+            Session.calls.append((method, url.replace("https://api.github.com", ""), json))
+            if method == "GET" and "/contents/m.py" in url:
+                return _Resp(200, {"content": base64.b64encode(b"a = 1\n").decode(), "sha": "fsha"})
+            if method == "POST" and url.endswith("/pulls"):
+                return _Resp(201, {"html_url": "u", "number": 1})
+            return _Resp(201)
+
+    GitHubPR("t", session=Session()).create_pull_request(
+        "https://github.com/o/r", [_patch(repro_test_code="def test_a():\n    assert True\n",
+                                          repro_test_file="tests/test_repro_m.py")],
+        "T", "B", base="main", commit_sha="c0ffee")
+    ref = next(c for c in Session.calls if c[1].endswith("/git/refs"))
+    assert ref[2]["sha"] == "c0ffee"                               # branche depuis le commit analysé
+    assert not any("/git/ref/heads/" in c[1] for c in Session.calls)
+    assert any(c[0] == "PUT" and c[1].endswith("tests/test_repro_m_def_001.py") for c in Session.calls)
