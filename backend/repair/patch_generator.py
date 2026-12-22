@@ -24,7 +24,7 @@ from core.schemas import (
 )
 from core.config import settings
 from llm.llm_router import LLMRouter
-from repair import patch_guards
+from repair import intent_context, patch_guards
 from rag.dynamic_memory import DynamicRepairMemory
 from rag.retriever import StaticRAGRetriever
 
@@ -54,6 +54,7 @@ class PatchGenerator:
     ):
         self.retriever = retriever or StaticRAGRetriever()
         self.router = router or LLMRouter(task="patch")
+        self.repo_root: str | None = None   # fixé par l'orchestrateur : sert à trouver appels et tests existants
         # RAG dynamique (US07) : désactivable pour l'étude d'ablation (F1.4)
         enabled = settings.DYNAMIC_RAG_ENABLED if use_dynamic_rag is None else use_dynamic_rag
         self.memory: DynamicRepairMemory | None = None
@@ -114,6 +115,7 @@ class PatchGenerator:
         )
 
         # 3. Appel LLM via routeur centralisé (Cloud -> Ollama)
+        intent = self._intent(candidate, source_code, (win_start, win_end))
         prompt = self._build_repair_prompt(
             candidate=candidate,
             analysis=analysis,
@@ -124,6 +126,7 @@ class PatchGenerator:
             experience_context=experience_context,
             feedback=feedback,
             fixed_test=fixed_test,
+            intent=intent,
         )
         parsed = self._deterministic_fix(candidate, source_code)
         if parsed is not None:
@@ -237,6 +240,7 @@ class PatchGenerator:
         symbols = patch_guards.real_symbols(source_code, candidate.line_start)
         symbols_section = (f"\nNOMS RÉELS DU MODULE (utilise exactement ceux-ci, n'en invente aucun) :\n{symbols}\n"
                            if symbols else "")
+        symbols_section += self._intent(candidate, source_code, (win_start, win_end))
         prompt = f"""Tu es un expert en tests pytest. Écris UN test qui met en évidence le défaut ci-dessous.
 Le test doit ÉCHOUER sur le code actuel (le défaut est réel) et passerait une fois le défaut corrigé.
 
@@ -306,6 +310,7 @@ Réponds UNIQUEMENT avec ce JSON valide :
         experience_context: str = "",
         feedback: str = "",
         fixed_test: str | None = None,
+        intent: str = "",
     ) -> str:
         if fixed_test is None:
             test_rule = f'3. "repro_test_code" : {self._repro_test_rule(candidate)}'
@@ -340,15 +345,17 @@ DÉFAUT :
 
 CONNAISSANCES RAG :
 {rag_context}
-{experience_section}{feedback_section}
+{experience_section}{feedback_section}{intent}
 EXTRAIT DU FICHIER (lignes {win_start} à {win_end}) :
 ```
 {excerpt}
 ```
 
 RÈGLES STRICTES :
-1. "search_block" doit correspondre EXACTEMENT (caractère pour caractère, indentation incluse) à un bloc présent dans l'extrait ci-dessus.
-2. "replace_block" doit corriger uniquement le bug sans modifier le reste du fichier.
+1. "search_block" doit correspondre EXACTEMENT (caractère pour caractère, indentation incluse) à un bloc présent dans
+   l'EXTRAIT DU FICHIER (jamais dans le contexte d'intention, dont les lignes sont numérotées).
+2. "replace_block" doit corriger uniquement le bug sans modifier le reste du fichier, et rendre le code conforme
+   au contrat et aux usages du CONTEXTE D'INTENTION s'il est fourni (ne pas changer la signature ni le sens attendu).
 {test_rule}
 
 Réponds UNIQUEMENT avec ce JSON valide :
@@ -495,6 +502,17 @@ Réponds UNIQUEMENT avec ce JSON valide :
         except (TypeError, ValueError):
             conf = float(default)
         return min(1.0, max(0.0, conf))
+
+    def _intent(self, candidate: DefectCandidate, source_code: str, window: tuple[int, int]) -> str:
+        """Contexte d'intention (docstring, fonction entière, appels, tests) ; vide si non Python ou indisponible."""
+        if not getattr(settings, "REPAIR_INTENT_CONTEXT", True) or (candidate.language or "").lower() != "python":
+            return ""
+        try:
+            return intent_context.build(source_code, candidate.line_start, getattr(self, "repo_root", None),
+                                        candidate.file_path, window)
+        except Exception as exc:  # noqa: BLE001 - jamais bloquant
+            print(f"⚠️ Contexte d'intention indisponible : {exc}")
+            return ""
 
     def _extract_window(
         self, code: str, line_start: int, line_end: int, radius: int = 20
