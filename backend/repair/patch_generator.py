@@ -214,7 +214,7 @@ class PatchGenerator:
             strategy        = strategy,
             confidence      = self._safe_confidence(parsed.get("confidence"), analysis.confidence),
             repro_test_code = repro_code,
-            repro_test_file = str(parsed.get("repro_test_file") or repro_file),
+            repro_test_file = repro_file,   # jamais le chemin du LLM : il pourrait écraser un vrai fichier de test
             model_used      = actual_model,
             is_syntax_valid = is_valid,
             add_imports     = add_imports,

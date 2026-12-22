@@ -257,6 +257,7 @@ class ValidationAgent:
     ) -> ValidationResult:
         start = time.time()
         base_run = baseline.test_run
+        scope = "full"   # étendue de la vérification des régressions, lue par result() au moment de l'appel
 
         def result(verdict: ValidationVerdict, reason: str, *,
                    repro_before: bool = False, repro_after: bool = False,
@@ -284,6 +285,7 @@ class ValidationAgent:
                 sandbox_image=self.runner.image if self.runner.mode == "docker" else "",
                 reason=reason,
                 error_output=(trace or None) and trace[-TRACE_CHARS:],
+                regression_scope=scope,
             )
 
         # --- Garde-fous préalables ---
@@ -316,6 +318,7 @@ class ValidationAgent:
 
             # --- Suite trop longue : validation ciblée (tests liés au module modifié) ---
             scoped = base_run.timed_out or base_run.duration_seconds > settings.SCOPED_SUITE_THRESHOLD
+            scope = "scoped" if scoped else "full"
             scoped_targets: list[str] = self._related_tests(iso, patch.file_path) if scoped else []
             scoped_before = TestRunResult(mode=self.runner.mode)
             if scoped and scoped_targets:
@@ -432,6 +435,14 @@ class ValidationAgent:
                               "Le test de reproduction passait déjà AVANT le patch : "
                               "il ne reproduit pas le bug, la correction n'est pas prouvée.",
                               repro_before=True, repro_after=True, after=after, flaky=flaky)
+
+            if scoped and not scoped_targets:
+                # Aucune régression n'a pu être cherchée : la correction n'est pas PROUVÉE (CdC §1), revue humaine
+                scope = "none"
+                return result(ValidationVerdict.AUDIT_ONLY,
+                              "Test de reproduction ROUGE -> VERT, mais aucune régression n'a pu être vérifiée "
+                              "(suite trop longue, aucun test lié au module) : revue humaine." + flaky_note,
+                              repro_before=False, repro_after=True, after=after, flaky=flaky)
 
             return result(ValidationVerdict.ACCEPTED,
                           "Test de reproduction ROUGE -> VERT et aucune régression." + flaky_note,

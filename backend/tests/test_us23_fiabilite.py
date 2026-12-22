@@ -62,3 +62,29 @@ def test_tri_voit_la_docstring_de_la_fonction(tmp_path):
 def test_tri_utilise_les_modeles_de_detection():
     from llm.llm_router import TASK_COMPLEXITY
     assert TASK_COMPLEXITY["triage"] == "complex"               # jamais le modèle local d'abord en politique frugale
+
+
+# ---------------- Preuve et validation ----------------
+
+def test_preuve_sans_verification_des_regressions_pas_acceptee(tmp_path):
+    from validation.sandbox_runner import SandboxRunner
+    from validation.validation_agent import TestBaseline, ValidationAgent
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "calc.py").write_text("def f():\n    return 1\n", encoding="utf-8")
+    patch = RepairPatch(patch_id="P1", defect_id="DEF-001", file_path="calc.py",
+                        search_block="    return 1\n", replace_block="    return 2\n", explanation="x",
+                        repro_test_code="from calc import f\n\n\ndef test_f():\n    assert f() == 2\n",
+                        repro_test_file="tests/test_repro_calc.py", is_syntax_valid=True)
+    # suite d'origine « trop longue » (999 s) et aucun test lié au module : aucune régression vérifiable
+    baseline = TestBaseline(test_run=TestRunResult(passed=1, passed_tests=["t::a"], duration_seconds=999,
+                                                   exit_code=0, mode="local"))
+    agent = ValidationAgent(runner=SandboxRunner(mode="local"), workspace_dir=str(tmp_path / "ws"))
+    v = agent.validate(str(repo), patch, baseline)
+    assert v.repro_test_after and not v.repro_test_before            # le patch corrige bien le test rouge...
+    assert v.verdict == ValidationVerdict.AUDIT_ONLY and v.regression_scope == "none"   # ... mais n'est pas « prouvé »
+
+    from orchestrator.evidence import evidence_level
+    from types import SimpleNamespace
+    assert evidence_level(SimpleNamespace(final_patch=patch, validation=v))["level"] == "L2"
+

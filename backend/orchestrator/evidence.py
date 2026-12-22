@@ -26,11 +26,16 @@ def evidence_level(outcome) -> dict:
         return {"level": None, "label": "Aucun patch proposé"}
     if not patch.is_syntax_valid:
         return {"level": None, "label": "Syntaxe invalide"}
-    if val is not None and val.verdict == ValidationVerdict.ACCEPTED:
-        partial = "NON vérifiées" in (val.reason or "") or "trop longue" in (val.reason or "")
-        level = "L2" if partial else "L3"
-        return {"level": level, "label": LABELS[level]}
     if val is not None and val.verdict in (ValidationVerdict.REJECTED, ValidationVerdict.REGRESSION):
         return {"level": None, "label": "Patch refusé par la validation"}
+    red_green = (val is not None and val.repro_test_after and not val.repro_test_before
+                 and (val.verdict == ValidationVerdict.ACCEPTED
+                      or (val.verdict == ValidationVerdict.AUDIT_ONLY and val.regression_scope == "none")))
+    if red_green:
+        # « trop longue » : rapports sauvegardés avant l'ajout de regression_scope
+        full = (val.verdict == ValidationVerdict.ACCEPTED and val.regression_scope == "full"
+                and "trop longue" not in (val.reason or ""))
+        level = "L3" if full else "L2"
+        return {"level": level, "label": LABELS[level]}
     level = "L1" if not patch.static_issues else "L0"
     return {"level": level, "label": LABELS[level]}

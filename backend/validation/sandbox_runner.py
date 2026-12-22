@@ -154,7 +154,8 @@ class SandboxRunner:
         cmd = [
             "docker", "run", "--rm", "--name", name,
             "--memory", "2g", "--cpus", settings.SANDBOX_CPUS, "--pids-limit", "512",
-            "--security-opt", "no-new-privileges",
+            "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+            *self._host_user(),
             "--mount", f"type=bind,source={ws},target=/sandbox",
             "--mount", f"type=bind,source={deps},target=/deps",
             "-e", "PIP_DISABLE_PIP_VERSION_CHECK=1",
@@ -311,6 +312,7 @@ class SandboxRunner:
             "--memory", settings.SANDBOX_MEMORY, "--cpus", settings.SANDBOX_CPUS,
             "--pids-limit", "256",
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+            *self._host_user(),
             "--mount", f"type=bind,source={ws},target=/sandbox",
         ]
         if deps_dir:
@@ -352,6 +354,12 @@ class SandboxRunner:
         except subprocess.TimeoutExpired as e:
             out = e.stdout if isinstance(e.stdout, str) else ""
             return -1, out + f"\n[TIMEOUT] Suite interrompue après {limit}s.", True
+
+    @staticmethod
+    def _host_user() -> list[str]:
+        """Linux : le conteneur écrit avec l'utilisateur de l'hôte, sinon le dossier monté (rapport JUnit,
+        dépendances) peut être interdit en écriture. Windows / macOS (Docker Desktop) : rien à faire."""
+        return ["--user", f"{os.getuid()}:{os.getgid()}"] if hasattr(os, "getuid") and sys.platform.startswith("linux") else []
 
     @staticmethod
     def _kill(container_name: str) -> None:
