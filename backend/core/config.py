@@ -72,7 +72,7 @@ class Settings(BaseSettings):
 
     # Sandbox & Tests (US06)
     NO_TESTS_INSTALL_TIMEOUT: int = 120  # plafond d'installation quand le dépôt n'a aucun test (s)
-    INSTALL_TIMEOUT      : int = 300   # installation des dépendances du dépôt (s)
+    INSTALL_TIMEOUT      : int = 900   # installation des dépendances du dépôt (s) ; mesuré : 33 Mo = 10 min à 56 Ko/s
     TEST_TIMEOUT         : int = 30    # timeout strict PAR test (pytest-timeout)
     SUITE_TIMEOUT        : int = 600   # timeout global d'une exécution pytest (s)
     SCOPED_SUITE_THRESHOLD: int = 120  # au-delà (baseline), validation ciblée sur les tests liés au module

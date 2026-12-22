@@ -142,7 +142,7 @@ class ValidationAgent:
                 install_message=install.message,
                 sandbox_image=self.runner.image,
                 python_info=python_info,
-                deps_shared=cache_dir is not None and install.success,
+                deps_shared=cache_dir is not None,   # même incomplet : les téléchargements serviront au prochain essai
             )
         finally:
             self.patcher.cleanup(iso)
@@ -422,12 +422,13 @@ class ValidationAgent:
 
             if not has_repro:
                 reason = ("Aucun test de reproduction fourni : la correction ne peut pas être prouvée"
-                          + (", mais aucune régression détectée." if baseline.has_tests
+                          + (", et les régressions non plus (aucun test d'origine ne passe)." if baseline.environment_broken
+                             else ", mais aucune régression détectée." if baseline.has_tests
                              else " et le dépôt n'a pas de tests (mode audit)."))
                 return result(ValidationVerdict.AUDIT_ONLY, reason + flaky_note, after=after, flaky=flaky)
 
             if not repro_after:
-                if repro_invalid:
+                if repro_invalid and not baseline.environment_broken:   # sinon la cause est l'environnement, pas le test
                     return result(ValidationVerdict.AUDIT_ONLY,
                                   "Le test de reproduction généré est invalide (erreur d'import ou de "
                                   "syntaxe à la collecte) : correction non prouvée, aucune régression détectée.",

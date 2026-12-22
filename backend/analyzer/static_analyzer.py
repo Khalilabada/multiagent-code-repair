@@ -215,8 +215,8 @@ class StaticAnalyzer:
         out: list[DefectCandidate] = []
         for raw in res.stdout.splitlines():
             m = self._MYPY_LINE.match(raw.strip())
-            if not m or m.group("code") not in self.MYPY_CODES:
-                continue
+            if not m or m.group("code") not in self.MYPY_CODES or "unknown type" in m.group("msg"):
+                continue   # « unknown type » : mypy n'a pas su déduire un type, ce n'est pas un bug
             file_abs = Path(m.group("file"))
             if not file_abs.is_absolute():
                 file_abs = path / file_abs

@@ -72,6 +72,42 @@ def crosscheck_undefined_names(candidates: list[DefectCandidate],
     return out
 
 
+def crosscheck_class_members(repo_path: str, candidates: list[DefectCandidate]) -> list[DefectCandidate]:
+    """« self.px n'est pas défini » alors que px est une méthode de la classe, hors du morceau lu par l'IA : bruit.
+    Seuls les méthodes et attributs de classe comptent (toujours définis) ; un self.x affecté plus tard reste un doute."""
+    import ast
+    out = []
+    for c in candidates:
+        text = f"{c.description} {c.evidence}"
+        names = set(re.findall(r"\bself\.(\w+)", text))
+        source = getattr(c.detection_source, "value", c.detection_source)
+        if source == "llm" and names and re.search(r"AttributeError|défini|undefined|not defined", text, re.IGNORECASE):
+            try:
+                tree = ast.parse((Path(repo_path) / c.file_path).read_text(encoding="utf-8", errors="ignore"))
+            except (OSError, SyntaxError, ValueError):
+                tree = ast.Module([], [])
+            members = {m for n in ast.walk(tree)
+                       if isinstance(n, ast.ClassDef) and n.lineno <= c.line_start <= (n.end_lineno or n.lineno)
+                       for m in _members(n)}
+            if names <= members:
+                c = c.model_copy(update={"triage_verdict": NOISE, "triage_reason":
+                                         f"{', '.join(sorted(names))} : bien défini dans la classe, hors du morceau lu par l'IA."})
+        out.append(c)
+    return out
+
+
+def _members(cls) -> list[str]:
+    """Méthodes et attributs déclarés dans le corps d'une classe."""
+    import ast
+    out = []
+    for n in cls.body:
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            out.append(n.name)
+        elif isinstance(n, (ast.Assign, ast.AnnAssign)):
+            out += [t.id for t in (n.targets if isinstance(n, ast.Assign) else [n.target]) if isinstance(t, ast.Name)]
+    return out
+
+
 def file_context(code: str, limit: int = 1500) -> str:
     """Imports et noms définis au niveau module (via ast), pour éclairer l'IA qui ne lit qu'un morceau du fichier."""
     import ast
@@ -79,7 +115,7 @@ def file_context(code: str, limit: int = 1500) -> str:
         tree = ast.parse(code)
     except (SyntaxError, ValueError):
         return ""
-    imported, defined = [], []
+    imported, defined, members = [], [], []
     for node in tree.body:
         if isinstance(node, ast.Import):
             imported += [(a.asname or a.name).split(".")[0] for a in node.names]
@@ -87,6 +123,8 @@ def file_context(code: str, limit: int = 1500) -> str:
             imported += [a.asname or a.name for a in node.names]
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             defined.append(node.name)
+            if isinstance(node, ast.ClassDef):
+                members.append(f"Membres de la classe {node.name} : {', '.join(_members(node))}\n")
         elif isinstance(node, ast.Assign):
             defined += [t.id for t in node.targets if isinstance(t, ast.Name)]
         elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
@@ -96,7 +134,7 @@ def file_context(code: str, limit: int = 1500) -> str:
         text += "Importés : " + ", ".join(dict.fromkeys(imported)) + "\n"
     if defined:
         text += "Définis au niveau du module : " + ", ".join(dict.fromkeys(defined)) + "\n"
-    return text[:limit]
+    return (text + "".join(members))[:limit]
 
 
 TRIAGE_PROMPT = """Tu es un relecteur de code Python senior. Pour chaque défaut CANDIDAT ci-dessous, décide s'il s'agit
@@ -134,7 +172,8 @@ class DefectTriager:
     # ------------------------------------------------------------------
     def triage(self, repo_path: str, candidates: list[DefectCandidate]) -> list[DefectCandidate]:
         """Retourne la même liste (même ordre) avec triage_verdict / triage_reason renseignés quand le LLM a tranché."""
-        chosen = [c for c in candidates if triage_class(c) != "hygiene"]
+        # Un recoupement déterministe a déjà conclu au bruit : l'avis de l'IA l'écrasait
+        chosen = [c for c in candidates if triage_class(c) != "hygiene" and c.triage_verdict != NOISE]
         # Les bugs « de sens » trouvés par l'IA passent avant les avertissements de sécurité du linter (S603...) :
         # ce sont eux qui contiennent les vrais bugs, ils ne doivent pas être écartés par le plafond.
         chosen.sort(key=lambda c: triage_class(c) == "audit")

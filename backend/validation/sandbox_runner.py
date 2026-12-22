@@ -155,7 +155,11 @@ class SandboxRunner:
                                  message="Mode local : dépendances supposées présentes dans l'environnement.")
 
         self.ensure_ready()
-        script = " ; ".join(steps) + " ; exit $FAIL"
+        # Cache pip dans /deps : un seul paquet non compilable faisait tout retélécharger 4 fois, et une installation
+        # interrompue repartait de zéro. Propre à CE dépôt : un dépôt ne peut pas piéger les paquets d'un autre.
+        prepare = ("find /deps -mindepth 1 -maxdepth 1 ! -name .pip-cache -exec rm -rf {} + ; "
+                   "unset PIP_NO_CACHE_DIR ; export PIP_CACHE_DIR=/deps/.pip-cache")
+        script = f"{prepare} ; " + " ; ".join(steps) + " ; [ $FAIL -ne 0 ] || rm -rf /deps/.pip-cache ; exit $FAIL"
         name = f"mcr-install-{uuid.uuid4().hex[:8]}"
         cmd = [
             "docker", "run", "--rm", "--name", name,
@@ -179,7 +183,8 @@ class SandboxRunner:
             self._kill(name)
             return InstallResult(
                 success=False, deps_dir=str(deps),
-                message=f"Installation interrompue après {install_timeout}s (INSTALL_TIMEOUT).",
+                message=(f"Installation interrompue après {install_timeout}s (INSTALL_TIMEOUT) : connexion lente ou "
+                         "dépendances volumineuses. Les paquets déjà téléchargés sont gardés : relancez l'analyse"),
             )
         ok = res.returncode == 0
         return InstallResult(

@@ -373,6 +373,9 @@ class RepairOrchestrator:
         if defects and self._static_ok:
             from analyzer.defect_triage import crosscheck_undefined_names
             defects = crosscheck_undefined_names(defects, self._static_rules)
+        if defects:
+            from analyzer.defect_triage import crosscheck_class_members
+            defects = crosscheck_class_members(local_path, defects)
         if self.triager is None or not defects or self._time_left() <= 0:
             return defects
         self._emit(stage, "Vérification des défauts : vrai bug ou bruit ?", 18)

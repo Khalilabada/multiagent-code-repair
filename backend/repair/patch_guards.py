@@ -93,12 +93,17 @@ def insert_imports(code: str, imports: list[str]) -> str:
 
 def resolve_missing_imports(original: str, patched: str) -> tuple[list[str], list[str]]:
     """Retourne (imports à ajouter, noms indéfinis non résolubles).
-    Seuls les modules de la bibliothèque standard sont ajoutés automatiquement."""
+    Seuls les modules et noms courants de la bibliothèque standard sont ajoutés automatiquement."""
     stdlib = getattr(sys, "stdlib_module_names", frozenset())
     add, unresolved = [], []
     for name in new_undefined_names(original, patched):
-        (add if name in stdlib else unresolved).append(name)
-    return [f"import {n}" for n in add], unresolved
+        if name in stdlib and name not in STDLIB_SYMBOLS:
+            add.append(f"import {name}")
+        elif name in STDLIB_SYMBOLS:      # Any, Path, defaultdict...
+            add.append(f"from {STDLIB_SYMBOLS[name]} import {name}")
+        else:
+            unresolved.append(name)
+    return add, unresolved
 
 
 # Noms courants de la bibliothèque standard : s'ils sont utilisés sans être définis ni importés (F821),

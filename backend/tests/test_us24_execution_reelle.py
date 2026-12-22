@@ -173,3 +173,56 @@ def test_chemins_en_slash_et_diff_applicable(tmp_path):
     _git(tmp_path, "init", "-q")
     (tmp_path / "c.diff").write_text(diff, encoding="utf-8", newline="\n")
     _git(tmp_path, "apply", "--check", "c.diff")          # lève une erreur si git refuse le diff
+
+
+# ---------------- Rapport Jarvis (dépôt réel) : faux bugs et installation ----------------
+
+def _llm(line, text):
+    from core.schemas import DefectCandidate, DefectType, DetectionSource
+    return DefectCandidate(id=f"D{line}", file_path="g.py", line_start=line, line_end=line, code_snippet="x",
+                           defect_type=DefectType.RUNTIME_ERROR, linter_rule="LLM_DETECT", description=text,
+                           evidence="AttributeError", confidence=0.95, detection_source=DetectionSource.LLM)
+
+
+def test_methode_de_classe_jamais_dite_non_definie_meme_si_l_ia_insiste(tmp_path):
+    from types import SimpleNamespace
+    from analyzer.defect_triage import DefectTriager, crosscheck_class_members, file_context
+    code = "class G:\n    def __init__(self):\n        s = self.px\n        t = self.zz\n\n    def px(self, p):\n        return p\n"
+    _write(tmp_path, {"g.py": code})
+    found = crosscheck_class_members(str(tmp_path), [_llm(3, "self.px n'est ni défini"), _llm(4, "self.zz non défini")])
+    assert [c.triage_verdict for c in found] == ["NOISE", None]
+    says_real = SimpleNamespace(chat=lambda prompt: (
+        '{"verdicts": [{"id": "D3", "verdict": "REAL"}, {"id": "D4", "verdict": "REAL"}]}', "m"))
+    assert [c.triage_verdict for c in DefectTriager(router=says_real).triage(str(tmp_path), found)] == ["NOISE", "REAL"]
+    assert "px" in file_context(code)
+
+
+def test_type_inconnu_de_mypy_n_est_pas_un_bug(tmp_path):
+    from analyzer.static_analyzer import StaticAnalyzer
+    _write(tmp_path, {"m.py": "import ast, operator\nOPS = {ast.Add: operator.add, ast.USub: operator.neg}\n\n\n"
+                              "def f(node):\n    return OPS[type(node.op)](1, 2)\n"})
+    assert StaticAnalyzer()._analyze_python_mypy(tmp_path.resolve()) == []
+
+
+def test_nom_courant_de_typing_importe_automatiquement():
+    from repair.patch_guards import resolve_missing_imports
+    assert resolve_missing_imports("X = {}\n", "X: Any = json.loads(zut)\n") == (
+        ["from typing import Any", "import json"], ["zut"])
+
+
+def test_installation_garde_les_telechargements(tmp_path, monkeypatch):
+    from validation import sandbox_runner
+    _write(tmp_path, {"requirements.txt": "x\n"})
+    seen = {}
+
+    def fake_run(cmd, **kw):
+        seen["script"] = cmd[-1]
+        raise subprocess.TimeoutExpired(cmd, 1)
+
+    runner = sandbox_runner.SandboxRunner(mode="docker")
+    monkeypatch.setattr(runner, "ensure_ready", lambda: None)
+    monkeypatch.setattr(runner, "_kill", lambda name: None)
+    monkeypatch.setattr(sandbox_runner.subprocess, "run", fake_run)
+    result = runner.prepare_dependencies(str(tmp_path), str(tmp_path / "deps"))
+    assert not result.success and "relancez" in result.message
+    assert "PIP_CACHE_DIR=/deps/.pip-cache" in seen["script"] and "! -name .pip-cache" in seen["script"]
