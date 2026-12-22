@@ -257,7 +257,8 @@ def _detect_router(monkeypatch, replies):
 
     def fake_sleep(s):
         slept.append(s)
-        r.cloud[0].until = 0.0   # le temps « passe »
+        r.cloud[0].until = 0.0   # le temps « passe » : la pause du connecteur...
+        LLMRouter._UNTIL.clear()  # ... et la pause partagée entre agents expirent
 
     r._sleep = fake_sleep
     return r, calls, slept

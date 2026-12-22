@@ -46,6 +46,7 @@ def _reset_router_stats():
     try:
         from llm.llm_router import LLMRouter
         LLMRouter._STATS.clear()
+        LLMRouter._UNTIL.clear()
     except Exception:
         pass
     yield

@@ -45,6 +45,8 @@ class LLMRouter:
     # Mesures partagées par tous les routeurs du processus (detecteur, analyse, patch, tri) :
     # (url, modele) -> {"n": appels, "fails": echecs, "ema": latence moyenne lissee des appels reussis}
     _STATS: dict = {}
+    # Pause après un 429, partagée par compte : un quota épuisé vu par un agent (détection) l'est pour tous (tri, patch...)
+    _UNTIL: dict = {}
     _NEUTRAL_LATENCY = 8.0      # a priori pour un fournisseur encore peu mesure (s)
     _MIN_SAMPLES = 2
 
@@ -198,6 +200,8 @@ class LLMRouter:
         return ordered
 
     def _try_cloud(self, messages: list, temperature: float, only: str = ""):
+        for c in self.cloud:
+            c.until = max(c.until, LLMRouter._UNTIL.get(self._key(c), 0.0))
         conns = self._ordered_cloud()
         if only == "preferred":
             conns = [c for c in conns if self._is_preferred(c)]
@@ -217,6 +221,7 @@ class LLMRouter:
             wait = getattr(res, "retry_after", None)
             pause = max(1.0, float(wait)) if isinstance(wait, (int, float)) else self.cooldown
             conn.until = time.monotonic() + pause
+            LLMRouter._UNTIL[self._key(conn)] = conn.until
         if conns and not only:
             print("   Cloud indisponible.")
         return None

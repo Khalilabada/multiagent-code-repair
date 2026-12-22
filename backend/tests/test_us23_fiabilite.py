@@ -162,3 +162,17 @@ def test_pr_part_du_commit_analyse_et_contient_les_tests():
     assert ref[2]["sha"] == "c0ffee"                               # branche depuis le commit analysé
     assert not any("/git/ref/heads/" in c[1] for c in Session.calls)
     assert any(c[0] == "PUT" and c[1].endswith("tests/test_repro_m_def_001.py") for c in Session.calls)
+
+
+# ---------------- IA frugale ----------------
+
+def test_pause_de_quota_partagee_entre_agents(monkeypatch):
+    from llm.llm_router import LLMRouter
+    monkeypatch.setattr(settings, "GROQ_API_KEY", "k")
+    r1, r2 = LLMRouter(task="analysis"), LLMRouter(task="patch")
+    assert r1.cloud and r2.cloud and r1.cloud[0] is not r2.cloud[0]       # connecteurs distincts par agent
+    for c in r1.cloud:                                                     # un agent a vu un 429 partout
+        LLMRouter._UNTIL[LLMRouter._key(c)] = time.monotonic() + 100
+    for c in r2.cloud:
+        monkeypatch.setattr(c, "chat", lambda *a, **k: pytest.fail("quota en pause : aucun appel attendu"))
+    assert r2._try_cloud([{"role": "user", "content": "x"}], 0.1) is None

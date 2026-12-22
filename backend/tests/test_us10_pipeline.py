@@ -227,6 +227,7 @@ def test_t21_model_router():
     r = router("patch", "local_only", [c], local=loc)
     r.chat("q")
     check(c.n == 0 and loc.n == 1, "local_only : le cloud n'est jamais appele")
+    LLMRouter._UNTIL.clear()   # scénario indépendant : la panne simulée plus haut a mis « cl » en pause (pause partagée)
     c = Fake("cloud", "cl", ["x"])
     loc = Fake("local", "loc", ["y"])
     router("patch", "cloud_only", [c], local=loc).chat("q")
@@ -241,6 +242,7 @@ def test_t21_model_router():
     check(r.chat("q")[0] == "b1" and r.chat("q")[0] == "b2" and a.n == 1,
           "fournisseur epuise mis en pause : non rappele a la requete suivante")
 
+    LLMRouter._UNTIL.clear()   # scénario indépendant : « A » a été mis en pause juste au-dessus (pause partagée)
     r = router("patch", "quality", [Fake("cloud", "A", ["ok"])])
     r.chat("q")
     calls = r.tracker.calls
