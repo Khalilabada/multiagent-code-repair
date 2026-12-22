@@ -24,6 +24,23 @@ import pytest  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
+def _no_real_network(monkeypatch):
+    """Aucun vrai appel LLM pendant les tests (sauf RUN_LIVE_TESTS=1) : avec les clés de backend/.env, un test
+    oublié appelait Groq/Gemini/Ollama, consommait le quota du jour et pouvait attendre plusieurs minutes.
+    Même situation qu'en CI, où aucune clé n'existe. Le client de test FastAPI a son propre transport : non touché."""
+    if os.getenv("RUN_LIVE_TESTS") == "1":
+        yield
+        return
+    import httpx
+
+    def refuse(self, request):
+        raise httpx.ConnectError(f"réseau coupé pendant les tests : {request.url.host}", request=request)
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", refuse)
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _reset_router_stats():
     """Les mesures de latence du routeur sont partagées par le processus : chaque test repart de zéro."""
     try:
