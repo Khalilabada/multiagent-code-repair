@@ -139,7 +139,8 @@ def test_situation_forcee_reconnue():
                  "from schedule import _weekday_index\ndef test_a():\n    assert _weekday_index('Monday') == 0",
                  "import schedule\ndef test_a():\n    assert schedule._weekday_index('Monday') == 0"):
         assert forced_situation(code)
-    for code in (TEST[0], "pas du python (", "", "def test_a(m):\n    m.get.return_value = 3\n    assert f(m)",
+    for code in (TEST[0], "pas du python (", "", "def test_a(m):\n    m.get.return_value.status_code = 200\n    assert f(m)",
+                 "import sys\ndef test_a():\n    sys.modules['tkinter'].colorchooser = 1\n    assert f()",
                  "class Fake:\n    pass\ndef test_a():\n    x = Fake()\n    x.size = 0\n    assert f(x)",
                  "class TestA:\n    def setup_method(self):\n        self.x = 1"):
         assert forced_situation(code) == ""
@@ -164,3 +165,26 @@ def test_test_force_une_seconde_chance_puis_protection_non_memorisee():
         o = build(generator=gen, validator=TddValidator(statuses))[0].run("x").outcomes[0]
         assert o.status == DefectStatus.AUDIT_ONLY and "Protection" in o.reason and o.experience_id is None
         assert gen.fixed == [forced[0]] and gen.test_calls == 2 and evidence_level(o)["level"] == "L1"
+
+
+def test_test_force_refuse_pas_de_second_essai():
+    forced = (TEST[0].replace("    assert", "    obj.price = None\n    assert"), TEST[1])
+    val = TddValidator(["RED"])
+    val.verdicts = [ValidationVerdict.REGRESSION]
+    gen = TddGenerator([forced])
+    o = build(generator=gen, validator=val)[0].run("x").outcomes[0]
+    assert o.status == DefectStatus.FAILED and len(o.attempts) == 1 and "Défaut douteux" in o.reason and "REGRESSION" in o.reason
+
+
+def test_erreur_deplacee_dans_le_test_accuse_le_test():
+    """Cas réel (schedule 49eb12a2, DEF-006) : idle_seconds est une propriété, le test l'appelait avec « () »."""
+    from types import SimpleNamespace
+
+    from orchestrator.workflow import test_at_fault as at_fault
+    red = "schedule/__init__.py:206: TypeError\n1 failed"
+
+    def after(text):
+        return at_fault(red, SimpleNamespace(verdict=ValidationVerdict.REJECTED, error_output=text))
+    assert after("tests/test_repro___init__.py:14: TypeError\n1 failed")
+    assert not after("schedule/__init__.py:210: TypeError\n1 failed")              # le patch est en cause
+    assert not after("tests/test_repro___init__.py:14: AssertionError\n1 failed")

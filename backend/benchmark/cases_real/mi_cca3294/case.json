@@ -1,0 +1,13 @@
+{
+  "id": "mi_cca3294",
+  "file": "more_itertools/more.py",
+  "bug_line": 286,
+  "description": "fix last() when __reversed__ is None",
+  "source_commit": "cca32949f12d473fd823e37a5530c30d2faa1332",
+  "origin": "git history (avant/après correctif)",
+  "reference_fix": {
+    "search_block": "        if hasattr(iterable, '__reversed__'):",
+    "replace_block": "        if getattr(iterable, '__reversed__', None):"
+  },
+  "expected_type": "RUNTIME_ERROR"
+}

@@ -125,7 +125,10 @@ def test_panne_de_la_verification_ne_bloque_pas_le_pipeline():
             raise RuntimeError("LLM indisponible")
 
     orch, _ = build(n_defects=2, triager=T())
-    assert len(orch.run("x").outcomes) == 2
+    report = orch.run("x")
+    assert len(report.outcomes) == 2
+    from orchestrator.report import render_markdown
+    assert "2 défaut(s) sur 2 sans avis" in render_markdown(report)   # cas réel : Internet coupé, le rapport n'en disait rien
 
 
 def test_selection_humaine_expose_classe_et_verdict():
@@ -147,14 +150,14 @@ def test_plainte_nom_non_defini_sans_f821_ruff_est_du_bruit():
     c = cand(1).model_copy(update={"description": "La fonction 'format_filename' est appelée sans être définie ni importée"})
     c = c.model_copy(update={"description": "La fonction 'format_filename' n'est pas définie dans ce module"})
     other = cand(2)   # autre type de plainte : intacte
-    out = crosscheck_undefined_names([c, other], {"m.py": set()})
+    out = crosscheck_undefined_names("", [c, other], {"m.py": set()})
     assert out[0].triage_verdict == NOISE and "Ruff" in out[0].triage_reason
     assert out[1].triage_verdict is None
     # Ruff confirme le nom indéfini -> on ne touche pas
-    assert crosscheck_undefined_names([c], {"m.py": {"F821"}})[0].triage_verdict is None
+    assert crosscheck_undefined_names("", [c], {"m.py": {"F821"}})[0].triage_verdict is None
     # un signal venu du linter n'est jamais déclassé
     lint = c.model_copy(update={"detection_source": "linter"})
-    assert crosscheck_undefined_names([lint], {"m.py": set()})[0].triage_verdict is None
+    assert crosscheck_undefined_names("", [lint], {"m.py": set()})[0].triage_verdict is None
 
 
 def test_contexte_de_fichier_liste_imports_et_definitions():
@@ -300,9 +303,11 @@ def test_semgrep_regles_locales(tmp_path):
     (tmp_path / "m.py").write_text(
         "import re\n\ndef g(d, xs, s):\n    a = d.get('k').strip()\n    m = re.match('a', s).group(0)\n"
         "    avg = sum(xs) / len(xs)\n    assert (a, 'msg')\n    return avg, m\n", encoding="utf-8")
-    rules = {c.linter_rule for c in sa._analyze_python_semgrep(tmp_path)}
-    assert {"SEMGREP:dict-get-deref", "SEMGREP:re-match-deref", "SEMGREP:mean-without-empty-check",
-            "SEMGREP:assert-on-tuple"} <= rules
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(3) as pool:   # ensemble : un fichier de réglages partagé vidait les résultats sans rien dire
+        for found in pool.map(sa._analyze_python_semgrep, [tmp_path] * 3):
+            assert {"SEMGREP:dict-get-deref", "SEMGREP:re-match-deref", "SEMGREP:mean-without-empty-check",
+                    "SEMGREP:assert-on-tuple"} <= {c.linter_rule for c in found}
 
 
 def test_semgrep_desactivable(tmp_path, monkeypatch):
@@ -637,3 +642,18 @@ def test_clone_prive_jeton_hors_ligne_de_commande_et_masque(monkeypatch, tmp_pat
         assert "ghp_secret" not in str(exc) and "CLONE_WITH_TOKEN" in str(exc)
     assert not any("ghp_secret" in part for part in seen["cmd"])
     assert seen["env"]["GIT_CONFIG_KEY_0"] == "http.https://github.com/.extraheader"
+
+
+def test_propriete_signalee_sans_parentheses_est_du_bruit(tmp_path):
+    """Cas réel (schedule 49eb12a2, DEF-010) : should_run est une @property."""
+    from types import SimpleNamespace
+
+    from analyzer.defect_triage import crosscheck_properties
+    code = ("class Job:\n    @property\n    def should_run(self):\n        return True\n\n    def ready(self):\n        return True\n\n"
+            "def f(jobs):\n    return [j for j in jobs if j.{}]\n")
+    for name, verdict in (("should_run", "NOISE"), ("ready", None)):   # vraie méthode : le doute reste
+        (tmp_path / "m.py").write_text(code.format(name), encoding="utf-8")
+        c = DefectCandidate(id="D", file_path="m.py", line_start=10, line_end=10, code_snippet=f"if j.{name}", evidence="x",
+                            defect_type="LOGIC_ERROR", description=f"Missing parentheses on {name}", confidence=0.9,
+                            detection_source="llm")
+        assert crosscheck_properties(str(tmp_path), [c])[0].triage_verdict == verdict

@@ -21,11 +21,14 @@ TASK_COMPLEXITY = {
     "analysis": "simple",      # cause racine / taxonomie : sortie courte et structuree
     "detection": "complex",    # lecture d'un fichier entier
     "strong_detection": "complex",   # relecture par les seuls modèles forts (DETECT_STRONG_MODELS)
+    "strong_triage": "complex",      # tri par le seul modèle fort mesuré comme juge (TRIAGE_STRONG_MODELS)
     "triage": "complex",       # « vrai bug ? » : même juge que la détection (un modèle faible annulerait ses bugs)
     "patch": "complex",        # generation de correctif + test de reproduction
     "review": "simple",
     "complex": "complex",
 }
+# Tâches réservées aux modèles forts, et réglage qui les nomme
+STRONG_TASKS = {"strong_detection": "DETECT_STRONG_MODELS", "strong_triage": "TRIAGE_STRONG_MODELS"}
 POLICIES = ("quality", "frugal", "local_only", "cloud_only")
 
 # Fournisseurs gratuits preconfigures (API compatibles OpenAI) :
@@ -109,14 +112,16 @@ class LLMRouter:
                 # Quota séparé par modèle : le 2e modèle Groq sait corriger, mais détecte mal (0 à 1 bug sur 4)
                 if task in ("analysis", "patch") and "api.groq.com" in base and settings.GROQ_MODEL2:
                     self._add_cloud(f"{n}/{settings.GROQ_MODEL2}", f"{base}/chat/completions", key, settings.GROQ_MODEL2)
-        if task == "strong_detection":
+        if task in STRONG_TASKS:
             google = [c for c in self.cloud if "generativelanguage.googleapis.com" in c.url]
+            openrouter = [c for c in self.cloud if "openrouter.ai" in c.url]
             self.cloud = []
-            for model in (m.strip() for m in settings.DETECT_STRONG_MODELS.split(",") if m.strip()):
-                for c in google:
+            for model in (m.strip() for m in getattr(settings, STRONG_TASKS[task]).split(",") if m.strip()):
+                for c in openrouter if "/" in model else google:   # « éditeur/modèle » : nom OpenRouter
                     self._add_cloud(model, c.url, c.api_key, model)
             for c in self.cloud:
-                c.timeout = 90.0
+                c.timeout, c.max_attempts = 60.0, 1   # lecture en plus : jamais trois attentes de suite pour le même appel
+        self.deadline = float("inf")   # horodatage monotone après lequel plus aucun appel cloud ne part
         self.cooldown = getattr(settings, "CLOUD_COOLDOWN", 60)
         self.use_cloud = bool(self.cloud) and self.policy != "local_only"
         self.cloud_model = self.cloud[0].model if self.cloud else ""
@@ -146,7 +151,7 @@ class LLMRouter:
             return [] if self.policy == "local_only" else ["cloud_preferred", "cloud_others"]
         if self.policy == "local_only":
             return ["local"]
-        if self.task == "strong_detection":
+        if self.task in STRONG_TASKS:
             return ["cloud_preferred"]   # pas de repli : la lecture rapide couvre déjà tout
         if self.policy == "cloud_only":
             return ["cloud"]
@@ -162,7 +167,7 @@ class LLMRouter:
         return [w.strip().lower() for w in getattr(settings, "DETECT_PREFERRED_MODELS", "").split(",") if w.strip()]
 
     def _is_preferred(self, conn) -> bool:
-        if getattr(self, "task", "") == "strong_detection":
+        if getattr(self, "task", "") in STRONG_TASKS:
             return True
         model = (getattr(conn, "model", "") or "").lower()
         return any(w in model for w in self._preferred_names())
@@ -265,6 +270,8 @@ class LLMRouter:
         elif only == "others":
             conns = [c for c in conns if not self._is_preferred(c)]
         for conn in conns:
+            if self.should_stop() or time.monotonic() > getattr(self, "deadline", float("inf")):
+                return None
             if time.monotonic() < conn.until:
                 continue  # fournisseur recemment epuise : on ne perd pas de temps dessus
             # Un autre fournisseur est disponible : sur quota (429) ou timeout, on bascule sans réessayer ici

@@ -290,9 +290,18 @@ cd ..\frontend ; npm run build          # vérifie que le frontend compile
 
 ### Utiliser les skills depuis un agent (MCP)
 
-Les 6 skills de `backend/skills/` (préflight, analyse statique, recherche RAG, cause racine, patch isolé, tests en sandbox)
+Les 7 skills de `backend/skills/` (préflight, analyse statique, recherche RAG, cause racine, patch isolé, tests en sandbox,
+preuve complète d'une correction)
 sont exposées comme outils MCP. Ouvrir un client MCP à la racine du projet : il lit `.mcp.json` et demande d'autoriser
 `code-repair-skills`. Le pipeline web appelle les mêmes composants directement, sans passer par les skills.
+
+**Sans quota d'API** : l'agent (ex. Claude Code) lit le code et écrit le test et le patch ; `prove_fix` répond « prouvé » ou
+« refusé » avec les règles du pipeline, sans aucun appel LLM. Seul `root_cause_analysis` consomme le quota de `backend/.env`.
+Dans Claude Code : `/chercher-bugs C:/projets/mon_depot paquet/module.py lignes 1 à 150`.
+Mesure du 23/12/2026 : 5 vrais bugs qui n'ont pas servi à écrire la consigne, un seul essai, réponses cachées, morceau de code fautif
+indiqué. Bugs attendus prouvés et confirmés par le test des auteurs : Opus 2 sur 5, Sonnet 0 sur 5 (d'où `model: opus` dans la commande) ;
+un 3e bug est trouvé mais un ancien test du dépôt exige le comportement bogué (réponse « CONFLIT »). Échantillon petit : une tendance.
+« Prouvé » veut dire rouge puis vert : un humain vérifie la valeur attendue.
 
 ### Bibliothèques vulnérables et dépôts mélangés
 
@@ -320,6 +329,8 @@ cd backend
 python -m benchmark.run_benchmark                    # tous les cas (LLM + Docker requis)
 python -m benchmark.run_benchmark --cases c01 c03    # une sélection
 python -m benchmark.run_benchmark --no-tdd           # ablation : sans « test d'abord »
+python -m benchmark.run_benchmark --real             # vrais bugs tirés de dépôts publics (cases_real/)
+python -m benchmark.run_benchmark --single-agent     # référence : un seul appel IA, sans agents ni preuve
 pytest tests/test_us14_benchmark.py -q               # valide les cas eux-mêmes (sans LLM ni Docker)
 ```
 

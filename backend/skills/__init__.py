@@ -13,12 +13,12 @@ from skills.registry import SkillRegistry
 def default_registry() -> SkillRegistry:
     """Catalogue complet des skills du projet (composants metier construits a la demande)."""
     from skills.detection_skills import KnowledgeSearchSkill, PreflightSkill, StaticAnalysisSkill
-    from skills.repair_skills import ApplyPatchSkill, RootCauseSkill, RunTestsSkill
+    from skills.repair_skills import ApplyPatchSkill, ProveFixSkill, RootCauseSkill, RunTestsSkill
 
     reg = SkillRegistry()
     for skill in (
         PreflightSkill(), StaticAnalysisSkill(), KnowledgeSearchSkill(),
-        RootCauseSkill(), ApplyPatchSkill(), RunTestsSkill(),
+        RootCauseSkill(), ApplyPatchSkill(), RunTestsSkill(), ProveFixSkill(),
     ):
         reg.register(skill)
     return reg

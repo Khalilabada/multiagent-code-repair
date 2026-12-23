@@ -176,6 +176,7 @@ class RepairOrchestrator:
         self._deadline = 0.0
         self._cancelled = False
         self.strong_detector = None   # relecture par les modèles forts ; créé avec les vrais agents
+        self._strong_read: int | None = None   # morceaux relus par un modèle fort ; None = agents injectés (tests)
         self._closed = False   # rapport rendu : une étape abandonnée ne doit plus rien afficher
         self._memory_lock = threading.Lock()
         self._units_total = 0
@@ -201,6 +202,8 @@ class RepairOrchestrator:
         from repair.patch_generator import PatchGenerator
         from repair.patch_reviewer import PatchReviewer
 
+        if self.detector is None:
+            self._strong_read = 0
         real_run = self.detector is None   # tests : agents injectés, aucun appel LLM supplémentaire
         retriever = None
         if any(a is None for a in (self.detector, self.analyzer, self.generator)):
@@ -294,6 +297,13 @@ class RepairOrchestrator:
                 report.diagnostics.append(self.detection_coverage)
                 self._emit(stage, self.detection_coverage, 15)
             defects = self._abandonable(self._triage, local_path, defects, stage)
+            if self.triager is not None:
+                from analyzer.defect_triage import triage_class
+                to_judge = [d for d in defects if triage_class(d) != "hygiene"]
+                unjudged = sum(d.triage_verdict is None for d in to_judge)
+                if unjudged:   # cas réel : Internet coupé pendant le tri, défauts choisis au hasard sans que le rapport le dise
+                    report.diagnostics.append(f"Tri par l'IA : {unjudged} défaut(s) sur {len(to_judge)} sans avis (modèles "
+                                              "injoignables, quota ou plafond) : leur choix pour la réparation est moins sûr.")
             defects = self._rank_by_testability(local_path, defects)
             report.defects_detected = len(defects)
             self.detected = list(defects)
@@ -393,10 +403,10 @@ class RepairOrchestrator:
         """Vérification « est-ce un vrai bug ? » : recoupement déterministe puis avis du LLM (aide : jamais bloquante)."""
         if defects and self._static_ok:
             from analyzer.defect_triage import crosscheck_undefined_names
-            defects = crosscheck_undefined_names(defects, self._static_rules)
+            defects = crosscheck_undefined_names(local_path, defects, self._static_rules)
         if defects:
-            from analyzer.defect_triage import crosscheck_class_members
-            defects = crosscheck_class_members(local_path, defects)
+            from analyzer.defect_triage import crosscheck_class_members, crosscheck_properties
+            defects = crosscheck_properties(local_path, crosscheck_class_members(local_path, defects))
         if self.triager is None or not defects or self._time_left() <= 0:
             return defects
         self._emit(stage, "Vérification des défauts : vrai bug ou bruit ?", 18)
@@ -572,8 +582,13 @@ class RepairOrchestrator:
         # Les morceaux les plus risqués partent d'abord : si le temps manque, ce sont les moins suspects qui restent
         workers = max(1, min(settings.LLM_DETECT_WORKERS, len(ranked) or 1))
         strong = self.strong_detector
+        if hasattr(strong, "router"):
+            strong.router.deadline = time.monotonic() + settings.STRONG_BUDGET
         with ThreadPoolExecutor(max_workers=workers) as pool, ThreadPoolExecutor(max_workers=8) as strong_pool:
-            second = strong_pool.map(lambda item: detect_one(item, strong, []), ranked) if strong else []
+            # Trois refus et aucune réponse : quota du jour épuisé, inutile d'insister sur les autres morceaux
+            second = strong_pool.map(lambda item: [] if set(strong.sources) - {"cache"} == {"aucune réponse"}
+                                     and strong.sources["aucune réponse"] >= 3 else detect_one(item, strong, []),
+                                     ranked) if strong else []
             answers = list(pool.map(detect_one, ranked))
             second = list(second)
         # Ordre du dépôt : résultats stables. Les doublons des deux lectures sont fusionnés par le filtre.
@@ -585,8 +600,9 @@ class RepairOrchestrator:
                                                       recent=any(dates.values()))
         if strong:
             read = sum(n for name, n in strong.sources.items() if name != "aucune réponse")
+            self._strong_read = None if self._strong_read is None else read
             self.detection_coverage += (f" Relecture par un modèle fort : {read} morceau(x), les plus risqués d'abord"
-                                        f" ({', '.join(sorted(n for n in strong.sources if n != 'aucune réponse')) or 'aucune réponse'}).")
+                                        f" ({', '.join(sorted(n for n in strong.sources if n != 'aucune réponse')) or 'aucune réponse, quota sans doute épuisé'}).")
         self.detection_coverage = f"{self.detection_coverage} {getattr(self.static_analyzer, 'dependency_note', '')}".strip()
         if skipped_files:
             self.detection_coverage += (f" Attention : {skipped_files} fichier(s) NON lus par l'IA "
@@ -705,7 +721,10 @@ class RepairOrchestrator:
         fixed_test, pre_analysis, red_output = ("", None, "") if style else self._prepare_red_test(
             candidate, source, local_path, baseline, stage, progress)
 
-        for iteration in range(1, (1 if style else self.max_iterations) + 1):
+        # Doute choisi automatiquement : un seul essai. Mesuré sur 28 doutes réparés : 1 seul corrigé
+        doubtful = candidate.triage_verdict == "UNSURE" and self.select_defects is None
+        max_iterations = 1 if style or doubtful else self.max_iterations
+        for iteration in range(1, max_iterations + 1):
             if iteration > 1 and 0 < settings.REPAIR_DEFECT_BUDGET < time.time() - started:
                 break   # l'issue des essais précédents reste la bonne explication
             if self._time_left() <= 0:
@@ -772,7 +791,7 @@ class RepairOrchestrator:
                             attempt.retryable, attempt.feedback = fixed_test is None, self._ask_public_api(forced)
                         attempt.outcome = f"{validation.verdict.value} : {validation.reason}"
                         new_test = ""
-                        if fixed_test and iteration < self.max_iterations and workflow.test_at_fault(red_output, validation):
+                        if fixed_test and iteration < max_iterations and workflow.test_at_fault(red_output, validation):
                             # Le nouveau test est lui aussi vérifié ROUGE sur le code d'origine : la preuve reste entière
                             new_test, _, new_red = self._prepare_red_test(
                                 candidate, source, local_path, baseline, stage, progress, analysis=analysis,
@@ -785,6 +804,10 @@ class RepairOrchestrator:
                             attempt.feedback = workflow.feedback_test_rewritten(patch)
                         elif validation.verdict in (ValidationVerdict.REJECTED, ValidationVerdict.REGRESSION):
                             rejected.append((patch, attempt.outcome))
+                            if fixed_test and forced_situation(fixed_test):   # au mieux une « protection » : pas de 2e essai payant
+                                attempt.retryable = False
+                                outcome.reason = (f"Défaut douteux : le seul test trouvé {forced_situation(fixed_test)}, "
+                                                  f"et le correctif est refusé. {attempt.outcome}")
 
             except Exception as exc:  # K4.4 : un agent qui plante n'arrête pas le pipeline
                 attempt.outcome = f"Erreur {type(exc).__name__} : {exc}"
@@ -794,7 +817,7 @@ class RepairOrchestrator:
             attempt.duration_seconds = round(time.time() - t0, 2)
             outcome.attempts.append(attempt)
             feedback = self._with_hint(candidate, attempt.feedback)
-            nxt = workflow.after_failure(iteration, self.max_iterations, attempt.retryable)
+            nxt = workflow.after_failure(iteration, max_iterations, attempt.retryable)
             if nxt == workflow.RepairStep.STOP:
                 break
             self._emit(stage, f"   itération {iteration} échouée -> nouvel essai avec retour d'échec", progress)
@@ -995,6 +1018,9 @@ class RepairOrchestrator:
             report.message = (f"{report.count(DefectStatus.FIXED)} corrigé(s) et prouvé(s), "
                               f"{report.count(DefectStatus.AUDIT_ONLY)} à revoir{note}, "
                               f"{report.count(DefectStatus.FAILED)} en échec.")
+        if self._strong_read is not None and self._strong_read < self._units_total and report.status != PipelineStatus.FAILED:
+            report.message += (f" Analyse partielle : {self._strong_read} morceau(x) de code sur {self._units_total} relu(s) par un "
+                               "modèle fort (quota, service saturé ou clé absente), de vrais bugs ont pu être manqués.")
         if report.status != PipelineStatus.FAILED and report.stage_reached == PipelineStage.REPORT:
             report.stage_reached = PipelineStage.DONE
         self._emit(report.stage_reached, report.message, 100)

@@ -120,7 +120,14 @@ class Settings(BaseSettings):
     # Relecture des morceaux les plus risqués par des modèles plus forts mais lents (25 à 60 s) et limités à 5 appels/min,
     # avec les clés Gemini déjà configurées. Mesuré sur 4 vrais bugs : gemini-4-helium 4/4 (8 réponses sur 8),
     # gemini-3.5-flash 3/4, contre 2/4 pour les modèles rapides. Vide = désactivé.
-    DETECT_STRONG_MODELS: str = "gemini-4-helium,gemini-3.5-flash"
+    # nemotron (OpenRouter, gratuit) prend le relais quand le quota Gemini du jour est épuisé.
+    DETECT_STRONG_MODELS: str = "gemini-4-helium,nvidia/nemotron-3-ultra-550b-a55b:free"
+    # Juge du tri, réservé : la lecture épuisait son quota du jour. Mesuré sur 12 vrais bugs : 12 gardés, et 11 plaintes
+    # sur 12 écartées une fois le code réparé (flash-lite : 4 gardés). Vide = le « bruit » des modèles rapides devient un doute.
+    TRIAGE_STRONG_MODELS: str = "gemini-3.5-flash"
+    # Au-delà, plus aucun nouvel appel à un modèle fort, dans la lecture comme dans le tri (s). Mesuré : 159 appels sur 164 sans
+    # réponse dans 6 analyses, et une détection de 255 s qui les attendait.
+    STRONG_BUDGET: int = 90
     TRIAGE_ENABLED          : bool = True   # vérification « vrai bug ? » par le LLM avant de choisir les défauts à réparer
     MYPY_ENABLED            : bool = True   # passe de typage mypy en plus de Ruff (bugs None, noms inconnus)
     MYPY_TIMEOUT            : int  = 120

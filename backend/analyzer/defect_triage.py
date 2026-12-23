@@ -15,6 +15,8 @@ Le palier (triage_tier) ordonne ensuite la file de réparation : bugs confirmés
 
 import re
 import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -53,18 +55,34 @@ UNDEFINED_CLAIM = re.compile(
 UNDEFINED_RULES = frozenset({"F821", "F822", "F823"})
 
 
-def crosscheck_undefined_names(candidates: list[DefectCandidate],
+def _names_local_variable(repo_path: str, c: DefectCandidate) -> bool:
+    """La plainte cite-t-elle une variable affectée dans la fonction du défaut ? Ruff ne voit pas qu'une branche l'oublie.
+    shortcut: fonctions seulement ; au niveau du module, une variable oubliée par une branche reste classée bruit."""
+    import ast
+    try:
+        tree = ast.parse((Path(repo_path) / c.file_path).read_text(encoding="utf-8-sig", errors="ignore"))
+    except (OSError, SyntaxError, ValueError):
+        return False
+    local = {n.id for f in ast.walk(tree)
+             if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)) and f.lineno <= c.line_start <= (f.end_lineno or f.lineno)
+             for n in ast.walk(f) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
+    return bool(local & set(re.findall(r"\w+", f"{c.description} {c.evidence}")))
+
+
+def crosscheck_undefined_names(repo_path: str, candidates: list[DefectCandidate],
                                rules_by_file: dict[str, set[str]]) -> list[DefectCandidate]:
     """
     Recoupement DÉTERMINISTE : une IA qui ne lit qu'un morceau de fichier peut croire qu'un nom est « non défini ».
     Ruff lit le fichier entier : s'il ne signale aucun nom indéfini (F821…) dans ce fichier, la plainte de l'IA est
     marquée bruit. N'agit que sur les candidats venus de l'IA seule ; à n'appeler que si Ruff a réellement tourné.
+    Une variable locale oubliée par une branche (UnboundLocalError) est un vrai bug que Ruff ignore : on n'y touche pas.
     """
     out = []
     for c in candidates:
         source = getattr(c.detection_source, "value", c.detection_source)
         if (source == "llm" and UNDEFINED_CLAIM.search(f"{c.description} {c.evidence}")
-                and not (rules_by_file.get(c.file_path, set()) & UNDEFINED_RULES)):
+                and not (rules_by_file.get(c.file_path, set()) & UNDEFINED_RULES)
+                and not _names_local_variable(repo_path, c)):
             c = c.model_copy(update={
                 "triage_verdict": NOISE,
                 "triage_reason": "Ruff, qui lit le fichier entier, ne signale aucun nom indéfini : "
@@ -93,6 +111,32 @@ def crosscheck_class_members(repo_path: str, candidates: list[DefectCandidate]) 
             if names <= members:
                 c = c.model_copy(update={"triage_verdict": NOISE, "triage_reason":
                                          f"{', '.join(sorted(names))} : bien défini dans la classe, hors du morceau lu par l'IA."})
+        out.append(c)
+    return out
+
+
+def crosscheck_properties(repo_path: str, candidates: list[DefectCandidate]) -> list[DefectCandidate]:
+    """« Parenthèses oubliées sur job.should_run » alors que should_run est une @property du fichier : bruit."""
+    import ast
+    out = []
+    for c in candidates:
+        text = f"{c.description} {c.evidence}"
+        source = getattr(c.detection_source, "value", c.detection_source)
+        if source == "llm" and re.search(r"parenth[eè]s|bound method|always truthy", text, re.IGNORECASE):
+            try:
+                tree = ast.parse((Path(repo_path) / c.file_path).read_text(encoding="utf-8-sig", errors="ignore"))
+            except (OSError, SyntaxError, ValueError):
+                tree = ast.Module([], [])
+            # Dans les classes seulement : une fonction du module peut porter le nom de la propriété (schedule.idle_seconds)
+            methods = [n for k in ast.walk(tree) if isinstance(k, ast.ClassDef) for n in k.body
+                       if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+            props = {n.name for n in methods if any(ast.unparse(d).endswith("property") for d in n.decorator_list)}
+            # Le même nom, simple méthode dans une autre classe : impossible de trancher
+            props -= {n.name for n in methods if not n.decorator_list}
+            named = {m for m in re.findall(r"\.(\w+)", c.code_snippet) if re.search(rf"\b{m}\b", text)} & props
+            if named:
+                c = c.model_copy(update={"triage_verdict": NOISE, "triage_reason":
+                                         f"{', '.join(sorted(named))} : propriété (@property), à lire sans parenthèses."})
         out.append(c)
     return out
 
@@ -160,8 +204,14 @@ CANDIDATS :
 
 
 class DefectTriager:
-    def __init__(self, router=None, max_candidates: int | None = None, batch_size: int | None = None):
+    def __init__(self, router=None, max_candidates: int | None = None, batch_size: int | None = None, strong_router=None):
         self._router = router
+        self._strong = strong_router
+        self._only_judge = router is not None and strong_router is None   # juge imposé par l'appelant : tous ses avis comptent
+        if router is None and strong_router is None:
+            from llm.llm_router import LLMRouter
+            strong = LLMRouter(task="strong_triage")
+            self._strong = strong if strong.use_cloud else None
         self.max_candidates = settings.TRIAGE_MAX_CANDIDATES if max_candidates is None else max_candidates
         self.batch_size = max(1, settings.TRIAGE_BATCH if batch_size is None else batch_size)
 
@@ -171,6 +221,29 @@ class DefectTriager:
             from llm.llm_router import LLMRouter
             self._router = LLMRouter(task="triage")   # même juge que la détection : un modèle faible ne doit pas l'annuler
         return self._router
+
+    def _judge(self, prompt: str, batch: list[DefectCandidate]) -> dict[str, tuple[str, str]]:
+        """Avis du modèle fort, sinon du modèle rapide. Mesuré sur 12 vrais bugs : le rapide en classe 8 en bruit.
+        Son « bruit » n'écarte donc pas un défaut trouvé par l'IA : il devient un doute."""
+        ids = {c.id for c in batch}
+        for router, tag in ((self._strong, "\nstrong"), (self.router, "")):
+            if router is None:
+                continue
+            if router is self._strong:
+                router.should_stop = getattr(self.router, "should_stop", lambda: False)
+            raw, source = detection_cache.get(prompt + tag), "cache"   # même code, même verdict d'une analyse à l'autre
+            if raw is None:
+                raw, source = router.chat(prompt=prompt)
+            parsed = self._parse(raw, ids)
+            if not parsed:
+                continue
+            detection_cache.put(prompt + tag, raw, source, empty=False)
+            if router is not self._strong and not self._only_judge:
+                from_ai = {c.id for c in batch if getattr(c.detection_source, "value", c.detection_source) == "llm"}
+                parsed = {i: (UNSURE, f"À vérifier, avis d'un modèle rapide : {why}") if v == NOISE and i in from_ai else (v, why)
+                          for i, (v, why) in parsed.items()}
+            return parsed
+        return {}
 
     # ------------------------------------------------------------------
     def triage(self, repo_path: str, candidates: list[DefectCandidate]) -> list[DefectCandidate]:
@@ -183,19 +256,19 @@ class DefectTriager:
         if self.max_candidates:
             chosen = chosen[: self.max_candidates]
         verdicts: dict[str, tuple[str, str]] = {}
-        for i in range(0, len(chosen), self.batch_size):
-            batch = chosen[i:i + self.batch_size]
+
+        def judge(batch: list[DefectCandidate]) -> dict[str, tuple[str, str]]:
             try:
-                prompt = self._prompt(repo_path, batch)
-                raw, source = detection_cache.get(prompt), "cache"   # même code, même verdict d'une analyse à l'autre
-                if raw is None:
-                    raw, source = self.router.chat(prompt=prompt)
-                parsed = self._parse(raw, {c.id for c in batch})
-                if parsed:
-                    detection_cache.put(prompt, raw, source, empty=False)
-                verdicts.update(parsed)
+                return self._judge(self._prompt(repo_path, batch), batch)
             except Exception as exc:   # le tri est une aide : jamais bloquant
                 print(f"⚠️ Vérification IA des défauts impossible : {exc}")
+                return {}
+        if self._strong is not None:
+            self._strong.deadline = time.monotonic() + settings.STRONG_BUDGET
+        # Le modèle fort met 30 à 60 s par lot (mesuré) : les lots partent ensemble
+        with ThreadPoolExecutor(max_workers=settings.LLM_DETECT_WORKERS) as pool:
+            for found in pool.map(judge, [chosen[i:i + self.batch_size] for i in range(0, len(chosen), self.batch_size)]):
+                verdicts.update(found)
         if not verdicts:
             return candidates
         return [c.model_copy(update={"triage_verdict": verdicts[c.id][0], "triage_reason": verdicts[c.id][1]})

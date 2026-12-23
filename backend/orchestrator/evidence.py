@@ -46,8 +46,10 @@ def forced_situation(test_code: str) -> str:
         elif isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and private(n.func.attr):
             if ast.unparse(n.func.value).split(".")[0] not in own:
                 return f"appelle la fonction interne {n.func.attr}"
-        elif isinstance(n, ast.Attribute) and isinstance(n.ctx, ast.Store) and n.attr not in ("return_value", "side_effect"):
-            if ast.unparse(n.value).split(".")[0] not in own:
+        elif isinstance(n, ast.Attribute) and isinstance(n.ctx, ast.Store):
+            # Régler un faux objet (mock, module simulé) remplace le réseau ou l'écran, pas l'état du programme
+            simulated = re.search(r"mock|return_value|side_effect|sys\.modules", ast.unparse(n), re.IGNORECASE)
+            if not simulated and ast.unparse(n.value).split(".")[0] not in own:
                 return f"modifie directement {ast.unparse(n)}"
     return ""
 

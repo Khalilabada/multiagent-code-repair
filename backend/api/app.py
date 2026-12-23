@@ -13,6 +13,7 @@ API REST du systeme (T3.1) :
 
 from __future__ import annotations
 
+import difflib
 import hmac
 import json
 import re
@@ -89,6 +90,47 @@ class DecisionRequest(BaseModel):
 class PullRequestRequest(BaseModel):
     title: str | None = Field(None, max_length=200)
     base_branch: str | None = Field(None, max_length=100)
+
+
+def join_diffs(diffs: list[str]) -> str:
+    """Un seul diff par fichier : git apply refusait deux corrections du même fichier qui ajoutent un import.
+    Chaque diff part du fichier d'ORIGINE : on réunit leurs lignes. Même ligne modifiée deux fois : laissés tels quels, git refuse."""
+    by_file: dict[str, list[str]] = {}
+    for diff in diffs:
+        by_file.setdefault(diff[diff.find("--- "):].split("\n")[0], []).append(diff)
+    return "\n".join(_merge_file_diffs(group) or "\n".join(group) if len(group) > 1 else group[0] for group in by_file.values())
+
+
+def _merge_file_diffs(diffs: list[str]) -> str | None:
+    known: dict[int, str] = {}
+    deleted: set[int] = set()
+    added: dict[int, list[str]] = {}   # numéro de la ligne d'origine qui suit -> lignes ajoutées
+    for diff in diffs:
+        if "\n\\ No newline" in diff:
+            return None
+        mine: dict[int, list[str]] = {}
+        gone, number = set(), 0
+        for line in diff[diff.find("@@ "):].splitlines(keepends=True):
+            if start := re.match(r"@@ -(\d+)", line):
+                number = int(start.group(1))
+            elif line[0] == "+":
+                mine.setdefault(number, []).append(line[1:])
+            else:
+                known[number] = line[1:]
+                gone |= {number} if line[0] == "-" else set()
+                number += 1
+        if gone & deleted:
+            return None
+        deleted |= gone
+        for at, lines in mine.items():
+            added[at] = added.get(at, []) + [new for new in lines if new not in added.get(at, [])]
+    # Les lignes inconnues (hors contexte) ne servent qu'à garder les bons numéros : jamais affichées
+    old = [known.get(n, f"\0{n}") for n in range(1, max(known) + 1)]
+    new = [text for n in range(1, len(old) + 2) for text in
+           added.get(n, []) + ([old[n - 1]] if n <= len(old) and n not in deleted else [])]
+    titles = "".join(d[:d.find("--- ")] for d in diffs)
+    head = diffs[0][diffs[0].find("--- "):].split("\n")
+    return titles + "".join(difflib.unified_diff(old, new, head[0][4:], head[1][4:]))
 
 
 OPEN_PATHS = {"/", "/health"}   # sonde de vie : toujours accessibles
@@ -277,7 +319,7 @@ def create_app(manager: JobManager | None = None) -> FastAPI:
             chunks.append(f"# {o.defect.id} - preuve {evidence_level(o)['level'] or '-'}\n{o.final_patch.unified_diff}")
         if not chunks:
             raise HTTPException(status_code=422, detail="Aucune correction acceptée : acceptez-en au moins une.")
-        return Response("\n".join(chunks), media_type="text/x-diff; charset=utf-8",
+        return Response(join_diffs(chunks), media_type="text/x-diff; charset=utf-8",
                         headers={"Content-Disposition": f'attachment; filename="corrections-{job_id}.diff"'})
 
     @app.post("/results/{job_id}/pull-request")

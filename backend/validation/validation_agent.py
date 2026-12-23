@@ -114,28 +114,8 @@ class ValidationAgent:
 
         self._purge_deps_cache()
         iso = self.patcher.create_isolated_workspace(repo_path)
-        # Cache : mêmes fichiers de dépendances + même image = mêmes paquets. On évite ainsi de
-        # réinstaller (plusieurs minutes) à chaque analyse d'un dépôt déjà vu.
-        cache_dir = self._deps_cache_dir(iso)
-        cached = cache_dir is not None and (cache_dir / ".ok").is_file() and self.runner.deps_ready(str(cache_dir))
-        deps_dir = str(cache_dir) if cache_dir is not None else make_temp_dir("deps_", self.workspace_dir)
         try:
-            if cached:
-                (cache_dir / ".ok").touch()   # date de dernière utilisation : lue par _purge_deps_cache
-                from validation.sandbox_runner import InstallResult
-                install = InstallResult(success=True, deps_dir=deps_dir,
-                                        message="Dépendances réutilisées depuis le cache.")
-            else:
-                if cache_dir is not None:
-                    cache_dir.mkdir(parents=True, exist_ok=True)
-                # Sans aucun test dans le dépôt, l'installation ne sert qu'aux tests de reproduction générés :
-                # on ne lui laisse pas 5 minutes (cas réel : 300 s perdus sur un dépôt Flask/celery sans test).
-                if self._repo_has_tests(iso):
-                    install = self.runner.prepare_dependencies(iso, deps_dir)
-                else:
-                    install = self.runner.prepare_dependencies(iso, deps_dir, timeout=settings.NO_TESTS_INSTALL_TIMEOUT)
-                if install.success and cache_dir is not None:
-                    (cache_dir / ".ok").write_text("ok", encoding="utf-8")
+            install, deps_dir, cache_dir, cached = self._install_deps(iso)
             run = self.runner.run_pytest(iso, deps_dir=deps_dir, timeout=settings.BASELINE_TIMEOUT)
             if not cached and not install.success and cache_dir is not None and run.passed > 0 and not run.timed_out:
                 # Un paquet non compilable (ex. typed-ast sans gcc) mais les tests tournent : l'installation est
@@ -152,6 +132,46 @@ class ValidationAgent:
             )
         finally:
             self.patcher.cleanup(iso)
+
+    def run_new_tests(self, repo_path: str, test_code: str, timeout: int) -> TestRunResult:
+        """Exécute un fichier de tests écrit par l'agent sur une copie du dépôt, sans lancer la suite existante."""
+        self.runner.select_image_for(repo_path)
+        self.runner.ensure_ready()
+        iso = self.patcher.create_isolated_workspace(repo_path)
+        deps_dir = cache_dir = None
+        try:
+            _, deps_dir, cache_dir, _ = self._install_deps(iso)
+            target = self._write_test_file(iso, "tests/test_repro_exploration.py", test_code)
+            return self.runner.run_pytest(iso, deps_dir, [target], timeout=timeout)
+        finally:
+            self.patcher.cleanup(iso)
+            if deps_dir and cache_dir is None:
+                self.runner.remove_deps(deps_dir)
+
+    def _install_deps(self, iso: str):
+        """(installation, dossier des dépendances, dossier de cache ou None, déjà en cache)."""
+        # Cache : mêmes fichiers de dépendances + même image = mêmes paquets. On évite ainsi de
+        # réinstaller (plusieurs minutes) à chaque analyse d'un dépôt déjà vu.
+        cache_dir = self._deps_cache_dir(iso)
+        cached = cache_dir is not None and (cache_dir / ".ok").is_file() and self.runner.deps_ready(str(cache_dir))
+        deps_dir = str(cache_dir) if cache_dir is not None else make_temp_dir("deps_", self.workspace_dir)
+        if cached:
+            (cache_dir / ".ok").touch()   # date de dernière utilisation : lue par _purge_deps_cache
+            from validation.sandbox_runner import InstallResult
+            install = InstallResult(success=True, deps_dir=deps_dir,
+                                    message="Dépendances réutilisées depuis le cache.")
+        else:
+            if cache_dir is not None:
+                cache_dir.mkdir(parents=True, exist_ok=True)
+            # Sans aucun test dans le dépôt, l'installation ne sert qu'aux tests de reproduction générés :
+            # on ne lui laisse pas 5 minutes (cas réel : 300 s perdus sur un dépôt Flask/celery sans test).
+            if self._repo_has_tests(iso):
+                install = self.runner.prepare_dependencies(iso, deps_dir)
+            else:
+                install = self.runner.prepare_dependencies(iso, deps_dir, timeout=settings.NO_TESTS_INSTALL_TIMEOUT)
+            if install.success and cache_dir is not None:
+                (cache_dir / ".ok").write_text("ok", encoding="utf-8")
+        return install, deps_dir, cache_dir, cached
 
     def _purge_deps_cache(self, days: int = 30) -> None:
         """Supprime les dépendances en cache inutilisées depuis `days` jours (sinon le dossier grossit sans fin)."""
@@ -202,6 +222,12 @@ class ValidationAgent:
             # Un test qui plante sur un nom indéfini ou un import cassé est mal écrit : il n'est « rouge » que par accident
             broken = re.search(r"^E\s+(NameError|ModuleNotFoundError|ImportError|SyntaxError|IndentationError)\b",
                                run.output or "", re.MULTILINE)
+            invented = re.search(r"^E\s+AttributeError: .*has no attribute '(\w+)'", run.output or "", re.MULTILINE)
+            in_test = re.search(rf"{re.escape(Path(test_file).name)}:\d+: AttributeError", run.output or "")
+            if (defect is not None and invented and in_test
+                    and invented.group(1) not in f"{defect.description} {defect.evidence} {defect.code_snippet}"):
+                return "INVALID", (f"Ton test utilise « {invented.group(1)} », qui n'existe pas dans le code et que le défaut ne "
+                                   "mentionne pas. Utilise seulement les noms réels du module.")
             on_defect = defect is not None and self._fails_on_defect(run.output or "", repo_path, defect)
             # NameError dans la fonction signalée : c'est le défaut lui-même (nom non défini, F821), pas un test mal écrit
             if broken and not (on_defect and broken.group(1) == "NameError") and not re.search(r"^E\s+(AssertionError|assert )", run.output or "", re.MULTILINE):
@@ -490,10 +516,12 @@ class ValidationAgent:
                               "(suite trop longue, aucun test lié au module) : revue humaine." + flaky_note,
                               repro_before=False, repro_after=True, after=after, flaky=flaky)
 
-            if not baseline.has_tests:
+            if not reference.passed:
                 scope = "none"   # preuve L2, pas L3 : il n'y avait rien pour chercher une régression
             return result(ValidationVerdict.ACCEPTED,
-                          ("Test de reproduction ROUGE -> VERT et aucune régression." if baseline.has_tests else
+                          ("Test de reproduction ROUGE -> VERT et aucune régression." if reference.passed else
+                           "Test de reproduction ROUGE -> VERT. Aucun test d'origine ne passait avant le patch : "
+                           "régressions non vérifiables." if baseline.has_tests else
                            "Test de reproduction ROUGE -> VERT. Le dépôt n'a aucun test : régressions non vérifiables.") + flaky_note,
                           repro_before=False, repro_after=True, after=after, flaky=flaky)
         finally:

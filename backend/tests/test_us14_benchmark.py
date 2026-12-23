@@ -129,3 +129,19 @@ def test_ablation_rag_et_memoire_isolee(monkeypatch, tmp_path, mode, static, dyn
         assert memories[0] != memories[1] and settings.CHROMA_PERSIST_DIR not in str(memories[0])
     else:
         assert memories == [None, None]
+
+
+def test_agent_unique_juge_comme_le_pipeline(tmp_path):
+    import json
+
+    from benchmark.run_benchmark import run_single_agent
+    case, args = CASES[0], SimpleNamespace(max_defects=6)
+
+    def ask(answer):
+        return run_single_agent(case, tmp_path / str(len(answer or "")), args, SimpleNamespace(chat=lambda p: (answer, "m")))
+    good = json.dumps({"defects": [{"line": case.bug_line, "type": "LOGIC_ERROR", "description": "x",
+                                    "search_block": case.search_block, "replace_block": case.replace_block}]})
+    row = ask(good)
+    assert row["verdict"] == "UNPROVEN_CORRECT" and row["type_correct"] and row["defects_detected"] == 1
+    assert ask('{"defects": []}')["verdict"] == "MISSED"
+    assert ask(None)["verdict"] == "NO_ANSWER"

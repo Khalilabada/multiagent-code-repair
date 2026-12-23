@@ -300,7 +300,7 @@ class StaticAnalyzer:
         """
         Règles Semgrep écrites pour ce projet (None après .get(), moyenne sans test de liste vide, assert sur un tuple...).
         100 % local : pas de règles téléchargées, pas de télémétrie. Désactivable (SEMGREP_ENABLED=false) ; toute
-        défaillance est silencieuse et la détection continue sans cette passe.
+        défaillance est affichée dans le journal et la détection continue sans cette passe.
         """
         from core.config import settings
         if not getattr(settings, "SEMGREP_ENABLED", True):
@@ -309,16 +309,21 @@ class StaticAnalyzer:
         rules = Path(__file__).resolve().parent / "semgrep_rules.yml"
         if exe is None or not rules.is_file():
             return []
+        # Fichier de réglages propre à chaque exécution : partagé, il faisait échouer 11 exécutions simultanées sur 12
         try:
-            res = subprocess.run(
-                [exe, "scan", "--config", str(rules), "--json", "--metrics=off", "--disable-version-check", "--quiet",
-                 "--exclude", "venv", "--exclude", ".venv", "--exclude", "node_modules", "--exclude", "tests",
-                 "--exclude", "test_*.py", "--exclude", "examples", "--exclude", "docs", str(path)],
-                cwd=str(path), capture_output=True, text=True, encoding="utf-8",
-                errors="ignore", timeout=getattr(settings, "SEMGREP_TIMEOUT", 120),
-                env={**os.environ, "SEMGREP_SEND_METRICS": "off", "PYTHONUTF8": "1"},
-            )
+            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as private:
+                res = subprocess.run(
+                    [exe, "scan", "--config", str(rules), "--json", "--metrics=off", "--disable-version-check", "--quiet",
+                     "--exclude", "venv", "--exclude", ".venv", "--exclude", "node_modules", "--exclude", "tests",
+                     "--exclude", "test_*.py", "--exclude", "examples", "--exclude", "docs", str(path)],
+                    cwd=str(path), capture_output=True, text=True, encoding="utf-8",
+                    errors="ignore", timeout=getattr(settings, "SEMGREP_TIMEOUT", 120),
+                    env={**os.environ, "SEMGREP_SEND_METRICS": "off", "PYTHONUTF8": "1",
+                         "SEMGREP_SETTINGS_FILE": str(Path(private) / "settings.yml")},
+                )
             data = json.loads(res.stdout or "{}")
+            if res.returncode not in (0, 1):
+                print(f"⚠️ Passe Semgrep en erreur ({res.returncode}) : {str(data.get('errors'))[:200]}")
         except Exception as exc:
             print(f"⚠️ Passe Semgrep ignorée : {type(exc).__name__}")
             return []

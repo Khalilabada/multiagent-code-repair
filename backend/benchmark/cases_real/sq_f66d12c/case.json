@@ -1,0 +1,13 @@
+{
+  "id": "sq_f66d12c",
+  "file": "sqlparse/sql.py",
+  "bug_line": 21,
+  "description": "Fix get_real_name for names with more than two dotted parts (#332)",
+  "source_commit": "f66d12c245412f28c58f045b646eb53c0e691b8b",
+  "origin": "git history (avant/après correctif)",
+  "reference_fix": {
+    "search_block": "        # a.b\n        dot_idx, _ = self.token_next_by(m=(T.Punctuation, '.'))",
+    "replace_block": "        # a.b.c -> real name is the component after the *last* dot\n        dot_idx = None\n        for idx, tok in enumerate(self.tokens):\n            if tok.match(T.Punctuation, '.'):\n                dot_idx = idx"
+  },
+  "expected_type": "LOGIC_ERROR"
+}

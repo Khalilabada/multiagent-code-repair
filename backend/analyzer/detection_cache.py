@@ -31,8 +31,16 @@ def _key(prompt: str) -> str:
 
 
 def _preferred(source: str) -> bool:
-    wanted = [w.strip().lower() for w in f"{settings.DETECT_PREFERRED_MODELS},{settings.DETECT_STRONG_MODELS}".split(",") if w.strip()]
+    wanted = [w.strip().lower() for w in f"{settings.DETECT_PREFERRED_MODELS},{settings.DETECT_STRONG_MODELS},{settings.TRIAGE_STRONG_MODELS}".split(",") if w.strip()]
     return any(w in (source or "").lower() for w in wanted)
+
+
+def _weak_silence(raw: str, source: str) -> bool:
+    """« Rien trouvé » d'un modèle rapide autre que le premier préféré : gemini flash-lite rate 9 vrais bugs sur 12 (mesuré).
+    Gardé, ce silence était rejoué à chaque relance pendant DETECT_CACHE_DAYS."""
+    trusted = f"{settings.DETECT_PREFERRED_MODELS.split(',')[0]},{settings.DETECT_STRONG_MODELS},{settings.TRIAGE_STRONG_MODELS}"
+    model = source.lower().split(" [")[0]   # fin exacte : « flash-lite » contient « flash »
+    return "{" not in raw and not any(model.endswith(w.strip().lower()) for w in trusted.split(",") if w.strip())
 
 
 def get(prompt: str) -> str | None:
@@ -47,14 +55,16 @@ def get(prompt: str) -> str | None:
     if time.time() - float(entry.get("at", 0)) > settings.DETECT_CACHE_DAYS * 86400:
         return None
     raw = entry.get("raw")
-    return raw if isinstance(raw, str) and raw else None
+    if not isinstance(raw, str) or not raw or _weak_silence(raw, str(entry.get("model", ""))):
+        return None
+    return raw
 
 
 def put(prompt: str, raw: str, source: str, empty: bool) -> None:
     """Garde la réponse (écriture atomique : sûre avec les appels de détection parallèles)."""
     if not settings.DETECT_CACHE or not raw or source == "cache":
         return
-    if not _preferred(source):
+    if not _preferred(source) or _weak_silence(raw, source):
         return
     folder = _dir()
     try:

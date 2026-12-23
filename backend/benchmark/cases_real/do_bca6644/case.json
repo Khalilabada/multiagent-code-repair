@@ -1,0 +1,13 @@
+{
+  "id": "do_bca6644",
+  "file": "src/dotenv/parser.py",
+  "bug_line": 71,
+  "description": "fix: strip UTF-8 BOM from .env files (#640)",
+  "source_commit": "bca6644d9aedbe287b792b756b3ae3d650cd0d3a",
+  "origin": "git history (avant/après correctif)",
+  "reference_fix": {
+    "search_block": "        self.string = stream.read()",
+    "replace_block": "        self.string = stream.read().removeprefix(\"\\ufeff\")"
+  },
+  "expected_type": "LOGIC_ERROR"
+}

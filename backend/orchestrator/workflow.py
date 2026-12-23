@@ -176,8 +176,15 @@ def test_at_fault(red_output: str, validation: ValidationResult) -> bool:
     (cas réel : objet mal initialisé dans le test). Un assert en échec met en cause le patch, jamais le test.
     """
     before, after = error_kind(red_output), error_kind(validation.error_output or "")
+    # Même type d'erreur, mais passée du code du dépôt au test lui-même (cas réel : propriété appelée avec « () »)
+    moved = not _raised_in_test(red_output) and _raised_in_test(validation.error_output or "")
     return (validation.verdict == ValidationVerdict.REJECTED and bool(before) and bool(after)
-            and before != after and "AssertionError" not in (before, after))
+            and (before != after or moved) and not {"AssertionError", "Failed"} & {before, after})
+
+
+def _raised_in_test(output: str) -> bool:
+    places = re.findall(r"^(\S+\.py):\d+: \w+", output, re.MULTILINE)
+    return bool(places) and "test_repro_" in places[-1]
 
 
 def feedback_test_rewritten(patch: RepairPatch) -> str:

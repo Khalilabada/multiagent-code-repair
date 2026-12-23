@@ -374,6 +374,17 @@ def stub_code(source: str, externals: list[str]) -> str:
     return "\n".join(lines if len(lines) > 1 else lines + ["    pass"])
 
 
+def check_patch(original: str, patched: str) -> tuple[str, list[str], list[str]]:
+    """(code patché avec ses imports manquants, imports ajoutés, problèmes) : mêmes règles pour le pipeline et pour MCP."""
+    imports, unresolved = resolve_missing_imports(original, patched)
+    if imports:
+        patched = insert_imports(patched, imports)
+    issues = ([f"Le patch utilise des noms non définis : {', '.join(unresolved)} (importe-les ou définis-les)."]
+              if unresolved else [])
+    changed = changed_signature(original, patched)
+    return patched, imports, issues + ([changed] if changed else []) + broken_by_patch(original, patched)
+
+
 def is_tautological_test(test_code: str) -> bool:
     return bool(test_code and _TAUTOLOGY.search(test_code))
 

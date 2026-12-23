@@ -175,17 +175,7 @@ class PatchGenerator:
         repro_code = str(parsed.get("repro_test_code") or "") if fixed_test is None else fixed_test
         if candidate.language.lower() == "python":
             # Garde-fous déterministes : import manquant, mauvaise ligne, test tautologique
-            add_imports, unresolved = patch_guards.resolve_missing_imports(source_code, patched_code)
-            if add_imports:
-                patched_code = patch_guards.insert_imports(patched_code, add_imports)
-            if unresolved:
-                static_issues.append(
-                    f"Le patch utilise des noms non définis : {', '.join(unresolved)} (importe-les ou définis-les)."
-                )
-            changed = patch_guards.changed_signature(source_code, patched_code)
-            if changed:
-                static_issues.append(changed)
-            static_issues += patch_guards.broken_by_patch(source_code, patched_code)
+            patched_code, add_imports, static_issues = patch_guards.check_patch(source_code, patched_code)
             if candidate.linter_rule:
                 unresolved_defect = patch_guards.unresolved_linter_defect(
                     source_code, patched_code, candidate.linter_rule, candidate.line_start)

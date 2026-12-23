@@ -6,7 +6,6 @@ Responsable : Azza Jaziri & Khalil Ben Abada
 """
 
 import sys
-import json
 import re
 from pathlib import Path
 
@@ -16,8 +15,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from core.schemas import DefectCandidate, DefectType, DetectionSource
 from core.config import settings
 from rag.retriever import StaticRAGRetriever
+from llm.json_reply import parse_json_objects
 from llm.llm_router import LLMRouter
 from analyzer import detection_cache
+
+
+TRACE_STEPS = """1. D'abord, sous le titre RAISONNEMENT : pour CHAQUE fonction ou méthode du morceau, note son contrat en une ligne, puis exécute-la
+   à la main sur 3 à 5 entrées limites qui la concernent (vide, un seul élément, valeur égale à la limite, 0, objet valide mais « faux »
+   au sens booléen, itérateur à usage unique, casse différente, plus d'éléments que prévu, argument optionnel fourni ou absent).
+   Écris le résultat obtenu et le résultat attendu. Sois bref.
+2. Ensuite, sous le titre JSON : le tableau des seuls écarts RÉELS entre obtenu et attendu, au format ci-dessous :"""
 
 
 class LLMDetector:
@@ -25,6 +32,7 @@ class LLMDetector:
     Détecteur de défauts intelligent exploitant LLMRouter
     (Cloud en priorité avec failover automatique sur Ollama local).
     """
+    cache_tag = ""   # non vide = modèle fort : raisonnement écrit et cache séparé
 
     def __init__(
         self,
@@ -134,6 +142,9 @@ class LLMDetector:
                          f"{rag_context}\n\n")
         numbered = "\n".join(f"{i:>4} | {line}" for i, line in enumerate(code.splitlines(), start=1))
 
+        # Les modèles forts raisonnent par écrit avant de conclure ; les rapides répondent directement
+        steps = TRACE_STEPS if self.cache_tag else "Réponds UNIQUEMENT avec un tableau JSON valide (sans aucun texte d'accompagnement) :"
+        nothing = "S'il n'y a aucun écart, le tableau est []." if self.cache_tag else "Si aucun défaut avéré n'est présent, réponds : []."
         return f"""Tu es un expert mondial en ingénierie logicielle et détection de défauts (APR).
 Analyse le code suivant pour identifier les anomalies logiques, de sécurité ou d'exécution.
 
@@ -160,7 +171,7 @@ Ne signale que des défauts AVÉRÉS, avec le numéro de ligne exact indiqué à
 "code_snippet" = la ligne fautive SANS son numéro.
 
 INSTRUCTIONS :
-Réponds UNIQUEMENT avec un tableau JSON valide (sans aucun texte d'accompagnement) :
+{steps}
 [
   {{
     "line_start": <int>,
@@ -173,13 +184,15 @@ Réponds UNIQUEMENT avec un tableau JSON valide (sans aucun texte d'accompagneme
   }}
 ]
 
-Si aucun défaut avéré n'est présent, réponds : [].
+{nothing}
 """
 
     def _call_llm_with_source(self, prompt: str) -> tuple[str | None, str]:
         """Comme _call_llm, avec le nom du modèle qui a répondu (utile au cache)."""
+        # La consigne système par défaut (« uniquement du JSON ») interdirait le raisonnement demandé
+        extra = {"system_prompt": "Tu es un relecteur de code rigoureux."} if self.cache_tag else {}
         try:
-            raw, source = self.router.chat(prompt=prompt)
+            raw, source = self.router.chat(prompt=prompt, **extra)
         except (TypeError, ValueError):   # routeur de test qui ne renvoie que le texte
             return self._call_llm(prompt), ""
         return raw, source or ""
@@ -199,21 +212,12 @@ Si aucun défaut avéré n'est présent, réponds : [].
     ) -> list[DefectCandidate]:
         candidates: list[DefectCandidate] = []
         code_lines = code.splitlines()
-        # Premier tableau JSON qui commence par un objet ou qui est vide : ignore « voir [1] » dans le texte autour
-        match = re.search(r"\[\s*[{\]]", raw_response or "")
-        if not match:
-            return []
-        try:
-            items, _ = json.JSONDecoder(strict=False).raw_decode(raw_response[match.start():])
-        except ValueError:
-            return []
-        if not isinstance(items, list):
-            return []
+        # Ce qui précède le dernier titre JSON (« ## JSON », « 2. JSON : », « ```json ») est du raisonnement, brouillons compris
+        answer = re.split(r"(?mi)^[ \t#*`\d.]*JSON[ \t:*`]*(?=\[|$)", raw_response or "")[-1]
+        items = [i for i in parse_json_objects(answer) if "line_start" in i or "description" in i]
         valid_types = {e.value for e in DefectType}
 
         for idx, item in enumerate(items, start=1):
-            if not isinstance(item, dict):
-                continue
             try:   # un élément mal formé est ignoré, les autres défauts du morceau restent
                 snippet = str(item.get("code_snippet") or "N/A")
                 line_start = max(1, int(item.get("line_start", 1)))
