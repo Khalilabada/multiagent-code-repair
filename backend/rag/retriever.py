@@ -1,18 +1,32 @@
 
+import math
+import re
 import sys
+import unicodedata
+from collections import Counter
 from pathlib import Path
-import chromadb
-from chromadb.config import Settings as ChromaSettings
 
 # Ajouter backend au path pour importer core
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from core.config import settings
+from rag.client import open_client
+
+
+MIN_SCORE = 3.6   # en dessous, la fiche n'a que des mots communs avec le défaut
+_STOP = frozenset("dans avec pour une des les est sont que qui sur par pas the and from def self aux ses cette plus sans "
+                  "tout tous comme mais".split())
+
+
+def _words(text: str) -> list[str]:
+    """Mots sans accents, réduits à 6 lettres (« fermé » et « fermée » se rejoignent), plus les opérateurs // et ==."""
+    plain = unicodedata.normalize("NFKD", text.lower()).encode("ascii", "ignore").decode()
+    return [w[:6] for w in re.findall(r"[a-z0-9]+|//|==", plain) if (len(w) > 2 or not w.isalnum()) and w not in _STOP]
 
 
 class StaticRAGRetriever:
     """
-    Moteur de recherche sémantique interrogeant la base de connaissances ChromaDB.
+    Moteur de recherche interrogeant la base de connaissances ChromaDB.
     """
 
     def __init__(self, persist_dir: str | None = None):
@@ -21,10 +35,7 @@ class StaticRAGRetriever:
         else:
             self.persist_dir = Path(__file__).resolve().parent.parent / settings.CHROMA_PERSIST_DIR
 
-        self.client = chromadb.PersistentClient(
-            path=str(self.persist_dir),
-            settings=ChromaSettings(anonymized_telemetry=False)
-        )
+        self.client = open_client(self.persist_dir)
 
         self.collection_name = settings.CHROMA_STATIC_COLLECTION
         self.collection = self.client.get_or_create_collection(name=self.collection_name)
@@ -36,7 +47,7 @@ class StaticRAGRetriever:
         n_results: int = 2
     ) -> list[dict]:
         """
-        Recherche sémantique de base avec filtre optionnel par langage.
+        Fiches les plus proches, avec filtre optionnel par langage ; liste vide si aucune ne correspond.
 
         Args:
             query    : Texte de recherche (erreur linter, snippet, description).
@@ -51,47 +62,26 @@ class StaticRAGRetriever:
         if self.collection.count() == 0:
             return []
 
-        # Construction du filtre ChromaDB (langage spécifique OU universel)
-        where_filter = None
-        if language:
-            lang_clean = language.lower().strip()
-            where_filter = {
-                "$or": [
-                    {"language": lang_clean},
-                    {"language": "universal"}
-                ]
-            }
-
-        try:
-            results = self.collection.query(
-                query_texts=[query],
-                n_results=min(n_results, self.collection.count()),
-                where=where_filter
-            )
-        except Exception:
-            # Fallback sans filtre si la syntaxe de filtre échoue sur ancienne version
-            results = self.collection.query(
-                query_texts=[query],
-                n_results=min(n_results, self.collection.count())
-            )
-
-        formatted_results = []
-        if results and results["documents"]:
-            docs = results["documents"][0]
-            metas = results["metadatas"][0] if results["metadatas"] else [{}] * len(docs)
-            distances = results["distances"][0] if results.get("distances") else [0.0] * len(docs)
-            ids = results["ids"][0] if results["ids"] else [""] * len(docs)
-
-            for doc_id, doc_text, meta, dist in zip(ids, docs, metas, distances):
-                formatted_results.append({
-                    "id": doc_id,
-                    "content": doc_text,
-                    "metadata": meta,
-                    "distance": dist,
-                    "relevance_score": round(1.0 / (1.0 + dist), 4) if dist is not None else 1.0
-                })
-
-        return formatted_results
+        # Recherche par mots (BM25) : le modèle d'embedding, prévu pour l'anglais, donnait toujours une fiche, même
+        # absurde. Mesuré (benchmark/rag_quiz.py) : elle classe mieux nos fiches françaises et sait se taire.
+        # shortcut: tout est relu à chaque appel, garder l'index en mémoire au-delà de quelques centaines de fiches.
+        sheets = self.collection.get()
+        texts = [Counter(_words(doc)) for doc in sheets["documents"]]
+        sizes = [sum(words.values()) for words in texts]
+        average = sum(sizes) / len(sizes) or 1
+        spread = Counter(word for words in texts for word in words)
+        wanted = set(_words(query))
+        found = []
+        for doc_id, doc, meta, words, size in zip(sheets["ids"], sheets["documents"], sheets["metadatas"], texts, sizes):
+            if language and meta.get("language") not in (language.lower().strip(), "universal"):
+                continue
+            score = sum(math.log(1 + (len(texts) - spread[w] + 0.5) / (spread[w] + 0.5))
+                        * words[w] * 2.2 / (words[w] + 1.2 * (0.25 + 0.75 * size / average)) for w in wanted & words.keys())
+            score /= math.sqrt(len(wanted) or 1)   # une longue question additionne des mots communs sans être plus proche
+            if score >= MIN_SCORE:
+                found.append({"id": doc_id, "content": doc, "metadata": meta, "distance": round(1 / (1 + score), 4),
+                              "relevance_score": round(score, 4)})
+        return sorted(found, key=lambda sheet: -sheet["relevance_score"])[:n_results]
 
     def retrieve_for_defect(
         self,

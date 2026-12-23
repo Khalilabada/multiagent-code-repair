@@ -3,6 +3,7 @@
   "file": "account.py",
   "bug_line": 8,
   "description": "KeyError quand le profil ou la remise est absent",
+  "expected_type": "RUNTIME_ERROR",
   "reference_fix": {
     "search_block": "    return user[\"profile\"][\"discount\"]",
     "replace_block": "    return user.get(\"profile\", {}).get(\"discount\", 0)"

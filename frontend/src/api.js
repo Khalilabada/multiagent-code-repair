@@ -62,6 +62,21 @@ export async function submitSelection(jobId, selected) {
   return data
 }
 
+export async function getMemory() {
+  const { data } = await http.get('/memory', { timeout: 60000 }) // le premier appel charge ChromaDB
+  return data
+}
+
+export async function searchMemory(q) {
+  const { data } = await http.get('/memory/search', { params: { q }, timeout: 60000 })
+  return data
+}
+
+export async function listBenchmarks() {
+  const { data } = await http.get('/benchmarks')
+  return data
+}
+
 /** Historique : liste des analyses connues du serveur (la plus récente en premier). */
 export async function listJobs() {
   const { data } = await http.get('/jobs')

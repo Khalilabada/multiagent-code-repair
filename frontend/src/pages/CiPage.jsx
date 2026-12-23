@@ -103,7 +103,7 @@ export default function CiPage() {
     <div className="space-y-6">
       <div className="max-w-3xl">
         <p className="eyebrow">Intégration continue</p>
-        <h1 className="mt-1 text-2xl font-semibold tracking-tight">Brancher l'analyse sur vos Pull Requests</h1>
+        <h1 className="mt-1 page-title">Brancher l'analyse sur vos Pull Requests</h1>
         <p className="mt-1 text-sm leading-relaxed text-slate-600">
           Générez un workflow GitHub Actions qui lance une analyse à chaque Pull Request, publie le rapport en
           commentaire et peut bloquer la fusion tant que des bugs confirmés ne sont pas traités.

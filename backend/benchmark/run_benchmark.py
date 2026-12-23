@@ -6,7 +6,11 @@ Exécute le pipeline réel (LLM + Docker) sur les cas du benchmark et calcule le
   python -m benchmark.run_benchmark                       # tous les cas
   python -m benchmark.run_benchmark --cases c01 c03       # une sélection
   python -m benchmark.run_benchmark --no-tdd              # ablation : sans « test d'abord »
+  python -m benchmark.run_benchmark --rag none            # ablation : none | static | full (statique + dynamique)
   python -m benchmark.run_benchmark --no-validate         # sans Docker (aucune preuve possible)
+
+La mémoire dynamique part VIDE à chaque passage et vit dans un dossier temporaire : le benchmark ne lit ni
+n'écrit jamais celle de l'application (sinon il y retrouverait les réponses de ses propres cas).
 """
 
 import argparse
@@ -31,25 +35,33 @@ from core.config import settings
 RESULTS_DIR = Path(__file__).resolve().parent / "results"
 
 
-def run_case(case, workdir: Path, args) -> dict:
+def run_case(case, workdir: Path, args, memory=None) -> dict:
     from orchestrator.orchestrator import RepairOrchestrator
+    from repair.patch_generator import PatchGenerator
 
     repo = copy_repo(case, workdir / "input")
     orch = RepairOrchestrator(
         max_defects=args.max_defects, max_iterations=args.iterations, validate=not args.no_validate,
+        generator=PatchGenerator(memory=memory, use_dynamic_rag=memory is not None),
         pipeline_timeout=args.timeout, workspace_dir=str(workdir / "pipeline_ws"),
         on_event=(lambda stage, msg, pct: print(f"   [{pct:>3}%] {msg}")) if args.verbose else (lambda *a: None),
     )
     t0 = time.time()
     report = orch.run(str(repo))
     seconds = round(time.time() - t0, 1)
-    row = judge(case, report.outcomes, workdir / "judge")
+    row = judge(case, report.outcomes, workdir / "judge", detected=orch.detected)
     if report.status.value in ("REJECTED", "FAILED"):   # pas un « bug manqué » : le pipeline n'a pas tourné
         row["verdict"] = f"PIPELINE_{report.status.value}"
         row["reason"] = report.message
     row.update(case=case.id, seconds=seconds, pipeline_status=report.status.value,
                defects_detected=report.defects_detected, errors=report.errors)
     return row
+
+
+def new_memory(directory: Path):
+    """Mémoire dynamique vierge, isolée de celle de l'application."""
+    from rag.dynamic_memory import DynamicRepairMemory
+    return DynamicRepairMemory(persist_dir=str(directory))
 
 
 def render_markdown(rows: list[dict], summary: dict, meta: dict) -> str:
@@ -73,7 +85,8 @@ def main() -> int:
     ap.add_argument("--iterations", type=int, default=2)
     ap.add_argument("--timeout", type=int, default=900)
     ap.add_argument("--no-tdd", action="store_true")
-    ap.add_argument("--no-rag", action="store_true", help="ablation : sans RAG statique")
+    ap.add_argument("--rag", choices=("none", "static", "full"), default="full",
+                    help="ablation : aucun RAG, statique seul, statique + dynamique")
     ap.add_argument("--no-validate", action="store_true")
     ap.add_argument("--verbose", action="store_true")
     ap.add_argument("--label", default="")
@@ -82,19 +95,21 @@ def main() -> int:
     args = ap.parse_args()
 
     settings.TDD_FIRST = not args.no_tdd
-    settings.RAG_ENABLED = not args.no_rag
+    settings.RAG_ENABLED = args.rag != "none"
+    settings.DYNAMIC_RAG_ENABLED = args.rag == "full"
     cases = load_cases(args.cases, real=args.real)
     if not cases:
         print("Aucun cas trouvé.")
         return 2
 
     rows = []
-    with tempfile.TemporaryDirectory(prefix="bench_") as tmp:
+    with tempfile.TemporaryDirectory(prefix="bench_", ignore_cleanup_errors=True) as tmp:   # ChromaDB garde son fichier ouvert (Windows)
         for run in range(1, max(1, args.repeat) + 1):
+            memory = new_memory(Path(tmp) / f"memory_r{run}") if settings.DYNAMIC_RAG_ENABLED else None
             for case in cases:
                 print(f"▶ [passage {run}] {case.id} : {case.description}")
                 try:
-                    row = run_case(case, Path(tmp) / f"{case.id}_r{run}", args)
+                    row = run_case(case, Path(tmp) / f"{case.id}_r{run}", args, memory)
                 except Exception as exc:   # un cas qui plante ne doit pas arrêter le benchmark
                     row = {"case": case.id, "verdict": "ERROR", "detected": False, "status": None,
                            "patch_correct": None, "seconds": 0, "error": f"{type(exc).__name__}: {exc}"}
@@ -109,7 +124,7 @@ def main() -> int:
         summary["runs"] = args.repeat
         summary["proven_fix_rate_per_run"] = per_run
         summary["proven_fix_rate_std"] = round(statistics.pstdev(per_run), 3)
-    meta = {"date": datetime.now().strftime("%Y-%m-%d %H:%M"), "tdd_first": settings.TDD_FIRST, "rag": settings.RAG_ENABLED,
+    meta = {"date": datetime.now().strftime("%Y-%m-%d %H:%M"), "tdd_first": settings.TDD_FIRST, "rag": args.rag,
             "validate": not args.no_validate, "max_defects": args.max_defects, "iterations": args.iterations,
             "repeat": args.repeat}
     RESULTS_DIR.mkdir(exist_ok=True)

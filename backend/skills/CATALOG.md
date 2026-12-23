@@ -8,7 +8,7 @@ Une skill est un outil d'agent derriere un contrat Pydantic. `run()` ne leve jam
 |---|---|---|---|
 | [`preflight_check`](#preflight_check) | detection | Azza | Verifie l'eligibilite du depot (langage, fichier de build) et choisit l'image Docker. |
 | [`static_analysis`](#static_analysis) | detection | Azza | Execute le linter du langage (Ruff pour Python) et retourne des DefectCandidate. |
-| [`knowledge_search`](#knowledge_search) | retrieval | Azza | Recherche semantique dans la base de connaissances statique (RAG, ChromaDB). |
+| [`knowledge_search`](#knowledge_search) | retrieval | Azza | Recherche par mots (BM25) dans la base de connaissances statique (RAG). |
 | [`root_cause_analysis`](#root_cause_analysis) | analysis | Khalil | Determine la cause racine, la categorie (taxonomie), la severite et la priorite d'un defaut. |
 | [`apply_patch`](#apply_patch) | repair | Khalil | Applique un patch Search/Replace dans une copie isolee du depot et retourne son chemin. |
 | [`run_tests`](#run_tests) | validation | Khalil | Execute pytest dans la sandbox Docker (sans reseau) avec timeout et retourne le detail. |
@@ -62,7 +62,7 @@ Execute le linter du langage (Ruff pour Python) et retourne des DefectCandidate.
 
 ## knowledge_search
 
-Recherche semantique dans la base de connaissances statique (RAG, ChromaDB).
+Recherche par mots (BM25) dans la base de connaissances statique (RAG).
 
 **Instructions** : Retourne les fiches les plus proches avec leur score de pertinence ; liste vide si la base n'est pas indexee. A utiliser pour enrichir un prompt d'analyse ou de reparation.
 

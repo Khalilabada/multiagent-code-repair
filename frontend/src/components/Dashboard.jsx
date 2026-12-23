@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react'
 import { errorMessage, setDecision } from '../api.js'
-import { STATUS } from '../status.js'
+import { OUTCOME_BAR, STATUS } from '../status.js'
 import DefectCard from './DefectCard.jsx'
 import ExportBar from './ExportBar.jsx'
+import Sculpture from './Sculpture.jsx'
 
 const PIPELINE = {
   COMPLETED: { label: 'Terminé', cls: 'bg-emerald-50 text-emerald-800 ring-1 ring-inset ring-emerald-200' },
@@ -61,6 +62,32 @@ export default function Dashboard({ jobId, report }) {
         </div>
         <ExportBar jobId={jobId} acceptedCount={acceptedCount} />
       </section>
+
+      {report.outcomes.length > 0 && (
+        <section className="no-print grid items-center overflow-hidden rounded-xl border border-slate-200 bg-slate-200/60 lg:grid-cols-[1fr_20rem]">
+          <div className="h-64 sm:h-80">
+            <Sculpture statuses={report.outcomes.map((o) => o.status)} frame={[0, 0, 0.72]} />
+          </div>
+          <div className="p-6">
+            <h2 className="text-lg font-semibold">Ce qui dépasse encore</h2>
+            <p className="mt-1 text-sm leading-6 text-slate-600">
+              Une ligne colorée par défaut traité. Les corrections prouvées ont repris leur place ; le reste attend
+              votre décision.
+            </p>
+            <ul className="mt-4 space-y-1.5 text-sm">
+              {OUTCOME_BAR.filter(([k]) => counts[k]).map(([k, bg]) => (
+                <li key={k} className="flex items-center gap-2">
+                  <span className={`h-2.5 w-6 rounded-sm ${bg}`} />
+                  <span className="font-semibold tabular-nums">{counts[k]}</span> {STATUS[k].label.toLowerCase()}
+                </li>
+              ))}
+            </ul>
+            {report.outcomes.length > 12 && (
+              <p className="mt-3 text-xs text-slate-500">La sculpture montre les 12 premiers défauts.</p>
+            )}
+          </div>
+        </section>
+      )}
 
       <section className="grid grid-cols-2 gap-3 md:grid-cols-5">
         <Stat label="Défauts détectés" value={report.defects_detected} />

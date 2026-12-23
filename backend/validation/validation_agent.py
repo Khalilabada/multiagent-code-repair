@@ -23,6 +23,7 @@ une copie isolée créée par IsolatedPatcher (CdC §1, §8, §12).
 Responsable : Khalil Ben Abada
 """
 
+import ast
 import os
 import hashlib
 import re
@@ -42,7 +43,6 @@ from validation.sandbox_runner import (
     SandboxRunner,
     SandboxUnavailableError,
     make_temp_dir,
-    remove_dir,
 )
 
 SUPPORTED_EXTENSIONS = {".py"}   # V1 du CdC : Python uniquement
@@ -90,6 +90,7 @@ class ValidationAgent:
     ):
         self.runner = runner or SandboxRunner()
         self.workspace_dir = workspace_dir
+        self._verified_red: set[tuple[str, str]] = set()   # (dépôt, test) déjà vus ROUGES sur le code d'origine
         self.patcher = patcher or IsolatedPatcher(base_workspace_dir=workspace_dir)
 
     # ------------------------------------------------------------------
@@ -110,14 +111,16 @@ class ValidationAgent:
                                 install_ok=False, sandbox_error=str(e),
                                 sandbox_image=self.runner.image, python_info=python_info)
 
+        self._purge_deps_cache()
         iso = self.patcher.create_isolated_workspace(repo_path)
         # Cache : mêmes fichiers de dépendances + même image = mêmes paquets. On évite ainsi de
         # réinstaller (plusieurs minutes) à chaque analyse d'un dépôt déjà vu.
         cache_dir = self._deps_cache_dir(iso)
-        cached = cache_dir is not None and (cache_dir / ".ok").is_file()
+        cached = cache_dir is not None and (cache_dir / ".ok").is_file() and self.runner.deps_ready(str(cache_dir))
         deps_dir = str(cache_dir) if cache_dir is not None else make_temp_dir("deps_", self.workspace_dir)
         try:
             if cached:
+                (cache_dir / ".ok").touch()   # date de dernière utilisation : lue par _purge_deps_cache
                 from validation.sandbox_runner import InstallResult
                 install = InstallResult(success=True, deps_dir=deps_dir,
                                         message="Dépendances réutilisées depuis le cache.")
@@ -133,6 +136,10 @@ class ValidationAgent:
                 if install.success and cache_dir is not None:
                     (cache_dir / ".ok").write_text("ok", encoding="utf-8")
             run = self.runner.run_pytest(iso, deps_dir=deps_dir, timeout=settings.BASELINE_TIMEOUT)
+            if not cached and not install.success and cache_dir is not None and run.passed > 0 and not run.timed_out:
+                # Un paquet non compilable (ex. typed-ast sans gcc) mais les tests tournent : l'installation est
+                # utilisable. Sans ce repère, chaque analyse refaisait plusieurs minutes d'installation inutile.
+                (cache_dir / ".ok").write_text(f"partiel : {install.message}", encoding="utf-8")
             return TestBaseline(
                 test_run=run,
                 deps_dir=deps_dir,
@@ -140,10 +147,19 @@ class ValidationAgent:
                 install_message=install.message,
                 sandbox_image=self.runner.image,
                 python_info=python_info,
-                deps_shared=cache_dir is not None and install.success,
+                deps_shared=cache_dir is not None,   # même incomplet : les téléchargements serviront au prochain essai
             )
         finally:
             self.patcher.cleanup(iso)
+
+    def _purge_deps_cache(self, days: int = 30) -> None:
+        """Supprime les dépendances en cache inutilisées depuis `days` jours (sinon le dossier grossit sans fin)."""
+        limit = time.time() - days * 86400
+        for d in (Path(self.workspace_dir).resolve() / ".deps_cache").glob("*"):
+            ok = d / ".ok"
+            # dossier modifié récemment = installation peut-être en cours (sans .ok) : on n'y touche pas
+            if d.is_dir() and d.stat().st_mtime < limit and (not ok.is_file() or ok.stat().st_mtime < limit):
+                self.runner.remove_deps(str(d))
 
     @staticmethod
     def _repo_has_tests(path: str) -> bool:
@@ -155,7 +171,7 @@ class ValidationAgent:
         return False
 
     def check_repro_red(self, repo_path: str, test_code: str, test_file: str,
-                        baseline: TestBaseline) -> tuple[str, str]:
+                        baseline: TestBaseline, defect=None) -> tuple[str, str]:
         """
         TDD d'abord : exécute le test de reproduction sur le code d'ORIGINE (aucun patch).
         Retourne (statut, détail) avec statut :
@@ -179,17 +195,43 @@ class ValidationAgent:
             if getattr(run, "skipped", 0) > 0 and run.failed == 0 and run.passed == 0 and run.errors == 0:
                 return "INVALID", ("Le test de reproduction a été SAUTÉ (pytest.skip) : il n'exécute rien et ne prouve rien. "
                                    "Écris un test qui appelle réellement le code, sans pytest.skip.")
-            invalid = run.failed == 0 and run.passed == 0 and (run.errors > 0 or run.exit_code in (2, 4, 5))
-            if invalid or run.timed_out:
+            # Aucun test en échec (pytest a planté, rien collecté) : ce n'est pas un test ROUGE
+            if run.failed == 0 or run.timed_out:
                 return "INVALID", (run.output or "")[-1200:]
             # Un test qui plante sur un nom indéfini ou un import cassé est mal écrit : il n'est « rouge » que par accident
             broken = re.search(r"^E\s+(NameError|ModuleNotFoundError|ImportError|SyntaxError|IndentationError)\b",
                                run.output or "", re.MULTILINE)
-            if broken and not re.search(r"^E\s+(AssertionError|assert )", run.output or "", re.MULTILINE):
+            on_defect = defect is not None and self._fails_on_defect(run.output or "", repo_path, defect)
+            # NameError dans la fonction signalée : c'est le défaut lui-même (nom non défini, F821), pas un test mal écrit
+            if broken and not (on_defect and broken.group(1) == "NameError") and not re.search(r"^E\s+(AssertionError|assert )", run.output or "", re.MULTILINE):
                 return "INVALID", f"Le test échoue pour une mauvaise raison ({broken.group(1)}), pas à cause du défaut.\n" + (run.output or "")[-800:]
+            if defect is not None and not on_defect:
+                return "INVALID", ("Le test plante AVANT d'atteindre le défaut (préparation incorrecte des objets) : un patch "
+                                   f"correct ne pourrait jamais le faire passer. Il doit échouer dans la fonction de la ligne "
+                                   f"{defect.line_start}, ou sur un assert. Imite la préparation des tests existants du dépôt.\n"
+                                   + (run.output or "")[-800:])
+            self._verified_red.add((str(repo_path), test_code))
             return "RED", (run.output or "")[-600:]
         finally:
             self.patcher.cleanup(iso)
+
+    @staticmethod
+    def _fails_on_defect(output: str, repo_path: str, defect) -> bool:
+        """Vrai si l'échec est un assert, ou si la trace passe par la fonction qui contient le défaut."""
+        if re.search(r"^E\s+(AssertionError|assert |Failed: )", output, re.MULTILINE):
+            return True
+        path = defect.file_path.replace("\\", "/")
+        first, last = defect.line_start, max(defect.line_start, defect.line_end)
+        try:
+            tree = ast.parse((Path(repo_path) / path).read_text(encoding="utf-8-sig", errors="ignore"))
+            spans = [(n.lineno, n.end_lineno) for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                     and n.lineno <= first <= n.end_lineno]
+            if spans:
+                first, last = min(spans, key=lambda s: s[1] - s[0])
+        except (OSError, SyntaxError, ValueError):
+            pass
+        frames = re.findall(r"^(\S.*?\.py):(\d+): ", output, re.MULTILINE)
+        return any(name.replace("\\", "/").endswith(path) and first <= int(line) <= last for name, line in frames)
 
     @staticmethod
     def _related_tests(workspace: str, file_path: str, limit: int = 10) -> list[str]:
@@ -242,7 +284,7 @@ class ValidationAgent:
     def release(self, baseline: TestBaseline | None) -> None:
         """Supprime le dossier de dépendances partagé d'une baseline."""
         if baseline and not baseline.deps_shared:
-            remove_dir(baseline.deps_dir)
+            self.runner.remove_deps(baseline.deps_dir)
 
     # ------------------------------------------------------------------
     # Validation d'un patch
@@ -257,6 +299,7 @@ class ValidationAgent:
     ) -> ValidationResult:
         start = time.time()
         base_run = baseline.test_run
+        scope = "full"   # étendue de la vérification des régressions, lue par result() au moment de l'appel
 
         def result(verdict: ValidationVerdict, reason: str, *,
                    repro_before: bool = False, repro_after: bool = False,
@@ -284,6 +327,7 @@ class ValidationAgent:
                 sandbox_image=self.runner.image if self.runner.mode == "docker" else "",
                 reason=reason,
                 error_output=(trace or None) and trace[-TRACE_CHARS:],
+                regression_scope=scope,
             )
 
         # --- Garde-fous préalables ---
@@ -310,12 +354,13 @@ class ValidationAgent:
                 repro_target = self._write_repro_test(iso, patch)
                 if repro_target is None:
                     has_repro = False
-                else:
+                elif (str(repo_path), patch.repro_test_code) not in self._verified_red:   # déjà vu ROUGE : inutile de le relancer
                     run_before = self.runner.run_pytest(iso, baseline.deps_dir, [repro_target], timeout=budget)
                     repro_before = run_before.all_passed
 
             # --- Suite trop longue : validation ciblée (tests liés au module modifié) ---
             scoped = base_run.timed_out or base_run.duration_seconds > settings.SCOPED_SUITE_THRESHOLD
+            scope = "scoped" if scoped else "full"
             scoped_targets: list[str] = self._related_tests(iso, patch.file_path) if scoped else []
             scoped_before = TestRunResult(mode=self.runner.mode)
             if scoped and scoped_targets:
@@ -408,12 +453,13 @@ class ValidationAgent:
 
             if not has_repro:
                 reason = ("Aucun test de reproduction fourni : la correction ne peut pas être prouvée"
-                          + (", mais aucune régression détectée." if baseline.has_tests
+                          + (", et les régressions non plus (aucun test d'origine ne passe)." if baseline.environment_broken
+                             else ", mais aucune régression détectée." if baseline.has_tests
                              else " et le dépôt n'a pas de tests (mode audit)."))
                 return result(ValidationVerdict.AUDIT_ONLY, reason + flaky_note, after=after, flaky=flaky)
 
             if not repro_after:
-                if repro_invalid:
+                if repro_invalid and not baseline.environment_broken:   # sinon la cause est l'environnement, pas le test
                     return result(ValidationVerdict.AUDIT_ONLY,
                                   "Le test de reproduction généré est invalide (erreur d'import ou de "
                                   "syntaxe à la collecte) : correction non prouvée, aucune régression détectée.",
@@ -433,9 +479,53 @@ class ValidationAgent:
                               "il ne reproduit pas le bug, la correction n'est pas prouvée.",
                               repro_before=True, repro_after=True, after=after, flaky=flaky)
 
+            if scoped and not scoped_targets:
+                # Aucune régression n'a pu être cherchée : la correction n'est pas PROUVÉE (CdC §1), revue humaine
+                scope = "none"
+                return result(ValidationVerdict.AUDIT_ONLY,
+                              "Test de reproduction ROUGE -> VERT, mais aucune régression n'a pu être vérifiée "
+                              "(suite trop longue, aucun test lié au module) : revue humaine." + flaky_note,
+                              repro_before=False, repro_after=True, after=after, flaky=flaky)
+
+            if not baseline.has_tests:
+                scope = "none"   # preuve L2, pas L3 : il n'y avait rien pour chercher une régression
             return result(ValidationVerdict.ACCEPTED,
-                          "Test de reproduction ROUGE -> VERT et aucune régression." + flaky_note,
+                          ("Test de reproduction ROUGE -> VERT et aucune régression." if baseline.has_tests else
+                           "Test de reproduction ROUGE -> VERT. Le dépôt n'a aucun test : régressions non vérifiables.") + flaky_note,
                           repro_before=False, repro_after=True, after=after, flaky=flaky)
+        finally:
+            self.patcher.cleanup(iso)
+
+    def validate_together(self, repo_path: str, patches: list[RepairPatch], baseline: TestBaseline) -> str | None:
+        """Applique toutes les corrections dans UNE copie et relance les tests. None = tout tient ensemble,
+        sinon le problème en clair (lignes en conflit, correction ou test d'origine cassé)."""
+        if baseline.sandbox_image and self.runner.mode == "docker":
+            self.runner.image = baseline.sandbox_image
+        iso = self.patcher.create_isolated_workspace(repo_path)
+        try:
+            repro: list[str] = []
+            for i, patch in enumerate(patches):
+                applied = self.patcher.apply_patch(iso, patch, write_repro_test=False)
+                if not applied.success:
+                    return f"{patch.defect_id} touche les mêmes lignes qu'une autre correction"
+                target = Path(patch.repro_test_file or "tests/test_repro.py")
+                # un fichier par défaut : deux défauts du même module ont le même nom de test
+                rel = self._write_test_file(iso, str(target.with_name(f"{target.stem}_{i}.py")), patch.repro_test_code)
+                if rel:
+                    repro.append(rel)
+            run = self.runner.run_pytest(iso, baseline.deps_dir, repro, timeout=settings.SCOPED_TIMEOUT)
+            if not run.all_passed:
+                return "au moins un test de reproduction échoue (" + ", ".join(run.failed_tests[:3]) + ")"
+            base = baseline.test_run
+            if base.timed_out or base.duration_seconds > settings.SCOPED_SUITE_THRESHOLD:
+                return None   # shortcut: suite trop longue, régressions croisées non cherchées ; à cibler si besoin
+            budget = self.suite_budget(base.duration_seconds)
+            broken = set(base.passed_tests)
+            for _ in range(2):   # seul un échec reproduit compte (tests instables)
+                if not broken:
+                    break
+                broken -= set(self.runner.run_pytest(iso, baseline.deps_dir, ignore=repro, timeout=budget).passed_tests)
+            return f"{len(broken)} test(s) d'origine cassé(s) ({', '.join(sorted(broken)[:3])})" if broken else None
         finally:
             self.patcher.cleanup(iso)
 

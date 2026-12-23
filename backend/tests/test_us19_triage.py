@@ -92,6 +92,14 @@ def test_reponse_invalide_ou_panne_laisse_les_candidats_inchanges():
     assert DefectTriager(router=Boom()).triage(".", cands) == cands
 
 
+def test_le_modele_local_ne_juge_jamais_les_defauts():
+    from llm.llm_router import LLMRouter
+    for policy in ("quality", "frugal", "cloud_only", "local_only"):
+        assert "local" not in LLMRouter(task="triage", policy=policy).tier_order(), policy
+    cands = [cand(1)]
+    assert DefectTriager(router=LLMRouter(task="triage", policy="local_only")).triage(".", cands) == cands
+
+
 # ---------------- intégration orchestrateur ----------------
 
 def test_l_orchestrateur_traite_d_abord_les_bugs_confirmes_et_laisse_le_bruit_en_dernier():
@@ -611,19 +619,17 @@ def test_jeton_github_seulement_si_active_et_vers_github(monkeypatch):
 
 
 def test_clone_prive_jeton_hors_ligne_de_commande_et_masque(monkeypatch, tmp_path):
-    import subprocess
-    from types import SimpleNamespace as NS
     from analyzer.repo_loader import RepoLoader, RepoLoaderError
     from core.config import settings
     monkeypatch.setattr(settings, "CLONE_WITH_TOKEN", True)
     monkeypatch.setattr(settings, "GITHUB_TOKEN", "ghp_secret")
     seen = {}
 
-    def fake_run(cmd, **kw):
-        seen["cmd"], seen["env"] = cmd, kw["env"]
-        return NS(returncode=128, stdout="", stderr="fatal: Authentication failed for ghp_secret")
+    def fake_git(self, cmd, env, deadline):
+        seen["cmd"], seen["env"] = cmd, env
+        return 128, "fatal: Authentication failed for ghp_secret"
 
-    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(RepoLoader, "_run_git", fake_git)
     try:
         RepoLoader(base_workspace_dir=str(tmp_path)).clone_repository("https://github.com/org/prive")
         raise AssertionError("le clone aurait dû échouer")

@@ -3,6 +3,7 @@
   "file": "stats.py",
   "bug_line": 8,
   "description": "Moyenne : division par n+1 au lieu de n",
+  "expected_type": "LOGIC_ERROR",
   "reference_fix": {
     "search_block": "    return sum(values) / (len(values) + 1)",
     "replace_block": "    return sum(values) / len(values)"

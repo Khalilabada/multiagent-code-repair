@@ -1,0 +1,65 @@
+{
+  "_doc": "Motifs génériques de bugs LOGIQUES (catégories classiques), utilisés par le RAG de localisation pour choisir quelles fonctions montrer au détecteur LLM quand le budget d'appels ne permet pas de tout lire. Ne pas y recopier le code de cas du benchmark : la mesure serait faussée.",
+  "patterns": [
+    {
+      "id": "LOC-01",
+      "title": "Comparaison de borne stricte au lieu de large (off-by-one)",
+      "example": "if age < 18: deny()  # 18 ans devrait passer\nif retries >= max_retries: stop()"
+    },
+    {
+      "id": "LOC-02",
+      "title": "Borne d'intervalle ou d'indice décalée de un",
+      "example": "for i in range(len(items) - 1): ...\nreturn data[len(data)]\nwhile i <= n: ..."
+    },
+    {
+      "id": "LOC-03",
+      "title": "Test de vérité sur une valeur optionnelle qui peut valoir 0, '' ou une fonction fausse",
+      "example": "def run(cb=None, timeout=None):\n    if timeout:  # 0 ignoré\n    port = port or 8080  # 0 remplacé"
+    },
+    {
+      "id": "LOC-04",
+      "title": "None non géré : attribut ou appel sur une valeur qui peut être None",
+      "example": "result = cache.get(k)\nreturn result.value\nmatch = re.match(p, s); match.group(1)"
+    },
+    {
+      "id": "LOC-05",
+      "title": "Collection vide non gérée : division, min, max, premier élément",
+      "example": "average = sum(xs) / len(xs)\nfirst = items[0]\nreturn max(values)"
+    },
+    {
+      "id": "LOC-06",
+      "title": "Valeur de remplissage ou sentinelle qui fuit dans le résultat",
+      "example": "padded = pad(chunk, fill=None)\nresult.extend(padded)  # le remplissage ressort"
+    },
+    {
+      "id": "LOC-07",
+      "title": "Message d'erreur ou documentation qui contredit la condition testée",
+      "example": "if not low <= n <= high:\n    raise ValueError('n must be in ]low, high[')"
+    },
+    {
+      "id": "LOC-08",
+      "title": "Mauvais opérateur logique ou condition inversée",
+      "example": "if a and not b or c: ...\nif x is not None and x == 0  # condition jamais vraie"
+    },
+    {
+      "id": "LOC-09",
+      "title": "Mutation d'un argument ou d'une valeur par défaut partagée",
+      "example": "def add(x, acc=[]):\n    acc.append(x)\n    return acc"
+    },
+    {
+      "id": "LOC-10",
+      "title": "Exception avalée ou mauvais type d'exception attrapé",
+      "example": "try:\n    parse(x)\nexcept Exception:\n    pass"
+    },
+    {
+      "id": "LOC-11",
+      "title": "Résultat incorrect pour une entrée limite : vide, un seul élément, négatif",
+      "example": "if len(seq) == 1: return seq  # cas vide oublié\nreturn n // 2  # négatifs arrondis vers le bas"
+    },
+    {
+      "id": "LOC-12",
+      "title": "Itérateur consommé deux fois ou générateur épuisé",
+      "example": "it = iter(data)\nfirst = list(it)\nsecond = list(it)  # vide"
+    }
+  ]
+}

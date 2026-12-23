@@ -1,13 +1,12 @@
 
 import sys
 from pathlib import Path
-import chromadb
-from chromadb.config import Settings as ChromaSettings
 
 # Ajouter backend au path pour importer core
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from core.config import settings
+from rag.client import open_client
 from core.schemas import KnowledgeDocument
 from rag.corpus_loader import CorpusLoader
 
@@ -27,10 +26,7 @@ class StaticRAGIndexer:
         self.persist_dir.mkdir(parents=True, exist_ok=True)
 
         # Initialisation du client persistant ChromaDB
-        self.client = chromadb.PersistentClient(
-            path=str(self.persist_dir),
-            settings=ChromaSettings(anonymized_telemetry=False)
-        )
+        self.client = open_client(self.persist_dir)
 
         # Collection dédiée au RAG statique
         self.collection_name = settings.CHROMA_STATIC_COLLECTION

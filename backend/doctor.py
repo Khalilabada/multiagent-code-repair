@@ -56,6 +56,8 @@ def check() -> list[tuple[str, str, str]]:
     ruff = shutil.which("ruff") or (Path(sys.executable).parent / "ruff.exe").exists() or (Path(sys.executable).parent / "ruff").exists()
     out.append((OK if ruff else KO, "Ruff (analyse statique)", "pip install ruff"))
     out.append((OK if shutil.which("git") else KO, "git", "Installer git (clonage des dépôts)"))
+    out.append((WARN if settings.SANDBOX_MODE.lower() == "local" else OK, f"Sandbox : {settings.SANDBOX_MODE}",
+                "SANDBOX_MODE=local exécute le code analysé SANS isolation : réservé au développement (CdC §12)"))
 
     docker_ok = False
     if shutil.which("docker"):

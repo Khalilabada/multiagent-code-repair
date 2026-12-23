@@ -14,7 +14,6 @@ import ast
 import builtins
 import json
 import re
-import shutil
 import subprocess
 import sys
 
@@ -72,6 +71,8 @@ def new_undefined_names(original: str, patched: str) -> list[str]:
 def insert_imports(code: str, imports: list[str]) -> str:
     """Insère les lignes d'import manquantes après le dernier import de tête de module
     (ou après la docstring). Idempotent."""
+    if code.startswith("\ufeff"):   # BOM : doit rester le tout premier caractère du fichier
+        return "\ufeff" + insert_imports(code[1:], imports)
     present = {l.strip() for l in code.splitlines()}
     todo = [i for i in imports if i.strip() not in present]
     if not todo:
@@ -94,12 +95,17 @@ def insert_imports(code: str, imports: list[str]) -> str:
 
 def resolve_missing_imports(original: str, patched: str) -> tuple[list[str], list[str]]:
     """Retourne (imports à ajouter, noms indéfinis non résolubles).
-    Seuls les modules de la bibliothèque standard sont ajoutés automatiquement."""
+    Seuls les modules et noms courants de la bibliothèque standard sont ajoutés automatiquement."""
     stdlib = getattr(sys, "stdlib_module_names", frozenset())
     add, unresolved = [], []
     for name in new_undefined_names(original, patched):
-        (add if name in stdlib else unresolved).append(name)
-    return [f"import {n}" for n in add], unresolved
+        if name in stdlib and name not in STDLIB_SYMBOLS:
+            add.append(f"import {name}")
+        elif name in STDLIB_SYMBOLS:      # Any, Path, defaultdict...
+            add.append(f"from {STDLIB_SYMBOLS[name]} import {name}")
+        else:
+            unresolved.append(name)
+    return add, unresolved
 
 
 # Noms courants de la bibliothèque standard : s'ils sont utilisés sans être définis ni importés (F821),
@@ -156,20 +162,46 @@ def stdlib_import_fix(source: str, snippet: str) -> tuple[str, str, list[str]] |
     return anchor, anchor + "\n" + new, missing
 
 
-def _ruff_command() -> list[str] | None:
+def changed_signature(original: str, patched: str) -> str | None:
+    """Message si le patch casse les appelants : paramètre supprimé/renommé, ou nouveau paramètre obligatoire.
+    Changer une valeur par défaut (`x=[]` -> `x=None`) ou ajouter self/cls reste permis."""
+    def params(code: str) -> dict[str, tuple[list[str], set[str]]]:
+        out = {}
+
+        def visit(node, prefix):
+            for child in ast.iter_child_nodes(node):
+                if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    a = child.args
+                    pos = [p.arg for p in a.posonlyargs + a.args]
+                    required = pos[: len(pos) - len(a.defaults)] + [
+                        p.arg for p, d in zip(a.kwonlyargs, a.kw_defaults) if d is None]
+                    names = pos + [p.arg for p in a.kwonlyargs] + [v.arg for v in (a.vararg, a.kwarg) if v]
+                    out[prefix + child.name] = (names, set(required))
+                named = isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                visit(child, f"{prefix}{child.name}." if named else prefix)
+        visit(ast.parse(code), "")
+        return out
+
     try:
-        r = subprocess.run([sys.executable, "-m", "ruff", "--version"], capture_output=True, timeout=10)
-        if r.returncode == 0:
-            return [sys.executable, "-m", "ruff"]
-    except (OSError, subprocess.SubprocessError):
-        pass
-    exe = shutil.which("ruff")
-    return [exe] if exe else None
+        before, after = params(original), params(patched)
+    except SyntaxError:
+        return None
+    for name, (old, old_required) in before.items():
+        if name not in after:
+            continue
+        new, required = after[name]
+        removed = [p for p in old if p not in new and p not in ("self", "cls")]
+        added = sorted(required - old_required - {"self", "cls"})
+        if removed or added:
+            return (f"Le patch change les paramètres de `{name}` (supprimés : {removed or 'aucun'}, devenus "
+                    f"obligatoires : {added or 'aucun'}) : les appels existants casseraient. Garde la signature.")
+    return None
 
 
 def _flagged_lines(code: str, rule: str) -> list[tuple[int, str]] | None:
     """[(ligne, texte de la ligne)] signalés par Ruff pour `rule` ; None si Ruff est indisponible."""
-    cmd = _ruff_command()
+    from analyzer.static_analyzer import StaticAnalyzer
+    cmd = StaticAnalyzer._ruff_command()
     if cmd is None:
         return None
     try:
@@ -190,6 +222,41 @@ def _flagged_lines(code: str, rule: str) -> list[tuple[int, str]] | None:
     return out
 
 
+# Règles de pure mise en forme : Ruff les corrige sans risque. S'il n'y arrive pas, une IA n'a rien à y gagner.
+_TOOL_ONLY = re.compile(r"(E[1-5]|W\d|F401$)")
+
+
+def is_tool_only(candidate) -> bool:
+    return (candidate.language.lower() == "python"
+            and _TOOL_ONLY.match((candidate.linter_rule or "").upper()) is not None)
+
+
+def ruff_style_fix(source: str, rule: str, line: int) -> tuple[str, str] | None:
+    """(bloc, remplacement) calculé par Ruff pour la ligne signalée, sans IA. None si Ruff ne sait pas la corriger."""
+    import difflib
+    from analyzer.static_analyzer import StaticAnalyzer
+    cmd = StaticAnalyzer._ruff_command()
+    if cmd is None:
+        return None
+    args = (["format", f"--range={line}:1-{line}:2"] if rule.upper().startswith(("E1", "E2", "E3", "E5", "W"))
+            else ["check", "--fix-only", "--quiet", f"--select={rule}"])
+    try:
+        out = subprocess.run([*cmd, *args, "--isolated", "--no-cache", "--stdin-filename", "x.py", "-"],
+                             input=source.encode("utf-8"), capture_output=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    fixed = out.stdout.decode("utf-8", errors="replace").replace("\r\n", "\n")
+    if out.returncode != 0 or not fixed.strip():
+        return None
+    old, new = source.split("\n"), fixed.split("\n")
+    for tag, a, b, c, d in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
+        if tag != "equal" and a < line <= max(b, a + 1):
+            search, replace = "\n".join(old[a:b]), "\n".join(new[c:d])
+            too_long = rule.upper() == "E501" and any(len(row) > 88 for row in new[c:d])
+            return None if too_long or not search.strip() else (search, replace)
+    return None
+
+
 def unresolved_linter_defect(original: str, patched: str, rule: str, line: int) -> str | None:
     """Message si le diagnostic Ruff exact (même règle, même texte de ligne) est toujours présent
     après le patch : le défaut annoncé n'est PAS corrigé (ex. le patch a modifié une autre ligne).
@@ -205,10 +272,102 @@ def unresolved_linter_defect(original: str, patched: str, rule: str, line: int) 
     after = _flagged_lines(patched, rule)
     if after is None:
         return None
+    if rule == "S310" and re.search(r"https?\b", "\n".join(set(patched.split("\n")) - set(original.split("\n")))):
+        return None   # Ruff signale tout urlopen(variable), même après un contrôle du schéma : au test de juger
     if sum(1 for _, t in after if t == text) >= sum(1 for _, t in before if t == text):
         return (f"Le diagnostic Ruff [{rule}] sur la ligne `{text[:80]}` est toujours présent après le patch : "
                 "le défaut annoncé n'est pas corrigé (le patch a modifié autre chose).")
     return None
+
+
+def broken_by_patch(original: str, patched: str) -> list[str]:
+    """Deux erreurs réelles de patchs acceptés à tort : « \\text » du JSON devenu tabulation + « ext », et variable
+    toujours affectée avant, mais seulement dans un `if` après, alors que la suite l'utilise encore."""
+    issues = []
+    for line in set(patched.split("\n")) - set(original.split("\n")):
+        if re.search(r"\S.*[\t\b\f\v]\w", re.sub(r"(['\"]).*?\1", "", line.split("#")[0])):
+            issues.append(f"Caractère de contrôle au milieu du code (« \\ » mal échappé en JSON ?) : `{line.strip()[:80]}`.")
+    try:
+        new = sorted(_maybe_unbound(ast.parse(patched)) - _maybe_unbound(ast.parse(original)))
+    except SyntaxError:
+        return issues
+    if new:
+        issues.append(f"Variable(s) affectée(s) seulement dans un `if`, puis utilisée(s) après : {', '.join(new)} "
+                      "(NameError si la condition est fausse). Traite aussi l'autre cas.")
+    return issues
+
+
+def _maybe_unbound(tree: ast.AST) -> set[str]:
+    def names(nodes, ctx) -> list[str]:
+        return [n.id for node in nodes for n in ast.walk(node) if isinstance(n, ast.Name) and isinstance(n.ctx, ctx)]
+
+    total = names([tree], ast.Store)
+    params = {n.arg for n in ast.walk(tree) if isinstance(n, ast.arg)}
+    out: set[str] = set()
+    for node in ast.walk(tree):
+        for body in (getattr(node, "body", None), getattr(node, "orelse", None)):
+            for i, st in enumerate(body if isinstance(body, list) else []):
+                if isinstance(st, ast.If) and not st.orelse:
+                    inside = names([st], ast.Store)
+                    later = names([s for s in body[i + 1:] if not isinstance(s, ast.If)], ast.Load)
+                    out |= {n for n in set(inside) & set(later) - params if inside.count(n) == total.count(n)}
+    return out
+
+
+# Modules sans écran ni matériel dans la sandbox, ou d'un autre système : à simuler dans un test
+_DESKTOP = {"tkinter", "turtle", "winsound", "msvcrt", "winreg", "curses"}
+
+
+def script_modules(source: str, file_path: str) -> list[str] | None:
+    """
+    None si le module s'importe normalement. Sinon (nom impossible comme « source-code.py », code exécuté dès l'import,
+    interface graphique) : modules externes que le test devra simuler pour charger le vrai fichier.
+    """
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return None
+    imported = {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+    imported |= {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module and n.level == 0}
+    runs = any(isinstance(n, (ast.While, ast.For)) or (isinstance(n, ast.Expr) and isinstance(n.value, ast.Call))
+               or (isinstance(n, ast.Assign) and isinstance(n.value, ast.Call)
+                   and any(isinstance(c, ast.Call) and ast.unparse(c.func) in {"input", "requests.get", "requests.post", "Tk", "tk.Tk"}
+                           for c in ast.walk(n.value)))
+               for n in tree.body)
+    named = all(p.isidentifier() for p in re.sub(r"\.py$", "", file_path.replace("\\", "/")).split("/"))
+    desktop = {m.split(".")[0] for m in imported} & _DESKTOP
+    if named and not runs and not desktop:
+        return None
+    return sorted(m for m in imported
+                  if m.split(".")[0] in _DESKTOP or m.split(".")[0] not in sys.stdlib_module_names)
+
+
+def stub_code(source: str, externals: list[str]) -> str:
+    """Fonction `simuler(monkeypatch)` prête à coller dans le test. Pour `from X import *`, le module simulé ne donne que
+    les noms que X exporte vraiment : un nom réellement absent (pyautogui) lève toujours son NameError."""
+    from analyzer.static_analyzer import _stdlib_exports
+    tree = ast.parse(source)
+    starred = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and any(a.name == "*" for a in n.names)}
+    lines, done = ["def simuler(monkeypatch):"], set()
+    for full in externals:
+        parts = full.split(".")
+        for i in range(1, len(parts) + 1):
+            name = ".".join(parts[:i])
+            if name in done:
+                continue
+            done.add(name)
+            if name in starred:
+                exports = _stdlib_exports(name)
+                used = sorted(undefined_names(source) & exports) if exports is not None else sorted(undefined_names(source))
+                lines.append(f"    module = types.ModuleType({name!r})")
+                lines += [f"    module.{n} = MagicMock()" for n in used]
+            elif i > 1:
+                parent = ".".join(parts[:i - 1])
+                lines += ["    module = MagicMock()", f"    sys.modules[{parent!r}].{parts[i - 1]} = module"]
+            else:
+                lines.append("    module = MagicMock()")
+            lines.append(f"    monkeypatch.setitem(sys.modules, {name!r}, module)")
+    return "\n".join(lines if len(lines) > 1 else lines + ["    pass"])
 
 
 def is_tautological_test(test_code: str) -> bool:

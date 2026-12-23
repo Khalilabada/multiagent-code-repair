@@ -1,15 +1,46 @@
+import ast
+import importlib
 import os
 import re
 import sys
 import json
 import shutil
 import subprocess
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 from pathlib import Path
 
 # Ajouter backend au path pour importer core
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from core.schemas import DefectCandidate, DefectType, DetectionSource
+
+
+@lru_cache(maxsize=64)
+def _stdlib_exports(module: str) -> "frozenset[str] | None":
+    """Noms donnés par `from module import *`. Bibliothèque standard seulement : le code du dépôt n'est jamais exécuté."""
+    root = module.split(".")[0]
+    if root not in sys.stdlib_module_names or root in {"antigravity", "this", "idlelib", "test", "__main__"}:
+        return None
+    try:
+        mod = importlib.import_module(module)
+    except Exception:   # module d'un autre système, tkinter absent...
+        return None
+    return frozenset(getattr(mod, "__all__", None) or [n for n in dir(mod) if not n.startswith("_")])
+
+
+def star_import_exports(path: Path, name: str) -> "bool | None":
+    """Le nom vient-il d'un `import *` du fichier ? True / False, ou None si un module n'est pas vérifiable."""
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8-sig", errors="ignore"))
+    except (OSError, SyntaxError, ValueError):
+        return None
+    exports = [_stdlib_exports(n.module) if n.level == 0 and n.module else None for n in ast.walk(tree)
+               if isinstance(n, ast.ImportFrom) and any(a.name == "*" for a in n.names)]
+    if any(e and name in e for e in exports):
+        return True
+    return None if not exports or None in exports else False
 
 
 class StaticAnalyzer:
@@ -55,7 +86,10 @@ class StaticAnalyzer:
         lang = language.lower()
 
         if lang == "python":
-            return self._analyze_python_ruff(path) + self._analyze_python_mypy(path) + self._analyze_python_semgrep(path)
+            # Trois outils indépendants : lancés ensemble, on n'attend que le plus lent
+            passes = (self._analyze_python_ruff, self._analyze_python_mypy, self._analyze_python_semgrep)
+            with ThreadPoolExecutor(max_workers=len(passes)) as pool:
+                return [c for found in pool.map(lambda run: run(path), passes) for c in found]
         elif lang == "javascript":
             return self._analyze_javascript_eslint(path)
         elif lang == "java":
@@ -79,6 +113,7 @@ class StaticAnalyzer:
         cmd = [
             *ruff_cmd, "check",
             "--output-format=json",
+            "--isolated",   # une configuration Ruff du dépôt, invalide ou très permissive, masquait les défauts
             "--select=E,F,B,SIM,S",
             str(path),
         ]
@@ -105,9 +140,18 @@ class StaticAnalyzer:
                 rule_code = issue.get("code", "UNKNOWN")
                 file_abs = Path(issue.get("filename", ""))
                 try:
-                    file_rel = str(file_abs.relative_to(path))
+                    file_rel = file_abs.relative_to(path).as_posix()
                 except Exception:
                     file_rel = file_abs.name
+
+                message = issue.get("message", "")
+                if rule_code == "F405":
+                    name = re.match(r"`(\w+)`", message)
+                    exported = star_import_exports(file_abs, name.group(1)) if name else None
+                    if exported:
+                        continue   # `Button` vient bien de tkinter : aucun défaut
+                    if exported is False:
+                        rule_code, message = "F821", f"Undefined name `{name.group(1)}` (absent des modules importés par *)"
 
                 loc = issue.get("location", {})
                 end_loc = issue.get("end_location", {})
@@ -128,8 +172,8 @@ class StaticAnalyzer:
                         code_snippet=snippet,
                         defect_type=defect_type,
                         linter_rule=rule_code,
-                        description=issue.get("message", "Anomalie détectée par linter"),
-                        evidence=f"Ruff [{rule_code}] ligne {line_start}: {issue.get('message')}",
+                        description=message or "Anomalie détectée par linter",
+                        evidence=f"Ruff [{rule_code}] ligne {line_start}: {message}",
                         confidence=confidence,
                         detection_source=DetectionSource.LINTER,
                     )
@@ -156,6 +200,23 @@ class StaticAnalyzer:
     }
     _MYPY_LINE = re.compile(r"^(?P<file>.+?):(?P<line>\d+):(?:\d+:)?\s*error:\s*(?P<msg>.*?)\s*\[(?P<code>[\w-]+)\]\s*$")
 
+    @staticmethod
+    def _mypy_files(path: Path) -> list[str]:
+        """Fichiers à typer. Un seul fichier illisible (Python 2, gabarit) ferait abandonner mypy sur TOUT le dépôt."""
+        from analyzer.defect_filter import is_test_file
+        from analyzer.repo_files import iter_repo_files
+        out = []
+        for f in iter_repo_files(path):
+            rel = f.relative_to(path).as_posix()
+            if f.suffix != ".py" or is_test_file(rel):
+                continue
+            try:
+                ast.parse(f.read_bytes())
+            except (SyntaxError, ValueError, OSError, RecursionError):
+                continue
+            out.append(rel)
+        return out
+
     def _analyze_python_mypy(self, path: Path) -> list[DefectCandidate]:
         """
         Passe de typage mypy : complète Ruff avec des bugs qu'un linter ne voit pas (ex. `x.attr` quand x peut être None).
@@ -164,16 +225,25 @@ class StaticAnalyzer:
         from core.config import settings
         if not getattr(settings, "MYPY_ENABLED", True):
             return []
+        files = self._mypy_files(path)
+        if not files:
+            return []
         try:
-            res = subprocess.run(
-                [sys.executable, "-m", "mypy", "--ignore-missing-imports", "--follow-imports=skip",
-                 "--check-untyped-defs", "--no-error-summary", "--no-color-output", "--no-pretty",
-                 "--show-column-numbers", "--show-error-codes", "--cache-dir=nul" if sys.platform == "win32"
-                 else "--cache-dir=/dev/null", "--exclude", r"(^|/)(venv|\.venv|node_modules|tests?|build|dist)(/|$)",
-                 str(path)],
-                cwd=str(path), capture_output=True, text=True,
-                encoding="utf-8", errors="ignore", timeout=getattr(settings, "MYPY_TIMEOUT", 120),
-            )
+            with tempfile.TemporaryDirectory() as tmp:   # liste dans un fichier : ligne de commande limitée sous Windows
+                listing = Path(tmp) / "files.txt"
+                listing.write_text("\n".join(files), encoding="utf-8")
+                res = subprocess.run(
+                    # -P et --config-file vide : le dépôt analysé n'est pas fiable. Sans eux, son json.py ou un plugin
+                    # déclaré dans son mypy.ini s'exécutait sur la machine hôte, hors sandbox.
+                    [sys.executable, "-P", "-m", "mypy", "--config-file=",
+                     "--ignore-missing-imports", "--follow-imports=skip",
+                     "--explicit-package-bases", "--namespace-packages",   # deux utils.py ne bloquent plus tout
+                     "--check-untyped-defs", "--no-error-summary", "--no-color-output", "--no-pretty",
+                     "--show-column-numbers", "--show-error-codes",
+                     "--cache-dir=nul" if sys.platform == "win32" else "--cache-dir=/dev/null", f"@{listing}"],
+                    cwd=str(path), capture_output=True, text=True, env={**os.environ, "PYTHONUTF8": "1"},
+                    encoding="utf-8", errors="ignore", timeout=getattr(settings, "MYPY_TIMEOUT", 120),
+                )
         except Exception as exc:   # mypy absent, délai dépassé... : la détection se poursuit sans cette passe
             print(f"⚠️ Passe mypy ignorée : {type(exc).__name__}")
             return []
@@ -181,15 +251,15 @@ class StaticAnalyzer:
         out: list[DefectCandidate] = []
         for raw in res.stdout.splitlines():
             m = self._MYPY_LINE.match(raw.strip())
-            if not m or m.group("code") not in self.MYPY_CODES:
-                continue
+            if not m or m.group("code") not in self.MYPY_CODES or "unknown type" in m.group("msg"):
+                continue   # « unknown type » : mypy n'a pas su déduire un type, ce n'est pas un bug
             file_abs = Path(m.group("file"))
             if not file_abs.is_absolute():
                 file_abs = path / file_abs
             try:
-                file_rel = str(file_abs.resolve().relative_to(path))
+                file_rel = file_abs.resolve().relative_to(path).as_posix()
             except Exception:
-                file_rel = str(file_abs)
+                file_rel = file_abs.as_posix()
             line = int(m.group("line"))
             code = m.group("code")
             label, confidence = self.MYPY_CODES[code]
@@ -251,9 +321,9 @@ class StaticAnalyzer:
             if not file_abs.is_absolute():
                 file_abs = path / file_abs
             try:
-                file_rel = str(file_abs.resolve().relative_to(path))
+                file_rel = file_abs.resolve().relative_to(path).as_posix()
             except Exception:
-                file_rel = str(file_abs)
+                file_rel = file_abs.as_posix()
             line = int(r.get("start", {}).get("line", 1))
             end = int(r.get("end", {}).get("line", line))
             try:
@@ -296,7 +366,7 @@ class StaticAnalyzer:
             for file_entry in files_report:
                 file_abs = Path(file_entry.get("filePath", ""))
                 try:
-                    file_rel = str(file_abs.relative_to(path))
+                    file_rel = file_abs.relative_to(path).as_posix()
                 except Exception:
                     file_rel = file_abs.name
 
@@ -384,7 +454,7 @@ class StaticAnalyzer:
         if not file_path.exists() or not file_path.is_file():
             return "N/A"
         try:
-            lines = file_path.read_text(encoding="utf-8", errors="ignore").splitlines()
+            lines = file_path.read_text(encoding="utf-8-sig", errors="ignore").splitlines()
             s_idx = max(0, start - 1)
             e_idx = min(len(lines), end)
             selected = lines[s_idx:e_idx]
@@ -406,6 +476,7 @@ class StaticAnalyzer:
         return DefectType.STYLE_VIOLATION
 
     @staticmethod
+    @lru_cache(maxsize=1)   # `ruff --version` était relancé à chaque contrôle de patch
     def _ruff_command() -> "list[str] | None":
         """
         Commande Ruff utilisable : d'abord via l'interpréteur courant (fonctionne même
@@ -413,11 +484,11 @@ class StaticAnalyzer:
         """
         try:
             probe = subprocess.run(
-                [sys.executable, "-m", "ruff", "--version"],
+                [sys.executable, "-P", "-m", "ruff", "--version"],
                 capture_output=True, timeout=30,
             )
             if probe.returncode == 0:
-                return [sys.executable, "-m", "ruff"]
+                return [sys.executable, "-P", "-m", "ruff"]
         except (OSError, subprocess.SubprocessError):
             pass
         exe = shutil.which("ruff")

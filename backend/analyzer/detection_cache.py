@@ -7,8 +7,9 @@ l'empreinte SHA-256 du prompt COMPLET (code, chemin, signaux du linter, contexte
 l'empreinte change et le LLM est rappelé. Aucune clé ni aucun secret n'est stocké, seulement le code analysé
 (déjà présent dans workspace_temp) et la réponse.
 
-Fiabilité : une réponse « aucun défaut » n'est gardée que si elle vient d'un modèle de détection préféré
-(DETECT_PREFERRED_MODELS) ; sinon un modèle faible qui a répondu « rien » ferait rater le bug à chaque relance.
+Fiabilité : seule une réponse d'un modèle de détection préféré (DETECT_PREFERRED_MODELS) est gardée. La réponse
+d'un modèle faible, vide OU partielle (un faux défaut, le vrai bug raté), empêcherait le bon modèle de relire
+ce morceau pendant DETECT_CACHE_DAYS.
 """
 from __future__ import annotations
 
@@ -30,7 +31,7 @@ def _key(prompt: str) -> str:
 
 
 def _preferred(source: str) -> bool:
-    wanted = [w.strip().lower() for w in settings.DETECT_PREFERRED_MODELS.split(",") if w.strip()]
+    wanted = [w.strip().lower() for w in f"{settings.DETECT_PREFERRED_MODELS},{settings.DETECT_STRONG_MODELS}".split(",") if w.strip()]
     return any(w in (source or "").lower() for w in wanted)
 
 
@@ -53,7 +54,7 @@ def put(prompt: str, raw: str, source: str, empty: bool) -> None:
     """Garde la réponse (écriture atomique : sûre avec les appels de détection parallèles)."""
     if not settings.DETECT_CACHE or not raw or source == "cache":
         return
-    if empty and not _preferred(source):
+    if not _preferred(source):
         return
     folder = _dir()
     try:

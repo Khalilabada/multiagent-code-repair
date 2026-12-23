@@ -1,3 +1,6 @@
+@import '@fontsource-variable/archivo/standard.css';
+@import '@fontsource-variable/jetbrains-mono/wght.css';
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -9,6 +12,10 @@
   h1, h2, h3, h4 {
     @apply text-slate-900;
   }
+  h1 {
+    font-stretch: 112%;
+    text-wrap: balance;
+  }
   :focus-visible {
     @apply outline-none ring-2 ring-brand-500 ring-offset-1;
   }
@@ -16,16 +23,16 @@
 
 @layer components {
   .card {
-    @apply rounded-lg border border-slate-200 bg-white shadow-card;
+    @apply rounded-xl border border-slate-200 bg-white shadow-card;
   }
   .eyebrow {
-    @apply text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500;
+    @apply text-[13px] font-medium text-slate-500;
   }
   .btn {
     @apply inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50;
   }
   .btn-primary {
-    @apply inline-flex items-center justify-center gap-2 rounded-md bg-brand-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-brand-700 disabled:cursor-not-allowed disabled:bg-slate-300;
+    @apply inline-flex items-center justify-center gap-2 rounded-md bg-ink-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-ink-700 disabled:cursor-not-allowed disabled:bg-slate-300;
   }
   .input {
     @apply w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-100;
@@ -35,6 +42,23 @@
   }
   .alert-error {
     @apply rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800;
+  }
+}
+
+@layer components {
+  .page-title {
+    @apply text-3xl font-semibold tracking-tight;
+  }
+  .skip-link {
+    @apply sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-ink-900 focus:px-4 focus:py-2 focus:text-white;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
 
@@ -49,4 +73,29 @@
   details > * {
     display: block !important;
   }
+}
+
+/* Accueil : la largeur variable d'Archivo donne aux titres la carrure de la sculpture */
+.landing-h1 {
+  font-size: clamp(2.5rem, 5.4vw, 5rem);
+  font-stretch: 118%;
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  line-height: 0.98;
+}
+.landing-h2 {
+  font-size: clamp(1.65rem, 2.9vw, 2.5rem);
+  font-stretch: 112%;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+  text-wrap: balance;
+}
+.landing-figure {
+  margin-top: 0.25rem;
+  font-size: 2.25rem;
+  font-stretch: 112%;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
 }

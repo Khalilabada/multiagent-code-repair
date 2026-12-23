@@ -39,8 +39,9 @@ def copy_ignore(directory: str, names: list) -> set:
     Ce qu'on ne copie JAMAIS dans un espace isolé : environnements virtuels et dossiers de dépendances commités par
     erreur dans le dépôt (cas réel : 11 660 fichiers de venv/ recopiés à chaque validation, plusieurs minutes perdues),
     caches. Un dossier contenant pyvenv.cfg est un environnement virtuel, quel que soit son nom.
+    Ni aucun lien symbolique : il ferait copier un fichier de l'hôte (backend/.env) dans l'espace analysé.
     """
-    skipped = {n for n in names if n in _NEVER_COPY}
+    skipped = {n for n in names if n in _NEVER_COPY or (Path(directory) / n).is_symlink()}
     for n in names:
         if n not in skipped and (Path(directory) / n / "pyvenv.cfg").is_file():
             skipped.add(n)

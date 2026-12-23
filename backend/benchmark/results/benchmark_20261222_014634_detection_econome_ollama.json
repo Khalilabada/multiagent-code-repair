@@ -1,0 +1,83 @@
+{
+  "meta": {
+    "date": "2026-12-22 01:46",
+    "tdd_first": true,
+    "rag": true,
+    "validate": true,
+    "max_defects": 6,
+    "iterations": 2,
+    "repeat": 1
+  },
+  "summary": {
+    "detection_precision_lower_bound": 0.0,
+    "detection_f1": null,
+    "patches_produced": 0,
+    "wrong_patches": 0,
+    "wrong_patches_accepted_by_naive_criterion": 0,
+    "wrong_patches_blocked_by_proof": 0,
+    "cases": 4,
+    "detection_recall": 0.0,
+    "proven_fix_rate": 0.0,
+    "false_proofs": 0,
+    "proof_precision": null,
+    "correct_patch_rate": 0.0,
+    "unproven_correct": 0,
+    "missed": 4,
+    "avg_seconds": 883.6,
+    "avg_extra_defects": 5.2
+  },
+  "rows": [
+    {
+      "verdict": "MISSED",
+      "detected": false,
+      "status": null,
+      "patch_correct": null,
+      "extra_defects": 6,
+      "case": "bo_c1c25da",
+      "seconds": 706.4,
+      "pipeline_status": "COMPLETED",
+      "defects_detected": 268,
+      "errors": [],
+      "run": 1
+    },
+    {
+      "verdict": "MISSED",
+      "detected": false,
+      "status": null,
+      "patch_correct": null,
+      "extra_defects": 6,
+      "case": "bo_f5f5cd8",
+      "seconds": 606.9,
+      "pipeline_status": "COMPLETED",
+      "defects_detected": 263,
+      "errors": [],
+      "run": 1
+    },
+    {
+      "verdict": "MISSED",
+      "detected": false,
+      "status": null,
+      "patch_correct": null,
+      "extra_defects": 3,
+      "case": "mi_71e070b",
+      "seconds": 752.9,
+      "pipeline_status": "COMPLETED",
+      "defects_detected": 92,
+      "errors": [],
+      "run": 1
+    },
+    {
+      "verdict": "MISSED",
+      "detected": false,
+      "status": null,
+      "patch_correct": null,
+      "extra_defects": 6,
+      "case": "mi_af341af",
+      "seconds": 1468.1,
+      "pipeline_status": "COMPLETED",
+      "defects_detected": 98,
+      "errors": [],
+      "run": 1
+    }
+  ]
+}

@@ -121,7 +121,7 @@ class ProjectProfiler:
         path = path.resolve()
         for file in (iter_repo_files(path) if files is None else files):
             if file.suffix.lower() in extensions and not self._is_ignored(file, root=path):
-                source_files.append(str(file.relative_to(path)))
+                source_files.append(file.relative_to(path).as_posix())   # "/" partout : un diff en "\" est refusé par git apply
         return sorted(source_files)
 
     def _extract_dependencies(self, path: Path, language: str) -> list[str]:

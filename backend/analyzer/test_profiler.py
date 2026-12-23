@@ -85,7 +85,7 @@ class TestProfiler:
                 continue
             rel = file_path.relative_to(path).as_posix()
             if any(glob_match(rel, pattern) for pattern in lang_patterns):
-                discovered.add(str(file_path.relative_to(path)))
+                discovered.add(rel)
 
         return sorted(list(discovered))
 

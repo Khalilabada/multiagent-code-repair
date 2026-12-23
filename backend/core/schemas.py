@@ -214,6 +214,7 @@ class ValidationResult(BaseModel):
     sandbox_image        : str = Field(default="", description="Image utilisée, ex: sandbox-python:3.12")
     reason               : str = Field(default="", description="Explication lisible du verdict")
     error_output         : str | None = Field(None, description="Traces pytest utiles en cas d'échec")
+    regression_scope     : str = Field(default="full", description="full | scoped | none : étendue de la vérification des régressions")
 
 # RAG Dynamique
 

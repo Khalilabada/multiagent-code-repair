@@ -33,6 +33,7 @@ HYGIENE_RULES = frozenset({
     "S110", "S112", "S311", "S101", "S105", "S106", "S107", "S108", "S104",
     # Avertissements « à auditer » : le message reste tant que l'API est utilisée, aucun changement de code ne le supprime
     *(AUDIT_RULES - {"S301", "S324"}),   # S301 (pickle) et S324 (hachage faible) restent des défauts plausibles
+    "F403", "F405",   # import * : les vrais noms absents sont reclassés F821 par l'analyseur statique
     "E722", "B007", "B018", "F841", "E731", "B904", "PLR", "C4", "UP", "SIM", "RUF", "T20", "ERA",
 })
 
@@ -183,6 +184,10 @@ class DefectFilter:
         """
         def same_defect(a: DefectCandidate, b: DefectCandidate) -> bool:
             if a.file_path != b.file_path:
+                return False
+            # Un bug du LLM et un signal d'hygiène du linter (E501, SIM...) sur la même ligne sont deux défauts :
+            # fusionnés, le bug prendrait le type STYLE du linter et sortirait de la file de réparation.
+            if DetectionSource.LLM in (a.detection_source, b.detection_source) and is_hygiene(a) != is_hygiene(b):
                 return False
             if a.line_start == b.line_start and a.defect_type == b.defect_type:
                 return True

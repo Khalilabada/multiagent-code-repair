@@ -19,8 +19,10 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements.txt
       - run: pip install -r requirements.txt
-      # Tests hermétiques (sans LLM ni Docker) ; US06 exige l'image sandbox-python
-      - run: pytest tests --ignore=tests/test_us06_pipeline.py -q --timeout=120
+      # Image sandbox : la validation Docker (US06, cœur du CdC §8) est testée elle aussi
+      - run: docker build -f ../docker/sandboxes/Dockerfile.python --build-arg PYTHON_VERSION=3.11 -t sandbox-python:3.11 -t sandbox-python:latest ../docker/sandboxes
+      # Tests hermétiques : aucun appel LLM (réseau coupé par conftest.py)
+      - run: pytest tests -q --timeout=300
 
   frontend:
     runs-on: ubuntu-latest

@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     OLLAMA_MODEL_LIGHT: str = "qwen2.5-coder:7b"
     OLLAMA_EMBED_MODEL: str = "nomic-embed-text"
     OLLAMA_NUM_CTX    : int = 8192   # fenetre de contexte demandee (0 = defaut du modele, souvent 32k : gourmand en RAM/VRAM)
+    OLLAMA_KEEP_ALIVE : str = "30m"  # garde le modele en memoire entre deux appels (un rechargement coute 11 a 15 s)
 
     # LLM Cloud (OpenRouter)
     OPENROUTER_API_KEY : str = ""
@@ -47,6 +48,9 @@ class Settings(BaseSettings):
     CLOUD5_API_KEY : str = ""
     CLOUD5_BASE_URL: str = ""
     CLOUD5_MODEL   : str = ""
+    CLOUD6_API_KEY : str = ""
+    CLOUD6_BASE_URL: str = ""
+    CLOUD6_MODEL   : str = ""
     CLOUD_COOLDOWN : int = 60   # secondes pendant lesquelles un fournisseur épuisé est évité
 
     # IA frugale : Model Router (US10)
@@ -71,7 +75,7 @@ class Settings(BaseSettings):
 
     # Sandbox & Tests (US06)
     NO_TESTS_INSTALL_TIMEOUT: int = 120  # plafond d'installation quand le dépôt n'a aucun test (s)
-    INSTALL_TIMEOUT      : int = 300   # installation des dépendances du dépôt (s)
+    INSTALL_TIMEOUT      : int = 900   # installation des dépendances du dépôt (s) ; mesuré : 33 Mo = 10 min à 56 Ko/s
     TEST_TIMEOUT         : int = 30    # timeout strict PAR test (pytest-timeout)
     SUITE_TIMEOUT        : int = 600   # timeout global d'une exécution pytest (s)
     SCOPED_SUITE_THRESHOLD: int = 120  # au-delà (baseline), validation ciblée sur les tests liés au module
@@ -79,7 +83,7 @@ class Settings(BaseSettings):
     RAG_IN_DETECTION     : bool = False  # le RAG statique n'alimente pas la détection (aucun gain mesuré, fausses alertes)
     RAG_ENABLED          : bool = True  # False = aucun contexte RAG statique (mesure « sans RAG »)
     TDD_FIRST            : bool = True  # génère et vérifie ROUGE le test AVANT le patch
-    TDD_MAX_TEST_TRIES   : int = 2      # essais de génération du test rouge par défaut
+    TDD_MAX_TEST_TRIES   : int = 3      # essais de génération du test rouge par défaut
     EXCLUDE_EXAMPLES     : bool = True   # ignore examples/, docs/, demo/... : du code d'illustration, rarement testé
     SCOPED_TIMEOUT       : int = 240   # timeout de la suite ciblée (s)
     MAX_REPAIR_ITERATIONS: int = 3     # boucle Analysis/Repair/Validation par défaut (Anti-Piège 4)
@@ -88,7 +92,7 @@ class Settings(BaseSettings):
     SANDBOX_CPUS         : str = "1"
 
     # Orchestration (US08)
-    CLONE_TIMEOUT   : int = 180    # clonage Git (s)
+    CLONE_TIMEOUT   : int = 300    # clonage Git (s)
     MAX_REPO_FILES  : int = 30000  # préflight : au-delà, dépôt refusé (venv, node_modules, .git exclus) ; 0 = sans limite
     MAX_REPO_MB     : int = 500    # idem, taille totale en Mo ; 0 = sans limite
     PIPELINE_TIMEOUT: int = 3600   # budget global d'une exécution (s) ; au-delà, défauts restants SKIPPED
@@ -100,15 +104,27 @@ class Settings(BaseSettings):
     REPAIR_WORKERS: int = 3              # défauts réparés simultanément (1 = séquentiel ; chaque validation a sa copie isolée)
     LLM_MAX_CHUNKS_PER_FILE: int = 0   # plafond par fichier, les plus risqués d'abord (0 = aucun : seul le budget global compte)
     LLM_DETECT_UNIT_CHARS: int = 3000  # Python : morceaux alignés sur les fonctions (un bug ne se dilue pas dans 6 000 car.)
-    LLM_MAX_DETECT_CALLS: int = 100    # appels de détection pour tout le dépôt, aux morceaux les plus risqués (0 = illimité)
+    LLM_MAX_DETECT_CALLS: int = 120    # appels de détection par dépôt, aux morceaux les plus risqués (0 = illimité). Mesuré sur 4 vrais bugs (~100 morceaux par dépôt) : 40 appels -> bug lu 1/4, 60 -> 2/4, 80 -> 3/4 ; à 40 le benchmark réel tombait à 0/4
     # Détection : modèles essayés en PREMIER (mesuré sur 4 vrais bugs montrés fonction par fonction : gpt-oss-120b 4/4,
     # gemini flash-lite 2/4, qwen 27B 0 à 1/4). Le routeur adaptatif favorisait le plus rapide, qui répondait « rien ».
+    OLLAMA_DETECT_MODEL: str = "qwen2.5-coder:7b"   # secours local de la détection (vide = OLLAMA_MODEL_LIGHT)
+    DETECT_RAG_LOCALIZE: bool = False  # RAG de localisation : mesuré sans effet (bug lu 1/4, 2/4, 3/4 avec ou sans) et 2 à 3 fois plus lent : désactivé
     DETECT_CACHE: bool = True          # réutilise la réponse du LLM pour un morceau de code identique (relances, benchmark)
     DETECT_CACHE_DAYS: int = 14        # durée de vie d'une réponse en cache
+    REPAIR_INTENT_CONTEXT: bool = True  # le réparateur voit docstring, fonction entière, appels et tests existants
+    DETECT_MAX_WAIT: float = 30       # s : un modèle préféré limité par minute est attendu (au-delà : quota du jour, on passe)
+    DETECT_BUDGET: int = 300           # s : durée max de la détection IA (0 = illimitée) ; au-delà, le rapport dit ce qui n'a pas été lu
+    REPAIR_DEFECT_BUDGET: int = 300    # s : pas de nouvel essai pour un défaut au-delà (0 = illimité). Mesuré : jusqu'à 10 min pour un faux défaut
+    DETECT_WAIT_ROUNDS: int = 3        # nombre d'attentes successives par appel de détection
     DETECT_PREFERRED_MODELS: str = "gpt-oss-120b,gemini-3.5-flash-lite"
+    # Relecture des morceaux les plus risqués par des modèles plus forts mais lents (25 à 60 s) et limités à 5 appels/min,
+    # avec les clés Gemini déjà configurées. Mesuré sur 4 vrais bugs : gemini-4-helium 4/4 (8 réponses sur 8),
+    # gemini-3.5-flash 3/4, contre 2/4 pour les modèles rapides. Vide = désactivé.
+    DETECT_STRONG_MODELS: str = "gemini-4-helium,gemini-3.5-flash"
     TRIAGE_ENABLED          : bool = True   # vérification « vrai bug ? » par le LLM avant de choisir les défauts à réparer
     MYPY_ENABLED            : bool = True   # passe de typage mypy en plus de Ruff (bugs None, noms inconnus)
     MYPY_TIMEOUT            : int  = 120
+    SLOW_MODELS             : str  = "gemini-3-flash-preview,nemotron"   # essayés en dernier (mesuré : 72 % d'échecs ; 49 s par appel)
     ROUTER_ADAPTIVE         : bool = True   # essaie d'abord le fournisseur LLM le plus rapide et le plus fiable (mesuré)
     SEMGREP_ENABLED         : bool = True   # règles Semgrep locales (analyzer/semgrep_rules.yml)
     SEMGREP_TIMEOUT         : int  = 120
