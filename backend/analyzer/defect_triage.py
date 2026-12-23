@@ -222,6 +222,17 @@ class DefectTriager:
             self._router = LLMRouter(task="triage")   # même juge que la détection : un modèle faible ne doit pas l'annuler
         return self._router
 
+    def _ask_strong(self, prompt: str) -> tuple[str | None, str]:
+        """Réponse du modèle fort, ou rien une fois STRONG_BUDGET dépassé : le modèle rapide prend alors le relais."""
+        pool = ThreadPoolExecutor(max_workers=1)
+        try:
+            return pool.submit(self._strong.chat, prompt=prompt).result(
+                timeout=max(0.0, self._strong.deadline - time.monotonic()))
+        except TimeoutError:
+            return None, "délai dépassé"
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
+
     def _judge(self, prompt: str, batch: list[DefectCandidate]) -> dict[str, tuple[str, str]]:
         """Avis du modèle fort, sinon du modèle rapide. Mesuré sur 12 vrais bugs : le rapide en classe 8 en bruit.
         Son « bruit » n'écarte donc pas un défaut trouvé par l'IA : il devient un doute."""
@@ -232,7 +243,9 @@ class DefectTriager:
             if router is self._strong:
                 router.should_stop = getattr(self.router, "should_stop", lambda: False)
             raw, source = detection_cache.get(prompt + tag), "cache"   # même code, même verdict d'une analyse à l'autre
-            if raw is None:
+            if raw is None and router is self._strong:
+                raw, source = self._ask_strong(prompt)
+            elif raw is None:
                 raw, source = router.chat(prompt=prompt)
             parsed = self._parse(raw, ids)
             if not parsed:

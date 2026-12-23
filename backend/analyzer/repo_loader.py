@@ -166,7 +166,7 @@ class RepoLoader:
                 raise RepoLoaderError(f"Erreur inattendue : {str(e)}") from e
             raise
 
-    def line_dates(self, repo_dir: str, files: list[str], timeout: int = 40) -> dict[str, list[int]]:
+    def line_dates(self, repo_dir: str, files: list[str], timeout: int = 15) -> dict[str, list[int]]:
         """Date de dernière modification de chaque ligne (git blame). {} si l'historique manque ou tarde : simple aide au tri.
         L'historique vit dans un clone à part, supprimé ensuite : il alourdirait chaque copie isolée du dépôt."""
         if not (Path(repo_dir) / ".git").exists():   # sinon Git remonterait jusqu'au dépôt de CE projet

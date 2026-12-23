@@ -262,3 +262,57 @@ def test_modeles_forts_muets_n_allongent_pas_l_analyse(monkeypatch):
     router.cloud = [silent("a"), silent("b"), silent("c")]
     assert router.chat("x")[0] is None and asked == ["a"]   # délai dépassé pendant le 1er appel : les autres clés ne sont pas essayées
     assert router.chat("x")[0] is None and asked == ["a"]
+
+
+def test_appel_fort_en_cours_abandonne_a_la_fin_du_budget(tmp_path, monkeypatch):
+    """Cas réel : 15 morceaux déjà en cache, et pourtant 166 s de détection puis 198 s de tri à attendre des modèles muets."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from test_us21_detection_par_fonction import _orch
+    from analyzer.defect_triage import DefectTriager
+    monkeypatch.setattr(settings, "STRONG_BUDGET", 0.3)
+    monkeypatch.setattr(settings, "DETECT_CACHE", False)
+    orch, profile, _ = _orch(tmp_path, {"m.py": "def f(x):\n    return x\n"})
+    bug = _style("LLM_DETECT", 2)
+    monkeypatch.setattr(orch.detector, "detect_in_code", lambda **k: [bug], raising=False)
+    orch.strong_detector = SimpleNamespace(sources=Counter(), detect_in_code=lambda **k: time.sleep(3) or [])
+    start = time.monotonic()
+    assert len(orch._detect(str(tmp_path), profile)) == 1
+    detection = time.monotonic() - start
+
+    fast = SimpleNamespace(chat=lambda prompt: ('{"verdicts": [{"id": "DEF-001", "verdict": "REAL", "reason": "r"}]}', "rapide"))
+    silent = SimpleNamespace(chat=lambda prompt: time.sleep(3) or (None, ""))
+    start = time.monotonic()
+    judged = DefectTriager(router=fast, strong_router=silent).triage(
+        str(tmp_path), [_style("F821", 1).model_copy(update={"defect_type": DefectType.RUNTIME_ERROR})])
+    assert judged[0].triage_verdict == "REAL"   # le modèle rapide a pris le relais
+    assert detection < 2.5 and time.monotonic() - start < 2.5
+
+
+def test_rag_trouve_la_fiche_en_francais_et_en_anglais(tmp_path, monkeypatch):
+    """Cas réel : 9 défauts sur 63 seulement recevaient une fiche, le code et les mots absents des fiches noyaient la question."""
+    from benchmark.rag_quiz import score
+    from rag.retriever import StaticRAGRetriever
+    monkeypatch.setattr(settings, "CHROMA_PERSIST_DIR", str(tmp_path / "kb"))
+    rag = StaticRAGRetriever()
+    result = score(lambda q: [d["id"] for d in rag.retrieve(f"LLM_DETECT {q}", "python", 2)])
+    assert result["bonne_fiche_dans_les_2"] >= 0.7 * result["questions"], result
+    assert result["fiche_hors_sujet_donnee"] <= 0.2 * result["sans_fiche"], result
+
+
+def test_la_detection_garde_des_demandes_pour_la_reparation(monkeypatch):
+    from llm.llm_router import LLMRouter
+    monkeypatch.setattr(LLMRouter, "_LEFT", {})
+    monkeypatch.setattr(LLMRouter, "_UNTIL", {})
+    monkeypatch.setattr(LLMRouter, "_STATS", {})
+
+    def conn(name, left):
+        return SimpleNamespace(label=name, name=name, model=name, url=name, api_key="k", until=0.0, fast_fail=False,
+                               chat=lambda *a: ConnectorResult(content="[]", requests_left=left))
+
+    def ask(task):
+        router = LLMRouter(task=task)
+        router.cloud = [conn("gpt-oss-120b", settings.QUOTA_RESERVE), conn("gemini-3.5-flash-lite", None)]
+        return router._try_cloud([], 0.1)[1]
+    assert ask("detection") == "gpt-oss-120b"            # quota encore inconnu
+    assert ask("detection") == "gemini-3.5-flash-lite"   # réserve atteinte : l'autre modèle prend la suite
+    assert ask("patch") == "gpt-oss-120b"                # la réparation y a toujours droit

@@ -17,7 +17,7 @@
       }
     ],
     "source": "Ruff Rule B006 / PEP 20",
-    "tags": ["python", "mutable-default", "logic-error", "B006"]
+    "tags": ["python", "mutable-default", "logic-error", "B006", "mutable default argument, default list or dict shared between calls"]
   },
   {
     "doc_id": "KB-PY-002",
@@ -37,7 +37,7 @@
       }
     ],
     "source": "PEP 343 / CWE-775",
-    "tags": ["python", "resource-leak", "io", "SIM115"]
+    "tags": ["python", "resource-leak", "io", "SIM115", "unclosed file, file handle never closed, resource leak"]
   },
   {
     "doc_id": "KB-PY-003",
@@ -57,6 +57,6 @@
       }
     ],
     "source": "PEP 8 Programming Recommendations / Ruff E711",
-    "tags": ["python", "style", "identity", "E711"]
+    "tags": ["python", "style", "identity", "E711", "comparison to None with equality operator, use is None"]
   }
 ]

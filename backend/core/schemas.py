@@ -308,6 +308,7 @@ class KnowledgeDocument(BaseModel):
             f"Type: {self.defect_type.value}\n"
             f"Règle: {self.linter_rule or 'N/A'}\n"
             f"Titre: {self.title}\n"
+            f"Mots-clés: {', '.join(self.tags)}\n"
             f"Cause: {self.cause}\n"
             f"Symptômes: {symptoms_str}\n"
             f"Correction: {self.fix_rule}\n"

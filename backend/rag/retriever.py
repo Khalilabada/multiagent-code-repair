@@ -14,9 +14,9 @@ from rag.client import open_client
 from rag.indexer import StaticRAGIndexer
 
 
-MIN_SCORE = 3.6   # en dessous, la fiche n'a que des mots communs avec le défaut
+MIN_SCORE = 4.2   # réglé avec benchmark/rag_quiz.py ; en dessous, la fiche n'a que des mots communs avec le défaut
 _STOP = frozenset("dans avec pour une des les est sont que qui sur par pas the and from def self aux ses cette plus sans "
-                  "tout tous comme mais".split())
+                  "tout tous comme mais llm detect".split())   # LLM_DETECT : fausse règle des défauts trouvés par l'IA
 
 
 def _words(text: str) -> list[str]:
@@ -72,7 +72,7 @@ class StaticRAGRetriever:
         sizes = [sum(words.values()) for words in texts]
         average = sum(sizes) / len(sizes) or 1
         spread = Counter(word for words in texts for word in words)
-        wanted = set(_words(query))
+        wanted = set(_words(query)) & spread.keys()   # un mot absent de toutes les fiches (nom de variable) ne dit rien
         named = set(re.findall(r"[\w-]+", query.lower())) - {"none"}   # « NONE » = fiche sans règle, pas le None de Python
         found = []
         for doc_id, doc, meta, words, size in zip(sheets["ids"], sheets["documents"], sheets["metadatas"], texts, sizes):

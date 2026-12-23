@@ -22,7 +22,8 @@
     "tags": [
       "python",
       "logic-error",
-      "B008"
+      "B008",
+      "function call in default argument, evaluated once at definition"
     ]
   },
   {
@@ -48,7 +49,8 @@
     "tags": [
       "python",
       "logic-error",
-      "B023"
+      "B023",
+      "closure captures loop variable, late binding lambda callback"
     ]
   },
   {
@@ -74,7 +76,8 @@
     "tags": [
       "python",
       "style-violation",
-      "B904"
+      "B904",
+      "raise without from inside except, lost exception cause"
     ]
   },
   {
@@ -100,7 +103,8 @@
     "tags": [
       "python",
       "runtime-error",
-      "E722"
+      "E722",
+      "bare except catches everything, KeyboardInterrupt"
     ]
   },
   {
@@ -126,7 +130,8 @@
     "tags": [
       "python",
       "runtime-error",
-      "S110"
+      "S110",
+      "exception silently swallowed, try except pass, ignored error"
     ]
   },
   {
@@ -152,7 +157,8 @@
     "tags": [
       "python",
       "style-violation",
-      "B007"
+      "B007",
+      "unused loop variable"
     ]
   },
   {
@@ -178,7 +184,8 @@
     "tags": [
       "python",
       "logic-error",
-      "B012"
+      "B012",
+      "return in finally hides the exception, swallowed exception"
     ]
   },
   {
@@ -204,7 +211,8 @@
     "tags": [
       "python",
       "logic-error",
-      "B015"
+      "B015",
+      "useless comparison, == instead of assignment"
     ]
   },
   {
@@ -230,7 +238,8 @@
     "tags": [
       "python",
       "logic-error",
-      "B018"
+      "B018",
+      "useless expression, missing call parentheses"
     ]
   },
   {
@@ -256,7 +265,8 @@
     "tags": [
       "python",
       "runtime-error",
-      "F821"
+      "F821",
+      "undefined name, missing import, module not imported"
     ]
   },
   {
@@ -282,7 +292,8 @@
     "tags": [
       "python",
       "style-violation",
-      "F841"
+      "F841",
+      "unused local variable, assigned but never used"
     ]
   },
   {
@@ -308,7 +319,8 @@
     "tags": [
       "python",
       "logic-error",
-      "F811"
+      "F811",
+      "redefinition of unused name, duplicate function"
     ]
   },
   {
@@ -334,7 +346,8 @@
     "tags": [
       "python",
       "logic-error",
-      "E711"
+      "E711",
+      "comparison to None with equality operator, numpy array"
     ]
   },
   {
@@ -360,7 +373,8 @@
     "tags": [
       "python",
       "logic-error",
-      "F632"
+      "F632",
+      "is used with a literal, string or integer identity comparison"
     ]
   },
   {
@@ -386,7 +400,8 @@
     "tags": [
       "python",
       "resource-leak",
-      "SIM115"
+      "SIM115",
+      "file opened without context manager, never closed"
     ]
   },
   {
@@ -412,7 +427,8 @@
     "tags": [
       "python",
       "security",
-      "S101"
+      "S101",
+      "assert used for validation, removed in optimized mode"
     ]
   },
   {
@@ -438,7 +454,8 @@
     "tags": [
       "python",
       "security",
-      "S105"
+      "S105",
+      "hardcoded password, secret or API key in source code"
     ]
   },
   {
@@ -464,7 +481,8 @@
     "tags": [
       "python",
       "runtime-error",
-      "S113"
+      "S113",
+      "request without timeout, blocks forever, hangs"
     ]
   },
   {
@@ -490,7 +508,8 @@
     "tags": [
       "python",
       "security",
-      "S301"
+      "S301",
+      "unsafe pickle deserialization, untrusted data"
     ]
   },
   {
@@ -516,7 +535,8 @@
     "tags": [
       "python",
       "security",
-      "S307"
+      "S307",
+      "use of eval, arbitrary code execution, code injection"
     ]
   },
   {
@@ -542,7 +562,8 @@
     "tags": [
       "python",
       "security",
-      "S324"
+      "S324",
+      "weak hash for password, md5, sha1"
     ]
   },
   {
@@ -568,7 +589,8 @@
     "tags": [
       "python",
       "security",
-      "S311"
+      "S311",
+      "insecure random generator, predictable token"
     ]
   },
   {
@@ -594,7 +616,8 @@
     "tags": [
       "python",
       "security",
-      "S506"
+      "S506",
+      "unsafe yaml load, untrusted file"
     ]
   },
   {
@@ -620,7 +643,8 @@
     "tags": [
       "python",
       "security",
-      "S602"
+      "S602",
+      "command injection, subprocess shell, os.system with user input"
     ]
   },
   {
@@ -646,7 +670,8 @@
     "tags": [
       "python",
       "security",
-      "S608"
+      "S608",
+      "SQL injection, query built by string concatenation"
     ]
   },
   {
@@ -672,7 +697,8 @@
     "tags": [
       "python",
       "security",
-      "S108"
+      "S108",
+      "predictable temporary file path"
     ]
   },
   {
@@ -698,7 +724,8 @@
     "tags": [
       "python",
       "security",
-      "S104"
+      "S104",
+      "binding to all interfaces, server listens on every address"
     ]
   },
   {
@@ -724,7 +751,8 @@
     "tags": [
       "python",
       "security",
-      "S501"
+      "S501",
+      "TLS certificate verification disabled"
     ]
   },
   {
@@ -750,7 +778,8 @@
     "tags": [
       "python",
       "logic-error",
-      "RUF012"
+      "RUF012",
+      "mutable class attribute shared by all instances"
     ]
   },
   {
@@ -776,7 +805,8 @@
     "tags": [
       "python",
       "logic-error",
-      "B005"
+      "B005",
+      "strip removes a set of characters, not a prefix or suffix"
     ]
   },
   {
@@ -802,7 +832,8 @@
     "tags": [
       "python",
       "logic-error",
-      "DTZ005"
+      "DTZ005",
+      "naive datetime without timezone, naive and aware datetime"
     ]
   },
   {
@@ -828,7 +859,8 @@
     "tags": [
       "python",
       "style-violation",
-      "E731"
+      "E731",
+      "lambda assigned to a name"
     ]
   },
   {
@@ -854,7 +886,8 @@
     "tags": [
       "python",
       "logic-error",
-      "logique"
+      "logique",
+      "list modified while iterating, removing items skips elements"
     ]
   },
   {
@@ -880,7 +913,8 @@
     "tags": [
       "python",
       "logic-error",
-      "logique"
+      "logique",
+      "shallow copy, nested object still shared with the original"
     ]
   },
   {
@@ -906,7 +940,8 @@
     "tags": [
       "python",
       "logic-error",
-      "logique"
+      "logique",
+      "exact float equality, rounding error, tolerance"
     ]
   },
   {
@@ -932,7 +967,175 @@
     "tags": [
       "python",
       "logic-error",
-      "logique"
+      "logique",
+      "integer division truncates the average, floor division"
+    ]
+  },
+  {
+    "doc_id": "KB-PY-046",
+    "language": "python",
+    "defect_type": "RUNTIME_ERROR",
+    "linter_rule": "",
+    "title": "Valeur None non gérée",
+    "cause": "Une fonction, un attribut ou une recherche peut rendre None, et le code l'utilise comme une vraie valeur.",
+    "symptoms": [
+      "AttributeError: 'NoneType' object has no attribute",
+      "TypeError: '<' not supported between instances of 'NoneType'"
+    ],
+    "fix_rule": "Traiter le cas None avant l'usage, ou filtrer les None avant une comparaison ou un min(). Pas un bug si None est impossible à cet endroit.",
+    "examples": [
+      {
+        "description": "Valeur None non gérée",
+        "buggy_code": "def nom(client):\n    return client.adresse.strip()",
+        "fixed_code": "def nom(client):\n    if client.adresse is None:\n        return ''\n    return client.adresse.strip()",
+        "explanation": "Le cas None a un résultat défini."
+      }
+    ],
+    "source": "Python : types intégrés, objet None",
+    "tags": [
+      "python",
+      "runtime-error",
+      "logique",
+      "None not handled, value can be None, returns None, compare None, optional attribute missing"
+    ]
+  },
+  {
+    "doc_id": "KB-PY-047",
+    "language": "python",
+    "defect_type": "RUNTIME_ERROR",
+    "linter_rule": "",
+    "title": "Exception d'un fichier ou du réseau non attrapée",
+    "cause": "Un fichier absent, un dossier à la place d'un fichier ou un serveur injoignable lève une exception que l'appelant n'attend pas.",
+    "symptoms": [
+      "ConnectionError, Timeout, HTTPError",
+      "FileNotFoundError, IsADirectoryError, PermissionError"
+    ],
+    "fix_rule": "Attraper seulement les exceptions prévues (OSError, erreur du client HTTP) et rendre un résultat ou un message clair.",
+    "examples": [
+      {
+        "description": "Exception d'un fichier ou du réseau non attrapée",
+        "buggy_code": "def charge(chemin):\n    return chemin.read_text()",
+        "fixed_code": "def charge(chemin):\n    try:\n        return chemin.read_text()\n    except OSError:\n        return ''",
+        "explanation": "OSError couvre fichier absent, dossier et droits."
+      }
+    ],
+    "source": "Python : hiérarchie des exceptions, OSError",
+    "tags": [
+      "python",
+      "runtime-error",
+      "logique",
+      "uncaught exception, network error not handled, not caught, file or directory error, crash"
+    ]
+  },
+  {
+    "doc_id": "KB-PY-048",
+    "language": "python",
+    "defect_type": "RUNTIME_ERROR",
+    "linter_rule": "",
+    "title": "Paramètre hors limites non contrôlé",
+    "cause": "Un nombre négatif, nul ou une borne inversée est accepté, puis provoque une erreur ou une boucle infinie plus loin.",
+    "symptoms": [
+      "ValueError levée loin de la vraie cause",
+      "Boucle infinie quand le pas vaut zéro"
+    ],
+    "fix_rule": "Contrôler le paramètre à l'entrée et lever ValueError avec un message clair. Pas un bug si l'appelant garantit déjà la valeur.",
+    "examples": [
+      {
+        "description": "Paramètre hors limites non contrôlé",
+        "buggy_code": "def attendre(n, pas):\n    while n < 10:\n        n += pas",
+        "fixed_code": "def attendre(n, pas):\n    if pas <= 0:\n        raise ValueError('pas doit être positif')\n    while n < 10:\n        n += pas",
+        "explanation": "L'erreur est signalée à l'entrée."
+      }
+    ],
+    "source": "Python : exception ValueError",
+    "tags": [
+      "python",
+      "runtime-error",
+      "logique",
+      "no validation of parameter, negative value, zero interval, infinite loop, lower bound greater than upper bound"
+    ]
+  },
+  {
+    "doc_id": "KB-PY-049",
+    "language": "python",
+    "defect_type": "LOGIC_ERROR",
+    "linter_rule": "",
+    "title": "Valeur « fausse » confondue avec une valeur absente",
+    "cause": "0, une chaîne vide, minuit ou un objet vide sont valides, mais « if x » ou « x or défaut » les traite comme absents.",
+    "symptoms": [
+      "Zéro ou minuit refusé ou remplacé par la valeur par défaut"
+    ],
+    "fix_rule": "Tester « is None » (ou une sentinelle) au lieu de la valeur booléenne.",
+    "examples": [
+      {
+        "description": "Valeur « fausse » confondue avec une valeur absente",
+        "buggy_code": "def prix(remise=None):\n    remise = remise or 10\n    return 100 - remise",
+        "fixed_code": "def prix(remise=None):\n    if remise is None:\n        remise = 10\n    return 100 - remise",
+        "explanation": "Une remise de 0 est respectée."
+      }
+    ],
+    "source": "Python : valeur de vérité d'un objet",
+    "tags": [
+      "python",
+      "logic-error",
+      "logique",
+      "falsy value treated as missing, falsey, zero considered as absent, empty string, truthiness test"
+    ]
+  },
+  {
+    "doc_id": "KB-PY-050",
+    "language": "python",
+    "defect_type": "RUNTIME_ERROR",
+    "linter_rule": "",
+    "title": "Mélange de str et de bytes",
+    "cause": "Du texte est écrit dans un flux binaire, ou des octets sont traités comme du texte, sans encodage ni décodage.",
+    "symptoms": [
+      "TypeError: a bytes-like object is required, not 'str'",
+      "TypeError: can't concat str to bytes"
+    ],
+    "fix_rule": "Encoder ou décoder une seule fois, à la frontière du programme, avec un encodage explicite.",
+    "examples": [
+      {
+        "description": "Mélange de str et de bytes",
+        "buggy_code": "def envoie(flux, texte):\n    flux.write(texte)",
+        "fixed_code": "def envoie(flux, texte):\n    flux.write(texte.encode('utf-8'))",
+        "explanation": "Le flux binaire reçoit des octets."
+      }
+    ],
+    "source": "Python : guide Unicode",
+    "tags": [
+      "python",
+      "runtime-error",
+      "logique",
+      "str written to binary stream, bytes and string mixed, missing encode or decode"
+    ]
+  },
+  {
+    "doc_id": "KB-PY-051",
+    "language": "python",
+    "defect_type": "RUNTIME_ERROR",
+    "linter_rule": "",
+    "title": "Donnée externe d'un format inattendu",
+    "cause": "Une configuration, une saisie ou une réponse d'API n'a pas le type ou les champs supposés.",
+    "symptoms": [
+      "TypeError ou KeyError sur une réponse d'API ou un fichier de configuration",
+      "ValueError sur une saisie mal formée"
+    ],
+    "fix_rule": "Vérifier le type et les champs à la frontière, puis rendre une erreur claire ou une valeur par défaut documentée.",
+    "examples": [
+      {
+        "description": "Donnée externe d'un format inattendu",
+        "buggy_code": "def port(config):\n    return int(config['port'])",
+        "fixed_code": "def port(config):\n    valeur = config.get('port') if isinstance(config, dict) else None\n    return int(valeur) if str(valeur).isdigit() else 8080",
+        "explanation": "Une configuration mal formée n'arrête plus le programme."
+      }
+    ],
+    "source": "CWE-20 : validation d'entrée",
+    "tags": [
+      "python",
+      "runtime-error",
+      "logique",
+      "malformed user input, unexpected API response, config file with wrong type, missing key"
     ]
   }
 ]

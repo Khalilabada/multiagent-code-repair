@@ -6,8 +6,7 @@ const TABS = [
   ['rejections', 'Corrections refusées', 'Montrées aux agents comme approches à ne pas reproposer.'],
   ['sheets', 'Fiches de connaissances', 'Défauts connus, écrits à la main avant toute analyse.'],
 ]
-const TRIES = ['argument par défaut mutable', 'requête SQL par concaténation', 'division par zéro sur une liste vide']
-const CLOSE = 1.0 // au-delà, la fiche partage peu de sens avec la requête (même seuil que la mémoire dynamique)
+const TRIES = ['argument par défaut mutable', 'requête SQL par concaténation', 'value can be None']
 
 function Code({ tone, children }) {
   return <pre className={`overflow-x-auto rounded-md border-l-4 bg-slate-50 p-3 font-mono text-xs leading-5 ${tone}`}>{children}</pre>
@@ -47,8 +46,8 @@ function Search() {
     <section className="card p-6">
       <h2 className="text-lg font-semibold">Essayer la recherche</h2>
       <p className="mt-1 max-w-2xl text-sm leading-6 text-slate-600">
-        Décrivez un défaut. Vous verrez les fiches que les agents recevraient (ils prennent les deux premières). Plus
-        la distance est petite, plus la fiche est proche de votre description.
+        Décrivez un défaut. Vous verrez les fiches que les agents recevraient (ils prennent les deux premières),
+        la plus proche d'abord. Une fiche trop éloignée n'est jamais donnée.
       </p>
       <form className="mt-4 flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); run(q.trim()) }}>
         <input className="input max-w-lg" value={q} onChange={(e) => setQ(e.target.value)} minLength={2} maxLength={500}
@@ -59,21 +58,17 @@ function Search() {
         {TRIES.map((t) => <button key={t} type="button" className="text-xs text-brand-700 underline" onClick={() => run(t)}>{t}</button>)}
       </div>
       {error && <p role="alert" className="alert-error mt-4">{error}</p>}
-      {found && (
+      {found?.length === 0 && (
+        <p role="status" className="mt-5 text-sm text-slate-600">
+          Aucune fiche ne correspond : les agents travailleraient sans fiche plutôt qu'avec une fiche hors sujet.
+        </p>
+      )}
+      {found?.length > 0 && (
         <ol className="mt-5 space-y-3" aria-live="polite">
           {found.map((r) => (
-            <li key={r.id} className="grid gap-x-5 gap-y-1 sm:grid-cols-[1fr_16rem] sm:items-center">
-              <span className="text-sm">
-                <span className="font-medium text-slate-900">{r.title}</span>{' '}
-                <span className="font-mono text-xs text-slate-500">{r.id}</span>
-              </span>
-              <span className="flex items-center gap-3 text-xs text-slate-600">
-                <span className="h-2.5 flex-1 rounded-sm bg-slate-100">
-                  <span className={`block h-full rounded-sm ${r.distance <= CLOSE ? 'bg-proven' : 'bg-slate-400'}`}
-                    style={{ width: `${Math.max(4, 100 - r.distance * 50)}%` }} />
-                </span>
-                <span className="w-24 tabular-nums">{r.distance.toFixed(2)}, {r.distance <= CLOSE ? 'proche' : 'éloignée'}</span>
-              </span>
+            <li key={r.id} className="text-sm">
+              <span className="font-medium text-slate-900">{r.title}</span>{' '}
+              <span className="font-mono text-xs text-slate-500">{r.id}</span>
             </li>
           ))}
         </ol>

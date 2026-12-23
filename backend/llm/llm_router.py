@@ -65,6 +65,7 @@ class LLMRouter:
     _STATS: dict = {}
     # Pause après un 429, partagée par compte : un quota épuisé vu par un agent (détection) l'est pour tous (tri, patch...)
     _UNTIL: dict = {}
+    _LEFT: dict = {}            # même clé -> (demandes restantes du jour, heure de cette information)
     _NEUTRAL_LATENCY = 8.0      # a priori pour un fournisseur encore peu mesure (s)
     _MIN_SAMPLES = 2
     _MAX_PAUSE = 900.0
@@ -274,11 +275,17 @@ class LLMRouter:
                 return None
             if time.monotonic() < conn.until:
                 continue  # fournisseur recemment epuise : on ne perd pas de temps dessus
+            left, seen = LLMRouter._LEFT.get(self._key(conn), (None, 0.0))
+            if (self.task in ("detection", "triage") and left is not None and left <= settings.QUOTA_RESERVE
+                    and time.monotonic() - seen < 3600):
+                continue  # la lecture d'un gros dépôt prenait tout le quota du jour : le reste est gardé pour la réparation
             # Un autre fournisseur est disponible : sur quota (429) ou timeout, on bascule sans réessayer ici
             conn.fast_fail = any(c is not conn and time.monotonic() >= c.until for c in self.cloud)
             res = conn.chat(messages, temperature)
             self._note(conn, res)
             self._record("cloud", conn.label, res)
+            if getattr(res, "requests_left", None) is not None:
+                LLMRouter._LEFT[self._key(conn)] = (res.requests_left, time.monotonic())
             if res.ok:
                 return res.content, conn.name
             # Pause égale au délai annoncé (15 s pour une limite par minute, 15 min pour un quota du jour)

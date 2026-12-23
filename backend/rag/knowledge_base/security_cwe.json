@@ -17,6 +17,6 @@
       }
     ],
     "source": "MITRE CWE-89 / OWASP Top 10 A03:2021",
-    "tags": ["security", "sql-injection", "cwe-89", "owasp"]
+    "tags": ["security", "sql-injection", "cwe-89", "owasp", "SQL injection, query built by string concatenation"]
   }
 ]

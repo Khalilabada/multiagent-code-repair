@@ -93,7 +93,7 @@ class PatchGenerator:
 
         # 1. Contexte RAG ciblé
         rag_docs = self.retriever.retrieve(
-            query=f"{candidate.linter_rule or ''} {candidate.defect_type.value} {analysis.root_cause} {analysis.suggested_fix}",
+            query=f"{candidate.linter_rule or ''} {candidate.description}",
             language=candidate.language,
             n_results=2,
         )

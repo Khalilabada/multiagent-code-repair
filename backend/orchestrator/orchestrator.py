@@ -481,7 +481,7 @@ class RepairOrchestrator:
         from analyzer.defect_filter import is_example_file, is_test_file
 
         # L'historique Git se télécharge pendant l'analyse statique ; un chargeur de test peut ne pas le proposer
-        from concurrent.futures import ThreadPoolExecutor
+        from concurrent.futures import ThreadPoolExecutor, wait
         line_dates = getattr(self.loader, "line_dates", None)
         with ThreadPoolExecutor(max_workers=1) as history:
             dating = history.submit(line_dates, local_path, list(profile.source_files)) if line_dates else None
@@ -582,15 +582,20 @@ class RepairOrchestrator:
         # Les morceaux les plus risqués partent d'abord : si le temps manque, ce sont les moins suspects qui restent
         workers = max(1, min(settings.LLM_DETECT_WORKERS, len(ranked) or 1))
         strong = self.strong_detector
+        strong_end = time.monotonic() + settings.STRONG_BUDGET
         if hasattr(strong, "router"):
-            strong.router.deadline = time.monotonic() + settings.STRONG_BUDGET
-        with ThreadPoolExecutor(max_workers=workers) as pool, ThreadPoolExecutor(max_workers=8) as strong_pool:
-            # Trois refus et aucune réponse : quota du jour épuisé, inutile d'insister sur les autres morceaux
-            second = strong_pool.map(lambda item: [] if set(strong.sources) - {"cache"} == {"aucune réponse"}
-                                     and strong.sources["aucune réponse"] >= 3 else detect_one(item, strong, []),
-                                     ranked) if strong else []
+            strong.router.deadline = strong_end
+        strong_pool = ThreadPoolExecutor(max_workers=8)
+        # Trois refus et aucune réponse : quota du jour épuisé, inutile d'insister sur les autres morceaux
+        rereads = [strong_pool.submit(lambda item: [] if set(strong.sources) - {"cache"} == {"aucune réponse"}
+                                      and strong.sources["aucune réponse"] >= 3 else detect_one(item, strong, []), item)
+                   for item in ranked] if strong else []
+        with ThreadPoolExecutor(max_workers=workers) as pool:
             answers = list(pool.map(detect_one, ranked))
-            second = list(second)
+        wait(rereads, timeout=max(0.0, strong_end - time.monotonic()))
+        second = [f.result() if f.done() else [] for f in rereads]
+        # Un appel abandonné finit seul : sa réponse ira dans le cache, pour l'analyse suivante
+        strong_pool.shutdown(wait=False, cancel_futures=True)
         # Ordre du dépôt : résultats stables. Les doublons des deux lectures sont fusionnés par le filtre.
         in_repo_order = sorted([*zip(ranked, answers), *zip(ranked, second)], key=lambda pair: pair[0][1])
         llm = [c for _, found in in_repo_order for c in found]
@@ -599,10 +604,11 @@ class RepairOrchestrator:
                                                       self.localization_used, late=len(unread),
                                                       recent=any(dates.values()))
         if strong:
-            read = sum(n for name, n in strong.sources.items() if name != "aucune réponse")
+            replies = dict(strong.sources)   # copie : un appel abandonné peut encore y écrire
+            read = sum(n for name, n in replies.items() if name != "aucune réponse")
             self._strong_read = None if self._strong_read is None else read
             self.detection_coverage += (f" Relecture par un modèle fort : {read} morceau(x), les plus risqués d'abord"
-                                        f" ({', '.join(sorted(n for n in strong.sources if n != 'aucune réponse')) or 'aucune réponse, quota sans doute épuisé'}).")
+                                        f" ({', '.join(sorted(n for n in replies if n != 'aucune réponse')) or 'aucune réponse, quota sans doute épuisé'}).")
         self.detection_coverage = f"{self.detection_coverage} {getattr(self.static_analyzer, 'dependency_note', '')}".strip()
         if skipped_files:
             self.detection_coverage += (f" Attention : {skipped_files} fichier(s) NON lus par l'IA "

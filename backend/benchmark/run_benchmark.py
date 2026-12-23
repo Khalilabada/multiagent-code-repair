@@ -55,7 +55,8 @@ def run_case(case, workdir: Path, args, memory=None) -> dict:
         row["verdict"] = f"PIPELINE_{report.status.value}"
         row["reason"] = report.message
     row.update(case=case.id, seconds=seconds, pipeline_status=report.status.value,
-               defects_detected=report.defects_detected, errors=report.errors)
+               defects_detected=report.defects_detected, errors=report.errors,
+               models=(report.llm_usage or {}).get("by_model"), notes=report.diagnostics)   # qui a répondu, et ce qui n'a pas été lu
     return row
 
 
@@ -144,6 +145,7 @@ def main() -> int:
     settings.TDD_FIRST = not args.no_tdd
     settings.RAG_ENABLED = args.rag != "none"
     settings.DYNAMIC_RAG_ENABLED = args.rag == "full"
+    settings.DETECT_CACHE = False   # sinon le 2e passage relit les réponses du 1er : mesures non indépendantes
     cases = load_cases(args.cases, real=args.real)
     if not cases:
         print("Aucun cas trouvé.")
