@@ -1,0 +1,90 @@
+{
+  "meta": {
+    "date": "2026-12-23 23:33",
+    "tdd_first": true,
+    "rag": "full",
+    "validate": true,
+    "max_defects": 6,
+    "iterations": 2,
+    "repeat": 1,
+    "agent": "multi, test fourni"
+  },
+  "summary": {
+    "treated_rate": 1.0,
+    "mean_detection_rank": null,
+    "localization_exact_rate": null,
+    "mean_line_distance": null,
+    "classification_accuracy": null,
+    "detection_precision_lower_bound": 0.0,
+    "detection_f1": null,
+    "patches_produced": 0,
+    "wrong_patches": 0,
+    "wrong_patches_accepted_by_naive_criterion": 0,
+    "wrong_patches_blocked_by_proof": 0,
+    "cases": 1,
+    "detection_recall": 0.0,
+    "proven_fix_rate": 0.0,
+    "false_proofs": 0,
+    "proof_precision": null,
+    "correct_patch_rate": 0.0,
+    "unproven_correct": 0,
+    "missed": 0,
+    "detected_not_treated": 0,
+    "avg_seconds": 1104.8,
+    "avg_extra_defects": 0.0
+  },
+  "rows": [
+    {
+      "detected": false,
+      "detection_rank": null,
+      "line_distance": null,
+      "type_correct": null,
+      "treated": true,
+      "status": "FAILED",
+      "defect_id": "DEF-001",
+      "extra_defects": 0,
+      "patch_correct": null,
+      "reason": "Échec après 1 itération(s). REJECTED : Le test de reproduction échoue encore après le patch : le bug n'est pas corrigé.",
+      "verdict": "NO_FIX",
+      "case": "mi_67fcf64",
+      "seconds": 1104.8,
+      "pipeline_status": "COMPLETED",
+      "defects_detected": 1,
+      "errors": [],
+      "models": {
+        "qwen/qwen3.8-27b": {
+          "calls": 2,
+          "failed": 1,
+          "tokens_in": 3062,
+          "tokens_out": 2048,
+          "latency_s": 5.55
+        },
+        "Gemini/gemini-3.5-flash-lite": {
+          "calls": 1,
+          "failed": 1,
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "latency_s": 0.44
+        },
+        "Groq/openai/gpt-oss-120b": {
+          "calls": 2,
+          "failed": 1,
+          "tokens_in": 2753,
+          "tokens_out": 1905,
+          "latency_s": 3.0
+        },
+        "Groq-2/qwen/qwen3.8-27b": {
+          "calls": 2,
+          "failed": 0,
+          "tokens_in": 3062,
+          "tokens_out": 451,
+          "latency_s": 2.3
+        }
+      },
+      "notes": [
+        "Fichier de test fourni : 618 test(s) déjà réussi(s) mis de côté, 2 en échec gardé(s)."
+      ],
+      "run": 1
+    }
+  ]
+}

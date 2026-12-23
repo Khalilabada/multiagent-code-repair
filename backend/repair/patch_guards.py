@@ -226,8 +226,12 @@ def _flagged_lines(code: str, rule: str) -> list[tuple[int, str]] | None:
 _TOOL_ONLY = re.compile(r"(E[1-5]|W\d|F401$)")
 
 
+def is_dependency(candidate) -> bool:
+    return (candidate.linter_rule or "").startswith("OSV:")
+
+
 def is_tool_only(candidate) -> bool:
-    return (candidate.language.lower() == "python"
+    return is_dependency(candidate) or (candidate.language.lower() == "python"
             and _TOOL_ONLY.match((candidate.linter_rule or "").upper()) is not None)
 
 
@@ -368,6 +372,17 @@ def stub_code(source: str, externals: list[str]) -> str:
                 lines.append("    module = MagicMock()")
             lines.append(f"    monkeypatch.setitem(sys.modules, {name!r}, module)")
     return "\n".join(lines if len(lines) > 1 else lines + ["    pass"])
+
+
+def check_patch(original: str, patched: str) -> tuple[str, list[str], list[str]]:
+    """(code patché avec ses imports manquants, imports ajoutés, problèmes) : mêmes règles pour le pipeline et pour MCP."""
+    imports, unresolved = resolve_missing_imports(original, patched)
+    if imports:
+        patched = insert_imports(patched, imports)
+    issues = ([f"Le patch utilise des noms non définis : {', '.join(unresolved)} (importe-les ou définis-les)."]
+              if unresolved else [])
+    changed = changed_signature(original, patched)
+    return patched, imports, issues + ([changed] if changed else []) + broken_by_patch(original, patched)
 
 
 def is_tautological_test(test_code: str) -> bool:

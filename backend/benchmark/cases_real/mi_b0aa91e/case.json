@@ -1,0 +1,13 @@
+{
+  "id": "mi_b0aa91e",
+  "file": "more_itertools/recipes.py",
+  "bug_line": 583,
+  "description": "Fix random_product() as well",
+  "source_commit": "b0aa91efbb452eeb8ffa0447047519c6e84d5292",
+  "origin": "git history (avant/après correctif)",
+  "reference_fix": {
+    "search_block": "    pools = tuple(map(tuple, iterables * repeat))",
+    "replace_block": "    pools = tuple(map(tuple, iterables)) * repeat"
+  },
+  "expected_type": "LOGIC_ERROR"
+}

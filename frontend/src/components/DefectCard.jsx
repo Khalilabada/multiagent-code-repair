@@ -3,9 +3,9 @@ import DiffView from './DiffView.jsx'
 
 const VERDICT = {
   ACCEPTED: 'Accepté : le test de reproduction passe du rouge au vert, sans régression',
-  REJECTED: 'Rejeté : le test de reproduction ne valide pas le correctif',
+  REJECTED: 'Rejeté : le correctif n\'a pas passé la validation, voir la raison ci-dessous',
   REGRESSION: 'Régression : le correctif casse des tests existants',
-  AUDIT_ONLY: 'Audit seul : validation impossible (environnement de tests défaillant)',
+  AUDIT_ONLY: 'À revoir : correction non prouvée par un test, voir la raison ci-dessous',
 }
 
 const SEVERITY = {
@@ -28,15 +28,16 @@ function Row({ label, children }) {
   )
 }
 
-function ValidationPanel({ v }) {
+function ValidationPanel({ v, hasRepro }) {
   return (
     <div className="space-y-3 rounded-md border border-slate-200 bg-slate-50/60 p-4">
       <h4 className="text-sm font-semibold text-slate-900">Décision de validation</h4>
       <p className="text-sm text-slate-700">{VERDICT[v.verdict] || v.verdict}</p>
       <dl className="grid gap-2 text-sm sm:grid-cols-2">
         <Row label="Test de repro">
-          avant le patch : {v.repro_test_before ? 'passe (anormal)' : 'échoue (attendu)'} · après :{' '}
-          {v.repro_test_after ? 'passe' : 'échoue'}
+          {hasRepro
+            ? `avant le patch : ${v.repro_test_before ? 'passe (anormal)' : 'échoue (attendu)'} · après : ${v.repro_test_after ? 'passe' : 'échoue'}`
+            : 'aucun'}
         </Row>
         <Row label="Tests existants">
           {v.tests_passed_before} réussis avant, {v.tests_passed_after} après ({v.tests_failed_after} en échec)
@@ -153,7 +154,7 @@ export default function DefectCard({ outcome, decision, onDecide, deciding }) {
 
       {v && (
         <div className="mt-4">
-          <ValidationPanel v={v} />
+          <ValidationPanel v={v} hasRepro={Boolean(patch?.repro_test_code)} />
         </div>
       )}
 

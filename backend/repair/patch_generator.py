@@ -93,7 +93,7 @@ class PatchGenerator:
 
         # 1. Contexte RAG ciblé
         rag_docs = self.retriever.retrieve(
-            query=f"{candidate.defect_type.value} {analysis.root_cause} {analysis.suggested_fix}",
+            query=f"{candidate.linter_rule or ''} {candidate.description}",
             language=candidate.language,
             n_results=2,
         )
@@ -175,17 +175,7 @@ class PatchGenerator:
         repro_code = str(parsed.get("repro_test_code") or "") if fixed_test is None else fixed_test
         if candidate.language.lower() == "python":
             # Garde-fous déterministes : import manquant, mauvaise ligne, test tautologique
-            add_imports, unresolved = patch_guards.resolve_missing_imports(source_code, patched_code)
-            if add_imports:
-                patched_code = patch_guards.insert_imports(patched_code, add_imports)
-            if unresolved:
-                static_issues.append(
-                    f"Le patch utilise des noms non définis : {', '.join(unresolved)} (importe-les ou définis-les)."
-                )
-            changed = patch_guards.changed_signature(source_code, patched_code)
-            if changed:
-                static_issues.append(changed)
-            static_issues += patch_guards.broken_by_patch(source_code, patched_code)
+            patched_code, add_imports, static_issues = patch_guards.check_patch(source_code, patched_code)
             if candidate.linter_rule:
                 unresolved_defect = patch_guards.unresolved_linter_defect(
                     source_code, patched_code, candidate.linter_rule, candidate.line_start)
@@ -387,6 +377,12 @@ Réponds UNIQUEMENT avec ce JSON valide :
     @staticmethod
     def _deterministic_fix(candidate: DefectCandidate, source_code: str) -> dict | None:
         """Nom courant de la stdlib non importé (F821) : correctif connu, sans LLM (rapide, reproductible)."""
+        if patch_guards.is_dependency(candidate):
+            from analyzer.dependency_audit import upgrade
+            line = upgrade(candidate)
+            return line and {"search_block": line[0], "replace_block": line[1], "strategy": "", "confidence": 0.95,
+                             "explanation": f"Version sans vulnérabilité connue ({candidate.fixed_version}), sans IA.",
+                             "engine": "Déterministe [OSV]"}
         if candidate.language.lower() != "python":
             return None
         if patch_guards.is_tool_only(candidate):

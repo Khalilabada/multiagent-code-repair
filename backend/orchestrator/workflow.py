@@ -170,14 +170,39 @@ def error_kind(output: str) -> str:
     return kinds[-1] if kinds else ""
 
 
-def test_at_fault(red_output: str, validation: ValidationResult) -> bool:
+def test_at_fault(red_output: str, validation: ValidationResult,
+                  earlier: list[ValidationResult | None] | None = None) -> bool:
     """
     Vrai si le patch a fait disparaître l'erreur d'origine et que le test plante ensuite sur une AUTRE erreur
-    (cas réel : objet mal initialisé dans le test). Un assert en échec met en cause le patch, jamais le test.
+    (cas réel : objet mal initialisé dans le test), ou si DEUX patchs différents le laissent échouer EXACTEMENT comme
+    avant : il n'atteint sans doute pas la ligne corrigée (cas réel : Job(0), qui ne lance pas la boucle signalée).
+    Un seul patch sans effet n'accuse pas le test : c'est peut-être le patch qui est faux.
+    earlier : validations des patchs précédents, différents de celui-ci.
     """
+    if _same_failure(red_output, validation):
+        return any(_same_failure(red_output, v) for v in earlier or [])
     before, after = error_kind(red_output), error_kind(validation.error_output or "")
+    # Même type d'erreur, mais passée du code du dépôt au test lui-même (cas réel : propriété appelée avec « () »)
+    moved = not _raised_in_test(red_output) and _raised_in_test(validation.error_output or "")
     return (validation.verdict == ValidationVerdict.REJECTED and bool(before) and bool(after)
-            and before != after and "AssertionError" not in (before, after))
+            and (before != after or moved) and not {"AssertionError", "Failed"} & {before, after})
+
+
+def _same_failure(red_output: str, validation: ValidationResult | None) -> bool:
+    trace = (validation.error_output or "") if validation is not None else ""
+    return (validation is not None and validation.verdict == ValidationVerdict.REJECTED
+            and _raised_in_test(red_output) and _raised_in_test(trace)
+            and bool(_last_error(red_output)) and _last_error(red_output) == _last_error(trace))
+
+
+def _last_error(output: str) -> str:
+    lines = re.findall(r"^E\s+(.+)", output, re.MULTILINE)
+    return re.sub(r"0x[0-9a-fA-F]+", "0x", lines[-1]).strip() if lines else ""   # une adresse mémoire change à chaque exécution
+
+
+def _raised_in_test(output: str) -> bool:
+    places = re.findall(r"^(\S+\.py):\d+: \w+", output, re.MULTILINE)
+    return bool(places) and "test_repro_" in places[-1]
 
 
 def feedback_test_rewritten(patch: RepairPatch) -> str:

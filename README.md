@@ -8,7 +8,7 @@
 | **Année** | 2026 – 2027 |
 | **Langages Supportés** | Python (V1, CdC §4.1) ; JavaScript/TypeScript, Java et Go détectés mais refusés au préflight (prévus en V2) |
 | **Stack Principale** | FastAPI, React + Vite + Tailwind, Docker Sandboxes, ChromaDB, orchestrateur Python maison |
-| **Statut** | US01 à US11 implémentées (analyse → réparation → validation Docker → mémoire → orchestration → skills → IA frugale → interface web) |
+| **Statut** | Prototype fonctionnel de bout en bout. Solide sur la preuve des corrections, encore faible sur la détection de vrais bugs (voir « Évaluation scientifique ») |
 
 ---
 
@@ -208,7 +208,7 @@ python tests/test_us03_pipeline.py --real-repos
 | **Environnements Sandbox** | Docker (`sandbox-python`, `sandbox-node`, `sandbox-java`, `sandbox-go`) |
 | **Linters & Qualité** | Ruff, ESLint, Checkstyle, Golangci-lint |
 | **Orchestration Multi-Agents**| Orchestrateur Python maison (`orchestrator/workflow.py`) |
-| **LLMs Supportés** | Ollama (`qwen2.5-coder`), OpenRouter (`claude-3.5-sonnet`) |
+| **LLMs Supportés** | Ollama (`qwen2.5-coder:7b`), et toute API compatible OpenAI : Gemini, Groq, OpenRouter, Mistral, NVIDIA (réglages dans `backend/.env.example`) |
 | **Backend API** | FastAPI + Uvicorn |
 | **Frontend UI** | React 19 + Vite + Tailwind CSS v3 |
 
@@ -282,23 +282,53 @@ L'orchestrateur s'utilise aussi en ligne de commande (sans Docker avec `--no-val
 
 ```powershell
 cd backend
-pytest                                   # tests hermétiques (sans LLM ni réseau) : US05 à US12
+pytest                                   # tests hermétiques (sans LLM ni réseau) : US05 à US32
 pytest --ignore=tests/test_us06_pipeline.py   # idem sans Docker
 $env:RUN_LIVE_TESTS=1 ; pytest           # ajoute les scénarios live US01-US04 + E2E (vrais LLM, réseau)
 cd ..\frontend ; npm run build          # vérifie que le frontend compile
 ```
 
+### Départ par symptôme (recommandé quand on connaît le problème)
+
+Au lieu de lire tout le dépôt, le système part de ce que vous observez : le code d'un test qui échoue, le chemin d'un test du
+dépôt, ou un message d'erreur. Champ « Symptôme » de l'interface, `"symptom"` dans `POST /analyze`, ou en ligne de commande :
+
+```powershell
+python -m orchestrator --url <URL> --symptom test_qui_echoue.py
+```
+
+Le test est exécuté dans la sandbox en notant les fonctions qu'il traverse ; l'IA cherche la cause dans celles-ci seulement. Le test
+fourni n'est jamais réécrit et sert de preuve, avec les tests du dépôt. Avec un message d'erreur seul, l'IA doit écrire le test.
+Mesure : `python -m benchmark.run_benchmark --real --symptom` (réparation d'un bug signalé, pas détection).
+
 ### Utiliser les skills depuis un agent (MCP)
 
-Les 6 skills de `backend/skills/` (préflight, analyse statique, recherche RAG, cause racine, patch isolé, tests en sandbox)
+Les 7 skills de `backend/skills/` (préflight, analyse statique, recherche RAG, cause racine, patch isolé, tests en sandbox,
+preuve complète d'une correction)
 sont exposées comme outils MCP. Ouvrir un client MCP à la racine du projet : il lit `.mcp.json` et demande d'autoriser
 `code-repair-skills`. Le pipeline web appelle les mêmes composants directement, sans passer par les skills.
 
+**Sans quota d'API** : l'agent (ex. Claude Code) lit le code et écrit le test et le patch ; `prove_fix` répond « prouvé » ou
+« refusé » avec les règles du pipeline, sans aucun appel LLM. Seul `root_cause_analysis` consomme le quota de `backend/.env`.
+Dans Claude Code : `/chercher-bugs C:/projets/mon_depot paquet/module.py lignes 1 à 150`.
+Mesure du 23/12/2026 : 5 vrais bugs qui n'ont pas servi à écrire la consigne, un seul essai, réponses cachées, morceau de code fautif
+indiqué. Bugs attendus prouvés et confirmés par le test des auteurs : Opus 2 sur 5, Sonnet 0 sur 5 (d'où `model: opus` dans la commande) ;
+un 3e bug est trouvé mais un ancien test du dépôt exige le comportement bogué (réponse « CONFLIT »). Échantillon petit : une tendance.
+« Prouvé » veut dire rouge puis vert : un humain vérifie la valeur attendue.
+
+### Bibliothèques vulnérables et dépôts mélangés
+
+- Les versions fixées (`nom==1.2.3`) des fichiers `requirements*.txt` sont comparées à la base publique OSV, sans IA. La version
+  corrigée est installée dans la sandbox et la suite de tests est relancée. Seuls le nom et la version de chaque bibliothèque
+  sont envoyés à osv.dev ; `DEPS_AUDIT=false` désactive ce contrôle.
+- Un dépôt mélangé (ex. `backend/` Python + `frontend/` JavaScript) est accepté : seule la partie Python est analysée, et le
+  rapport dit ce qui ne l'a pas été.
+
 ### Limites connues
 
-- La **preuve par tests** (sandbox Docker + pytest) n'existe que pour **Python** ; pour JavaScript, Java et Go les patchs restent « à revoir par un humain » (`AUDIT_ONLY`).
-- Les analyses sont conservées en mémoire (perdues au redémarrage de l'API) ; une seule analyse à la fois par défaut (`API_MAX_CONCURRENT_JOBS`).
-- Définir `API_KEY` dans `.env` pour exiger l'en-tête `X-API-Key` sur `POST /analyze` (le navigateur n'envoie pas d'en-tête sur le flux SSE, qui reste ouvert).
+- La **preuve par tests** (sandbox Docker + pytest) n'existe que pour **Python** ; un dépôt sans aucun fichier Python est refusé dès le départ.
+- Les résultats sont conservés sur disque (`JOBS_DIR`), mais une analyse en cours est interrompue par un redémarrage de l'API ; une seule analyse à la fois par défaut (`API_MAX_CONCURRENT_JOBS`).
+- Définir `API_KEY` dans `backend/.env` pour exiger l'en-tête `X-API-Key` sur toute l'API, sauf `/` et `/health`. Mettre la même valeur dans `frontend/.env.local` : le proxy de Vite l'ajoute à chaque appel, flux SSE compris.
 
 ## Évaluation scientifique (benchmark)
 
@@ -312,6 +342,8 @@ cd backend
 python -m benchmark.run_benchmark                    # tous les cas (LLM + Docker requis)
 python -m benchmark.run_benchmark --cases c01 c03    # une sélection
 python -m benchmark.run_benchmark --no-tdd           # ablation : sans « test d'abord »
+python -m benchmark.run_benchmark --real             # vrais bugs tirés de dépôts publics (cases_real/)
+python -m benchmark.run_benchmark --single-agent     # référence : un seul appel IA, sans agents ni preuve
 pytest tests/test_us14_benchmark.py -q               # valide les cas eux-mêmes (sans LLM ni Docker)
 ```
 
@@ -320,6 +352,10 @@ preuves, corrections justes non prouvées, durée. Rapports dans `backend/benchm
 
 **« Test d'abord » (TDD agentique).** Avant de générer le patch, le système écrit le test de reproduction,
 le vérifie ROUGE sur le code d'origine (Docker), puis impose ce test au patch. Désactivable : `TDD_FIRST=false`.
+
+**Test forcé.** Si ce test modifie lui-même un attribut d'un objet ou appelle une fonction interne (`_nom`), l'IA doit d'abord
+en écrire un qui passe par les fonctions publiques. Sinon la correction est classée « À revoir : protection », jamais « prouvée »,
+et n'entre pas dans la mémoire RAG. Limite : un vrai bug visible seulement par une fonction interne est aussi classé « à revoir ».
 
 **Garde-fous anti-hallucination** (`repair/patch_guards.py`) : import manquant ajouté ou patch refusé,
 diagnostic Ruff encore présent après le patch, test qui lit le texte du code source.

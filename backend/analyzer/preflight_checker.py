@@ -13,6 +13,7 @@ from pydantic import BaseModel
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from analyzer.repo_files import is_generated_file, iter_repo_files
+from validation.sandbox_runner import python_root
 from core.config import settings
 from core.schemas import PreflightStatus
 
@@ -140,7 +141,8 @@ class PreflightChecker:
             )
 
         # --- 2. Identifier le langage dominant ---
-        detected_lang = max(counts, key=counts.get)
+        # Dépôt mélangé : seule la partie Python peut être prouvée, on l'analyse même si elle est minoritaire
+        detected_lang = "python" if counts["python"] else max(counts, key=counts.get)
         total_files = counts[detected_lang]
 
         if total_files == 0:
@@ -160,9 +162,10 @@ class PreflightChecker:
         # --- 3. Vérifier la présence d'un fichier de build/dépendances ---
         cfg = LANGUAGE_CONFIGS[detected_lang]
         build_file: str | None = None
+        base = python_root(path) if detected_lang == "python" else path
         for b_candidate in cfg["build_files"]:
-            if (path / b_candidate).is_file():
-                build_file = b_candidate
+            if (base / b_candidate).is_file():
+                build_file = (base / b_candidate).relative_to(path).as_posix()
                 break
 
         if not build_file and detected_lang == "python":

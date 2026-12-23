@@ -34,6 +34,13 @@ dist-ssr/
 # Temporary workspaces
 workspace_temp/
 
+# Supports de cours (plusieurs Go) et graphe généré : jamais dans le dépôt
+[Ss]eance */
+[Ss]eance *.zip
+séance */
+séance *.zip
+graphify-out/
+
 # Benchmark : journaux d'exécution (les rapports .json/.md sont conservés)
 backend/benchmark/results/*.log
 

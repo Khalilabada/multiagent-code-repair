@@ -146,7 +146,14 @@ def test_routeur_fort_reprend_les_cles_gemini_et_ne_se_replie_pas(monkeypatch):
     monkeypatch.setattr(settings, "DETECT_STRONG_MODELS", "fort-a,fort-b")
     router = LLMRouter(task="strong_detection")
     assert {(c.model, c.api_key) for c in router.cloud} == {(m, k) for m in ("fort-a", "fort-b") for k in ("cle-1", "cle-2")}
-    assert all(c.timeout == 90 for c in router.cloud) and router.tier_order() == ["cloud_preferred"]
+    # « éditeur/modèle » passe par OpenRouter, jamais par la clé Gemini
+    monkeypatch.setattr(settings, "OPENROUTER_API_KEY", "cle-or")
+    monkeypatch.setattr(settings, "OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
+    monkeypatch.setattr(settings, "OPENROUTER_MODEL", "m/rapide")
+    monkeypatch.setattr(settings, "DETECT_STRONG_MODELS", "fort-a,nvidia/fort-c:free")
+    assert {(c.model, "openrouter" in c.url) for c in LLMRouter(task="strong_detection").cloud} == {
+        ("fort-a", False), ("nvidia/fort-c:free", True)}
+    assert all((c.timeout, c.max_attempts) == (60, 1) for c in router.cloud) and router.tier_order() == ["cloud_preferred"]
     assert not any("fort" in c.model for c in LLMRouter(task="patch").cloud)       # quota fort réservé à la détection
 
 
@@ -163,6 +170,38 @@ def test_double_lecture_garde_les_bugs_des_deux_modeles(tmp_path, monkeypatch):
     assert "Relecture par un modèle fort : 1 morceau" in orch.detection_coverage
 
 
+def test_modele_fort_epuise_n_est_plus_appele(tmp_path, monkeypatch):
+    """Cas réel (schedule 49eb12a2) : quota du jour épuisé, 32 appels refusés pour rien."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from test_us21_detection_par_fonction import _orch
+    orch, profile, _ = _orch(tmp_path, {f"m{i}.py": f"def f{i}(x):\n    return x\n" for i in range(30)})
+    strong = SimpleNamespace(sources=Counter({"aucune réponse": 3}))
+    orch.strong_detector = strong
+    asked = []
+    strong.detect_in_code = lambda **k: asked.append(1) or []
+    orch._detect(str(tmp_path), profile)
+    assert asked == [] and "quota sans doute épuisé" in orch.detection_coverage
+    strong.sources = Counter({"aucune réponse": 3, "gemini": 1})   # il répond parfois : on continue
+    orch._detect(str(tmp_path), profile)
+    assert len(asked) == 30
+
+
+def test_modele_fort_raisonne_avant_de_conclure(tmp_path, monkeypatch):
+    from analyzer.llm_detector import LLMDetector
+    monkeypatch.setattr(settings, "DETECT_CACHE", False)
+    asked = []
+    answer = ('RAISONNEMENT\nf([]) donne [], attendu [{"x": 1}]\n\nJSON\n[{"line_start": 2, "line_end": 2, '
+              '"code_snippet": "return x", "defect_type": "LOGIC_ERROR", "description": "vrai JSON", "evidence": "e", "confidence": 0.9}]')
+
+    def chat(prompt, **k):
+        asked.append((prompt, k))
+        return answer, "fort"
+    strong = LLMDetector(retriever=object(), router=SimpleNamespace(task="strong_detection", use_cloud=True, cloud_model="m",
+                                                                     ollama_model="m", chat=chat))
+    assert [d.description for d in strong.detect_in_code("m.py", "def f(x):\n    return x\n")] == ["vrai JSON"]
+    assert "RAISONNEMENT" in asked[0][0] and "UNIQUEMENT avec un tableau" not in asked[0][0] and "JSON" not in asked[0][1]["system_prompt"]
+
+
 def test_cache_separe_pour_les_deux_lectures(tmp_path, monkeypatch):
     from analyzer.llm_detector import LLMDetector
     monkeypatch.setattr(settings, "DETECT_CACHE", True)
@@ -170,7 +209,7 @@ def test_cache_separe_pour_les_deux_lectures(tmp_path, monkeypatch):
 
     def detector(task, source):
         return LLMDetector(retriever=object(), router=SimpleNamespace(
-            task=task, use_cloud=True, cloud_model="m", ollama_model="m", chat=lambda prompt: ("[]", source)))
+            task=task, use_cloud=True, cloud_model="m", ollama_model="m", chat=lambda prompt, **k: ("[]", source)))
 
     fast, strong = detector("detection", "openai/gpt-oss-120b"), detector("strong_detection", "gemini-4-helium")
     for d in (fast, strong, strong):
@@ -192,3 +231,88 @@ def test_rag_se_tait_quand_aucune_fiche_ne_correspond(tmp_path):
     finally:
         mod.MIN_SCORE = keep
 
+
+def test_base_rag_neuve_remplie_seule_et_regle_ruff_reconnue(tmp_path, monkeypatch):
+    from core.config import settings
+    from rag.corpus_loader import CorpusLoader
+    from rag.indexer import StaticRAGIndexer
+    from rag.retriever import StaticRAGRetriever
+    monkeypatch.setattr(settings, "CHROMA_PERSIST_DIR", str(tmp_path / "neuve"))   # PC neuf : dossier absent
+    rag = StaticRAGRetriever()
+    assert rag.collection.count() == len(CorpusLoader().load_all()) > 0
+    assert StaticRAGIndexer().index_all_from_loader() == 0   # rien à refaire au lancement suivant
+    found = rag.retrieve("B006 Do not use mutable data structures for argument defaults", "python")
+    assert found[0]["id"] == "KB-PY-001"   # message Ruff anglais, fiche française
+    assert rag.retrieve("renvoie None", "python") == []   # None de Python, pas « fiche sans règle »
+    rag.collection.update(ids=["KB-PY-001"], embeddings=[[0.0] * 384], documents=["ancienne version"])
+    assert StaticRAGIndexer().index_all_from_loader() == 1   # fiche modifiée : réindexée
+
+
+def test_modeles_forts_muets_n_allongent_pas_l_analyse(monkeypatch):
+    """Cas réel (schedule) : 27 appels forts sur 31 sans réponse, la détection les attendait 255 s."""
+    monkeypatch.setattr(LLMRouter, "_UNTIL", {})
+    monkeypatch.setattr(LLMRouter, "_STATS", {})
+    router = LLMRouter(task="strong_detection")
+    asked = []
+
+    def silent(name):
+        return SimpleNamespace(url="u", api_key=name, model=name, label=name, name=name, until=0.0, fast_fail=False,
+                               chat=lambda *a: asked.append(name) or setattr(router, "deadline", 0.0) or SimpleNamespace(
+                                   ok=False, content=None, retry_after=None, latency_s=60, tokens_in=0, tokens_out=0, estimated=False))
+    router.cloud = [silent("a"), silent("b"), silent("c")]
+    assert router.chat("x")[0] is None and asked == ["a"]   # délai dépassé pendant le 1er appel : les autres clés ne sont pas essayées
+    assert router.chat("x")[0] is None and asked == ["a"]
+
+
+def test_appel_fort_en_cours_abandonne_a_la_fin_du_budget(tmp_path, monkeypatch):
+    """Cas réel : 15 morceaux déjà en cache, et pourtant 166 s de détection puis 198 s de tri à attendre des modèles muets."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from test_us21_detection_par_fonction import _orch
+    from analyzer.defect_triage import DefectTriager
+    monkeypatch.setattr(settings, "STRONG_BUDGET", 0.3)
+    monkeypatch.setattr(settings, "DETECT_CACHE", False)
+    orch, profile, _ = _orch(tmp_path, {"m.py": "def f(x):\n    return x\n"})
+    bug = _style("LLM_DETECT", 2)
+    monkeypatch.setattr(orch.detector, "detect_in_code", lambda **k: [bug], raising=False)
+    orch.strong_detector = SimpleNamespace(sources=Counter(), detect_in_code=lambda **k: time.sleep(3) or [])
+    start = time.monotonic()
+    assert len(orch._detect(str(tmp_path), profile)) == 1
+    detection = time.monotonic() - start
+
+    fast = SimpleNamespace(chat=lambda prompt: ('{"verdicts": [{"id": "DEF-001", "verdict": "REAL", "reason": "r"}]}', "rapide"))
+    silent = SimpleNamespace(chat=lambda prompt: time.sleep(3) or (None, ""))
+    start = time.monotonic()
+    judged = DefectTriager(router=fast, strong_router=silent).triage(
+        str(tmp_path), [_style("F821", 1).model_copy(update={"defect_type": DefectType.RUNTIME_ERROR})])
+    assert judged[0].triage_verdict == "REAL"   # le modèle rapide a pris le relais
+    assert detection < 2.5 and time.monotonic() - start < 2.5
+
+
+def test_rag_trouve_la_fiche_en_francais_et_en_anglais(tmp_path, monkeypatch):
+    """Cas réel : 9 défauts sur 63 seulement recevaient une fiche, le code et les mots absents des fiches noyaient la question."""
+    from benchmark.rag_quiz import score
+    from rag.retriever import StaticRAGRetriever
+    monkeypatch.setattr(settings, "CHROMA_PERSIST_DIR", str(tmp_path / "kb"))
+    rag = StaticRAGRetriever()
+    result = score(lambda q: [d["id"] for d in rag.retrieve(f"LLM_DETECT {q}", "python", 2)])
+    assert result["bonne_fiche_dans_les_2"] >= 0.7 * result["questions"], result
+    assert result["fiche_hors_sujet_donnee"] <= 0.2 * result["sans_fiche"], result
+
+
+def test_la_detection_garde_des_demandes_pour_la_reparation(monkeypatch):
+    from llm.llm_router import LLMRouter
+    monkeypatch.setattr(LLMRouter, "_LEFT", {})
+    monkeypatch.setattr(LLMRouter, "_UNTIL", {})
+    monkeypatch.setattr(LLMRouter, "_STATS", {})
+
+    def conn(name, left):
+        return SimpleNamespace(label=name, name=name, model=name, url=name, api_key="k", until=0.0, fast_fail=False,
+                               chat=lambda *a: ConnectorResult(content="[]", requests_left=left))
+
+    def ask(task):
+        router = LLMRouter(task=task)
+        router.cloud = [conn("gpt-oss-120b", settings.QUOTA_RESERVE), conn("gemini-3.5-flash-lite", None)]
+        return router._try_cloud([], 0.1)[1]
+    assert ask("detection") == "gpt-oss-120b"            # quota encore inconnu
+    assert ask("detection") == "gemini-3.5-flash-lite"   # réserve atteinte : l'autre modèle prend la suite
+    assert ask("patch") == "gpt-oss-120b"                # la réparation y a toujours droit

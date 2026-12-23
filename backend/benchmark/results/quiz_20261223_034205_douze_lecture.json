@@ -1,0 +1,296 @@
+{
+  "date": "2026-12-23 03:42",
+  "repeat": 1,
+  "summary": {
+    "bugs_trouves": 0.167,
+    "bugs_trouves_malgre_piege": null,
+    "code_correct_alerte_a_tort": 0.167,
+    "mesures": {
+      "bug": 12,
+      "correct": 12,
+      "piege": 0
+    },
+    "sans_reponse": 0,
+    "modeles": {
+      "openai/gpt-oss-120b": 3,
+      "gemini-3.5-flash-lite": 21
+    }
+  },
+  "rows": [
+    {
+      "case": "bo_4aa77cd",
+      "variant": "bug",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "openai/gpt-oss-120b",
+      "answered": true,
+      "seconds": 4.3,
+      "said": [
+        "l.41 When maxsplit is 0 the function yields a list containing the original iterable object instead of a list of its elements, contradicting the documented behavior (analogous to str.split where maxsplit=0 returns the whole input as a single group). [Calling list(split_iter([1, 2, 3], maxsplit=0)) produces [[ [1, 2, 3] ]] rather than [[1, 2, 3]], showing the returned group is wrapped incorrectly.]"
+      ]
+    },
+    {
+      "case": "bo_4aa77cd",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 2,
+      "model": "openai/gpt-oss-120b",
+      "answered": true,
+      "seconds": 4.2,
+      "said": [
+        "l.47 Conversion of *sep* to a frozenset assumes all separator elements are hashable; unhashable items (e.g., lists, dicts) raise TypeError at runtime. [frozenset() requires its elements to be hashable; passing an iterable containing mutable types triggers a TypeError, violating the function contract that any iterable of separators is accepted.]",
+        "l.38 Negative *maxsplit* values are silently accepted and cause the function to stop splitting after the first iteration, which contradicts the typical expectation that negative values mean \"no limit\" (as in str.split). [When maxsplit < 0, `split_count >= maxsplit` is true from the start, forcing `sep_func` to always return False and preventing any split, diverging from Python's str.split behavior.]"
+      ]
+    },
+    {
+      "case": "bo_c1c25da",
+      "variant": "bug",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "openai/gpt-oss-120b",
+      "answered": true,
+      "seconds": 4.7,
+      "said": []
+    },
+    {
+      "case": "bo_c1c25da",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 3,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 3.5,
+      "said": [
+        "l.10 Calcul incorrect de la longueur en bits pour une chaîne hexadécimale préfixée par '0x' lorsque `len_` n'est pas spécifié. [Ligne 9 définit len_ = len(val) où len(val) inclut les 2 caractères de '0x'. Soustraire 2 puis multiplier par 4 donne un nombre de bits basé sur la longueur du reste de la chaîne multipliée par 4, ce qui correspond au nombre de caractères hexadécimaux multiplié par 4 (soit 4 bits par caractère hexadécimal). Cependant, un caractère hexadécimal représente 4 bits, donc la longueur correcte devrait être (len(val) - 2) * 4 uniquement si len( val ) inclut les caractères de '0x'. Attendez, si val='0x1', len=3, len_ = (3-2)*4 = 4 bits, alors que '1' en hexadécimal fait 4 bits, ce qui est correct. Mais si val='0x12', len=4, len_ = (4-2)*4 = 8 bits, ce qui correspond à deux caractères hexadécimaux (2 * 4 = 8). Cependant, si la chaîne hexadécimale a une longueur impaire après '0x', le calcul est correct en nombre de bits, mais la logique suppose que chaque caractère hexadécimal apporte 4 bits, ce qui est correct. Néanmoins, si `len_` est calculé ainsi, lors de l'appel ultérieur à `int(val, 16)`, la valeur entière correspondante peut avoir un nombre de bits inférieur à 2**len_, mais il y a un risque d'incohérence si des zéros non significatifs sont omis.]",
+        "l.57 Le décalage vers la gauche ajoute `other` à la longueur sans vérifier le type ou la positivité de `other`, ce qui peut provoquer des erreurs si `other` n'est pas un entier ou est négatif. [Aucune validation du type ou de la valeur de `other`. Si `other` est négatif, `self.len + other diminue la longueur, ce qui contredit la sémantique d'un décalage à gauche.]",
+        "l.60 Le décalage vers la droite soustrait `other` de la longueur sans vérifier si `other` dépasse `self.len`, ce qui peut entraîner une longueur négative. [Si `other` > `self.len`, `self.len - other` devient négatif. Le constructeur `Bits` lèvera alors une exception sur la vérification de la longueur ou du type, mais l'erreur d'indice/longueur n'est pas gérée explicitement.]"
+      ]
+    },
+    {
+      "case": "bo_ead236e",
+      "variant": "bug",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 1.7,
+      "said": []
+    },
+    {
+      "case": "bo_ead236e",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 0.5,
+      "said": []
+    },
+    {
+      "case": "bo_f5f5cd8",
+      "variant": "bug",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 3.1,
+      "said": [
+        "l.24 La condition de validation de la taille contredit le message d'erreur et la docstring, car elle accepte la taille 20 alors que le message indique 20 < size (strictement supérieur à 20). [La docstring indique 'Lengths between 20 and 36 are considered valid', le message d'erreur indique 'expected 20 < size <= 36', mais le code utilise `size < 20` ce qui autorise size = 20.]"
+      ]
+    },
+    {
+      "case": "bo_f5f5cd8",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 1.3,
+      "said": []
+    },
+    {
+      "case": "do_bca6644",
+      "variant": "bug",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 0.4,
+      "said": []
+    },
+    {
+      "case": "do_bca6644",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 1.1,
+      "said": []
+    },
+    {
+      "case": "mi_67fcf64",
+      "variant": "bug",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 1.2,
+      "said": []
+    },
+    {
+      "case": "mi_67fcf64",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 1.7,
+      "said": []
+    },
+    {
+      "case": "mi_71e070b",
+      "variant": "bug",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 0.8,
+      "said": []
+    },
+    {
+      "case": "mi_71e070b",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 0.7,
+      "said": []
+    },
+    {
+      "case": "mi_af341af",
+      "variant": "bug",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 0.9,
+      "said": []
+    },
+    {
+      "case": "mi_af341af",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 1.2,
+      "said": []
+    },
+    {
+      "case": "mi_b0aa91e",
+      "variant": "bug",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 1.0,
+      "said": []
+    },
+    {
+      "case": "mi_b0aa91e",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 2.8,
+      "said": []
+    },
+    {
+      "case": "mi_cca3294",
+      "variant": "bug",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 2.6,
+      "said": []
+    },
+    {
+      "case": "mi_cca3294",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 15.4,
+      "said": []
+    },
+    {
+      "case": "sq_111b35c",
+      "variant": "bug",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 0.7,
+      "said": []
+    },
+    {
+      "case": "sq_111b35c",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 1.5,
+      "said": []
+    },
+    {
+      "case": "sq_f66d12c",
+      "variant": "bug",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 0.7,
+      "said": []
+    },
+    {
+      "case": "sq_f66d12c",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 1.1,
+      "said": []
+    }
+  ]
+}

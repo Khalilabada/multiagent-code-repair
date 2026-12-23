@@ -1,0 +1,883 @@
+{
+ "date": "2026-12-23",
+ "modele": "gemini-3.5-flash-lite",
+ "methode": "Commits « fix » récents (un petit bloc + un test), choisis par un script, jamais utilisés pour écrire la consigne ; morceau contenant le bug, un seul passage. « localisé » : alerte à +/- 4 lignes. « compris » : relu à la main, l'explication est bien le bug corrigé. 2 cas retirés avant la mesure (message de setup.py, annotation de type).",
+ "summary": {
+  "direct": {
+   "localises": 5,
+   "compris": 3,
+   "code_corrige_avec_alerte": 14,
+   "cas": 39
+  },
+  "trace": {
+   "localises": 15,
+   "compris": 6,
+   "code_corrige_avec_alerte": 16,
+   "cas": 39
+  }
+ },
+ "rows": [
+  {
+   "case": "addict_302c8ae",
+   "repo": "https://github.com/mewwts/addict.git",
+   "fix_commit": "302c8ae2496505dc20aebe93b25132d51f89fcbc",
+   "file": "addict/addict.py",
+   "bug_line": 83,
+   "description": "Fix implementation of copy and corresponding test",
+   "direct": {
+    "localise": false,
+    "compris": false,
+    "dit": [
+     "l.20 Les arguments nommés passés à __init__ ne sont pas passés à travers _hook, contrairement aux arguments positionnels, ce qui empêche de convertir les dictionnaires imbriqués passés en kwargs en instances de Dict.",
+     "l.38 Utilisation de p.__setattr__(key, self) au lieu de l'assignation directe ou de __setitem__, ce qui déclenche la vérification de lecture seule de __setattr__ (lignes 23-26) si la clé correspond au nom d'une méthode de la classe Dict, provoquant un AttributeError inattendu lors de l'assignation de clés imbriquées."
+    ],
+    "alertes_code_corrige": 1
+   },
+   "trace": {
+    "localise": false,
+    "compris": false,
+    "dit": [
+     "l.39 Utilisation de __setattr__ au lieu d'une assignation directe ou de __setitem__ pour propager le parent, ce qui provoque un échec si la clé (__key) porte le nom d'une méthode ou d'un attribut protégé de la classe Dict (ex: 'copy', 'items')."
+    ],
+    "alertes_code_corrige": 1
+   }
+  },
+  {
+   "case": "addict_6745453",
+   "repo": "https://github.com/mewwts/addict.git",
+   "fix_commit": "67454531bc95ee9e8fc1f8afec4844ffd04723a5",
+   "file": "addict/addict.py",
+   "bug_line": 38,
+   "description": "Should fix #85, #86 and #88",
+   "direct": {
+    "localise": true,
+    "compris": true,
+    "dit": [
+     "l.20 Les arguments de type keyword dans __init__ sont assignés directement via self[key] = val sans passer par _hook, contrairement aux arguments positionnels (dicts, tuples, etc.). Cela empêche la récursivité et l'instanciation de sous-objets Dict pour les dictionnaires imbriqués passés en kwargs.",
+     "l.38 La condition 'if p is not None and key:' vérifie la vérité de la variable 'key'. Si la clé est une valeur falsy (comme 0 ou une chaîne vide ''), la mise à jour ascendante (parent linking) est ignorée, ce qui empêche le chaînage correct des dictionnaires imbriqués dont la clé est 0."
+    ],
+    "alertes_code_corrige": 1
+   },
+   "trace": {
+    "localise": true,
+    "compris": true,
+    "dit": [
+     "l.38 La condition 'if p is not None and key:' évalue la variable 'key' comme un booléen. Si la clé est l'entier 0 ou la chaîne vide (si permise), elle est considérée fausse, empêchant la propagation vers le parent (__setattr__)."
+    ],
+    "alertes_code_corrige": 0
+   }
+  },
+  {
+   "case": "bleach_c4a4eba",
+   "repo": "https://github.com/mozilla/bleach.git",
+   "fix_commit": "c4a4eba4a31c43d71bbf4c64ae712d230b4fd001",
+   "file": "bleach/linkifier.py",
+   "bug_line": 48,
+   "description": "Fix linkify with arrays in querystring (#436)",
+   "direct": {
+    "localise": false,
+    "compris": false,
+    "dit": [
+     "l.28 Modification in-place de la liste globale TLDS sans réinitialisation de URL_RE, ce qui peut causer des incohérences si TLDS est modifié après l'importation."
+    ],
+    "alertes_code_corrige": 0
+   },
+   "trace": {
+    "localise": true,
+    "compris": false,
+    "dit": [
+     "l.44 build_url_re ne gère pas les listes vides ou None pour protocols ou tlds, provoquant une exception re.error ou TypeError lors de la compilation de la regex."
+    ],
+    "alertes_code_corrige": 0
+   }
+  },
+  {
+   "case": "bleach_d6018f2",
+   "repo": "https://github.com/mozilla/bleach.git",
+   "fix_commit": "d6018f2539d271963c3e7f54f36ef11900363c69",
+   "file": "bleach/sanitizer.py",
+   "bug_line": 596,
+   "description": "fix bug 1623633",
+   "direct": {
+    "localise": false,
+    "compris": false,
+    "dit": [
+     "l.48 Expression régulière insuffisante pour éliminer toutes les variantes d'URI dans les valeurs CSS (ex: protocoles data:, javascript:, ou encodages en commentaires/caractères échappés), permettant une injection de code ou XSS via les attributs de style ou balises de style."
+    ],
+    "alertes_code_corrige": 1
+   },
+   "trace": {
+    "localise": false,
+    "compris": false,
+    "dit": [],
+    "alertes_code_corrige": 0
+   }
+  },
+  {
+   "case": "bleach_f77e0f6",
+   "repo": "https://github.com/mozilla/bleach.git",
+   "fix_commit": "f77e0f6392177a06e46a49abd61a4d9f035e57fd",
+   "file": "bleach/html5lib_shim.py",
+   "bug_line": 380,
+   "description": "fix bug 1615315",
+   "direct": {
+    "localise": false,
+    "compris": false,
+    "dit": [
+     "l.83 Erreur de logique dans convert_entities : la vérification teste 'part' au lieu de 'remainder', ce qui fait que 'remainder' est toujours ajouté quelle que soit sa valeur."
+    ],
+    "alertes_code_corrige": 1
+   },
+   "trace": {
+    "localise": false,
+    "compris": false,
+    "dit": [
+     "l.83 Utilisation de la variable 'part' au lieu de 'remainder' dans la condition, ce qui invalide la vérification du reste de la chaîne après la consommation de l'entité."
+    ],
+    "alertes_code_corrige": 1
+   }
+  },
+  {
+   "case": "cachet_57d2e48",
+   "repo": "https://github.com/tkem/cachetools.git",
+   "fix_commit": "57d2e4813d9801f97034559e22428bac6f7c6c9b",
+   "file": "src/cachetools/_cachedmethod.py",
+   "bug_line": 80,
+   "description": "Fix #387: Handle obj=None case for inspection in _DescriptorBase.",
+   "direct": {
+    "localise": false,
+    "compris": false,
+    "dit": [],
+    "alertes_code_corrige": 0
+   },
+   "trace": {
+    "localise": false,
+    "compris": false,
+    "dit": [],
+    "alertes_code_corrige": 0
+   }
+  },
+  {
+   "case": "cachet_977e1c4",
+   "repo": "https://github.com/tkem/cachetools.git",
+   "fix_commit": "977e1c4f194cfd3c23679d2c32f645aec6d27da0",
+   "file": "cachetools/cache.py",
+   "bug_line": 70,
+   "description": "Fix #63: Handle ValueError in Cache.__missing__().",
+   "direct": {
+    "localise": false,
+    "compris": false,
+    "dit": [],
+    "alertes_code_corrige": 1
+   },
+   "trace": {
+    "localise": false,
+    "compris": false,
+    "dit": [],
+    "alertes_code_corrige": 1
+   }
+  },
+  {
+   "case": "cachet_aa73a19",
+   "repo": "https://github.com/tkem/cachetools.git",
+   "fix_commit": "aa73a19299432530eb9b1c0f9acecde6ad96c9e0",
+   "file": "src/cachetools/_cachedmethod.py",
+   "bug_line": 87,
+   "description": "Fix #435: Restore class access to cached instance methods (#436)",
+   "direct": {
+    "localise": true,
+    "compris": false,
+    "dit": [
+     "l.18 When obj is None, the method creates a wrapper instance unnecessarily before returning it, violating the comment's intent or causing potential side effects if Wrapper instantiation relies on a valid instance."
+    ],
+    "alertes_code_corrige": 0
+   },
+   "trace": {
+    "localise": false,
+    "compris": false,
+    "dit": [],
+    "alertes_code_corrige": 0
+   }
+  },
+  {
+   "case": "dateut_393c770",
+   "repo": "https://github.com/dateutil/dateutil.git",
+   "fix_commit": "393c770c418401bde68bf3d457f1545f5aa11e34",
+   "file": "src/dateutil/tz/_tzfile.py",
+   "bug_line": 306,
+   "description": "Fix fold in tzfile.fromutc for zones with one transition",
+   "direct": {
+    "localise": true,
+    "compris": false,
+    "dit": [
+     "l.43 L'indice `idx` est calculé avec `bisect_right(self._trans_utc, timestamp)`. Lorsque `timestamp >= self._trans_utc[1]`, `idx` est au moins 2, mais la condition `num_trans > 1` n'garantit pas que `idx` correspond correctement aux indices du tableau `_ttinfos` pour les transitions intermédiaires, ce qui peut mener à une sélection incorrecte des informations de fuseau horaire (`tti_prev` et `tti`)."
+    ],
+    "alertes_code_corrige": 0
+   },
+   "trace": {
+    "localise": true,
+    "compris": false,
+    "dit": [
+     "l.48 Pour une transition unique ou au début des transitions (idx = 1), l'attribut tti se voit assigner self._ttinfos[0] au lieu de self._ttinfos[idx], ce qui applique le mauvais décalage horaire (le ttinfo précédent au lieu du nouveau post-transition)."
+    ],
+    "alertes_code_corrige": 0
+   }
+  },
+  {
+   "case": "dateut_950abb6",
+   "repo": "https://github.com/dateutil/dateutil.git",
+   "fix_commit": "950abb6d1602a87d590a6ce2d139517b96c7603b",
+   "file": "src/dateutil/rrule.py",
+   "bug_line": 1675,
+   "description": "fix(rrule): don't die on experimental properties",
+   "direct": {
+    "localise": false,
+    "compris": false,
+    "dit": [
+     "l.19 La conversion globale de la chaîne en majuscules (s.upper()) casse la sensibilité à la casse des valeurs et paramètres sous-jacents."
+    ],
+    "alertes_code_corrige": 1
+   },
+   "trace": {
+    "localise": false,
+    "compris": false,
+    "dit": [],
+    "alertes_code_corrige": 1
+   }
+  },
+  {
+   "case": "dateut_d23ff76",
+   "repo": "https://github.com/dateutil/dateutil.git",
+   "fix_commit": "d23ff760f8448b51579016d96f39590018445724",
+   "file": "src/dateutil/relativedelta.py",
+   "bug_line": 211,
+   "description": "Fix yearday=366 resolving to Dec 30 in leap years",
+   "direct": {
+    "localise": false,
+    "compris": false,
+    "dit": [],
+    "alertes_code_corrige": 0
+   },
+   "trace": {
+    "localise": true,
+    "compris": true,
+    "dit": [
+     "l.105 Le calcul du jour du mois pour yearday=366 (31 décembre d'une année bissextile) utilise une table de jours non bissextile (366 en fin de liste) et produit self.day = 32, ce qui est invalide."
+    ],
+    "alertes_code_corrige": 0
+   }
+  },
+  {
+   "case": "funcy_6cfcd4e",
+   "repo": "https://github.com/Suor/funcy.git",
+   "fix_commit": "6cfcd4eec2381e4f231d6956c13c6dd870521ac9",
+   "file": "funcy/decorators.py",
+   "bug_line": 106,
+   "description": "fix: include all arguments in once_per_args",
+   "direct": {
+    "localise": false,
+    "compris": false,
+    "dit": [],
+    "alertes_code_corrige": 2
+   },
+   "trace": {
+    "localise": false,
+    "compris": false,
+    "dit": [
+     "l.46 Utilisation de co_varnames pour lister les arguments. co_varnames contient à la fois les arguments et toutes les variables locales définies dans le corps de la fonction, ce qui fausse la validation des noms d'arguments."
+    ],
+    "alertes_code_corrige": 0
+   }
+  },
+  {
+   "case": "funcy_848dd6d",
+   "repo": "https://github.com/Suor/funcy.git",
+   "fix_commit": "848dd6dd2b13f86a6c414d8834c781185f398450",
+   "file": "funcy/seqs.py",
+   "bug_line": 366,
+   "description": "fix: _cut_iter yields wrong-length parts when step > n (#177)",
+   "direct": {
+    "localise": false,
+    "compris": false,
+    "dit": [],
+    "alertes_code_corrige": 0
+   },
+   "trace": {
+    "localise": false,
+    "compris": false,
+    "dit": [],
+    "alertes_code_corrige": 0
+   }
+  },
+  {
+   "case": "funcy_d891999",
+   "repo": "https://github.com/Suor/funcy.git",
+   "fix_commit": "d891999dbcfa6a41a09f3e1d9914def703d074fa",
+   "file": "funcy/_inspect.py",
+   "bug_line": 156,
+   "description": "Fix some inspect issues",
+   "direct": {
+    "localise": true,
+    "compris": true,
+    "dit": [
+     "l.54 Priorité des opérateurs incorrecte : l'opérateur '%' a une priorité plus élevée que 'or', ce qui entraîne une évaluation incorrecte du message d'erreur."
+    ],
+    "alertes_code_corrige": 2
+   },
+   "trace": {
+    "localise": true,
+    "compris": true,
+    "dit": [
+     "l.54 Erreur de priorité d'opérateurs dans l'interpolation de chaîne avec '%', provoquant une TypeError lors de la levée de l'exception ValueError."
+    ],
+    "alertes_code_corrige": 2
+   }
+  },
+  {
+   "case": "glom_4a48227",
+   "repo": "https://github.com/mahmoud/glom.git",
+   "fix_commit": "4a4822740692de2ead233fae232530ad4bbcf931",
+   "file": "glom/core.py",
+   "bug_line": 1078,
+   "description": "add STOP support to Check tests, fix a bug in Check where failing validator functions wouldn't trigger the returning of the default",
+   "direct": {
+    "localise": false,
+    "compris": false,
+    "dit": [],
+    "alertes_code_corrige": 1
+   },
+   "trace": {
+    "localise": true,
+    "compris": false,
+    "dit": [
+     "l.29 Priorité des opérateurs incorrecte : le formatage de chaîne avec '%' s'exécute avant 'or', et comme le résultat est toujours une chaîne non vide (même si __name__ vaut None), l'alternative ('#%s' % i) n'est jamais atteinte."
+    ],
+    "alertes_code_corrige": 1
+   }
+  },
+  {
+   "case": "humani_318888d",
+   "repo": "https://github.com/python-humanize/humanize.git",
+   "fix_commit": "318888db38ac12e5aaf3144546a11b8ebe60555d",
+   "file": "src/humanize/time.py",
+   "bug_line": 64,
+   "description": "Fix `OverflowError` in `naturaltime`/`precisedelta` for far-future dates (#479)",
+   "direct": {
+    "localise": false,
+    "compris": false,
+    "dit": [],
+    "alertes_code_corrige": 0
+   },
+   "trace": {
+    "localise": false,
+    "compris": false,
+    "dit": [],
+    "alertes_code_corrige": 0
+   }
+  },
+  {
+   "case": "humani_ca892b3",
+   "repo": "https://github.com/python-humanize/humanize.git",
+   "fix_commit": "ca892b368a535a79cc5e2181d052245b94fd6652",
+   "file": "src/humanize/number.py",
+   "bug_line": 285,
+   "description": "Fix `intword()` rounding carry for very large numbers (#346)",
+   "direct": {
+    "localise": false,
+    "compris": false,
+    "dit": [],
+    "alertes_code_corrige": 0
+   },
+   "trace": {
+    "localise": true,
+    "compris": false,
+    "dit": [
+     "l.63 Risque d'IndexError lors de l'accès à powers[ordinal + 1] lorsque la valeur dépasse la plus grande puissance gérée (largest_ordinal est calculé avant la décrémentation de l'ordinal)."
+    ],
+    "alertes_code_corrige": 0
+   }
+  },
+  {
+   "case": "humani_e46732e",
+   "repo": "https://github.com/python-humanize/humanize.git",
+   "fix_commit": "e46732ed235019682b7bfc6c44443e247b332e95",
+   "file": "src/humanize/number.py",
+   "bug_line": 553,
+   "description": "Fix `metric()` showing an extra significant digit on rounding carry (#359)",
+   "direct": {
+    "localise": false,
+    "compris": false,
+    "dit": [
+     "l.43 When falling back to scientific notation due to extreme exponents, the unit is appended directly without a separating space, contrary to standard SI formatting where a space separates the value and the unit (e.g., '1.00 x 10⁴⁰V' instead of '1.00 x 10⁴⁰ V')."
+    ],
+    "alertes_code_corrige": 0
+   },
+   "trace": {
+    "localise": false,
+    "compris": false,
+    "dit": [
+     "l.43 Concaténation directe de l'unité `unit` sans espace ni gestion du formatage lorsque le repli vers `scientific()` est activé."
+    ],
+    "alertes_code_corrige": 0
+   }
+  },
+  {
+   "case": "inflec_30cc087",
+   "repo": "https://github.com/jaraco/inflect.git",
+   "fix_commit": "30cc0872ffd149e1a646d4561715e0eaa2675cf5",
+   "file": "inflect/__init__.py",
+   "bug_line": 2955,
+   "description": "Fix pluralization of lowercase endings in capitalized compounds",
+   "direct": {
+    "localise": false,
+    "compris": false,
+    "dit": [],
+    "alertes_code_corrige": 0
+   },
+   "trace": {
+    "localise": true,
+    "compris": false,
+    "dit": [
+     "l.17 Condition redondante : word.lowered[-1] == 'y' est déjà testé à la ligne 12."
+    ],
+    "alertes_code_corrige": 1
+   }
+  },
+  {
+   "case": "lark_46bbc82",
+   "repo": "https://github.com/lark-parser/lark.git",
+   "fix_commit": "46bbc82b3a5218e3a7593bd94f62a815c97be6e1",
+   "file": "lark/lexer.py",
+   "bug_line": 598,
+   "description": "Fix lexer_callbacks silently dropped for keyword terminals",
+   "direct": {
+    "localise": false,
+    "compris": false,
+    "dit": [],
+    "alertes_code_corrige": 0
+   },
+   "trace": {
+    "localise": true,
+    "compris": true,
+    "dit": [
+     "l.50 Piège de liaison tardive (late binding) en Python dans une boucle for : la variable 'type_' capturée par la lambda évaluera toujours à la dernière valeur de la boucle lors de son exécution."
+    ],
+    "alertes_code_corrige": 0
+   }
+  },
+  {
+   "case": "lark_7398ba0",
+   "repo": "https://github.com/lark-parser/lark.git",
+   "fix_commit": "7398ba0087f3147e025155f226a9bbf408abf6dc",
+   "file": "lark/tree_templates.py",
+   "bug_line": 146,
+   "description": "Fix Template.search() dropping zero-variable matches",
+   "direct": {
+    "localise": false,
+    "compris": false,
+    "dit": [
+     "l.62 La fonction translate modifie les sous-arbres trouvés en place via subtree.set(res.data, res.children) lors d'une itération par search() sur les sous-arbres. Modifier la structure de l'arbre pendant son parcours avec iter_subtrees() peut corrompre l'itération ou rater des correspondances en raison de la modification des nœuds en cours de route."
+    ],
+    "alertes_code_corrige": 0
+   },
+   "trace": {
+    "localise": false,
+    "compris": false,
+    "dit": [],
+    "alertes_code_corrige": 1
+   }
+  },
+  {
+   "case": "lark_da118c3",
+   "repo": "https://github.com/lark-parser/lark.git",
+   "fix_commit": "da118c3c7e4b114ed3dbe546171145b52808c261",
+   "file": "lark/grammar.py",
+   "bug_line": 19,
+   "description": "Fix Symbol.__eq__ (fixes #1476)",
+   "direct": {
+    "localise": false,
+    "compris": false,
+    "dit": [
+     "l.76 La méthode __repr__ formate 4 arguments mais la classe sérialise 5 champs (dont empty_indices)."
+    ],
+    "alertes_code_corrige": 1
+   },
+   "trace": {
+    "localise": false,
+    "compris": false,
+    "dit": [
+     "l.76 La méthode __repr__ de RuleOptions oublie d'inclure l'attribut empty_indices dans sa chaîne formatée, alors qu'il fait partie des champs sérialisables et initialisés de la classe."
+    ],
+    "alertes_code_corrige": 1
+   }
+  },
+  {
+   "case": "parse_2c69194",
+   "repo": "https://github.com/r1chardj0n3s/parse.git",
+   "fix_commit": "2c69194d6e679e39fd901c8747fe639070bf2289",
+   "file": "parse/__init__.py",
+   "bug_line": 832,
+   "description": "fix: bound the ts day group so absurd input cannot reach datetime()",
+   "direct": {
+    "localise": false,
+    "compris": false,
+    "dit": [
+     "l.21 Erreur d'indexation dans les groupes regex pour le format 'tc'"
+    ],
+    "alertes_code_corrige": 0
+   },
+   "trace": {
+    "localise": false,
+    "compris": false,
+    "dit": [
+     "l.21 Inadéquation entre les indices de groupes de capture codés en dur (n + 8) et l'incrément de l'index de groupe (_group_index += 8), risquant de capturer un groupe inexistant ou erroné selon la structure des sous-motifs (MONTHS_PAT, TIME_PAT)."
+    ],
+    "alertes_code_corrige": 0
+   }
+  },
+  {
+   "case": "parse_484c7ee",
+   "repo": "https://github.com/r1chardj0n3s/parse.git",
+   "fix_commit": "484c7ee2b9c3ff259decd29c06d0196bfed1f746",
+   "file": "parse/__init__.py",
+   "bug_line": 318,
+   "description": "fix %z pattern to match only offsets strptime accepts",
+   "direct": {
+    "localise": false,
+    "compris": false,
+    "dit": [],
+    "alertes_code_corrige": 0
+   },
+   "trace": {
+    "localise": false,
+    "compris": false,
+    "dit": [
+     "l.8 Modification automatique inconditionnelle du format et de la valeur pour ajouter l'année, ce qui casse le parsing des formats purement temporels (ex: %H:%M:%S) ne contenant pas de champ année."
+    ],
+    "alertes_code_corrige": 1
+   }
+  },
+  {
+   "case": "parse_52bf0b3",
+   "repo": "https://github.com/r1chardj0n3s/parse.git",
+   "fix_commit": "52bf0b3862c6e21271e9582a3a98915247228763",
+   "file": "parse/__init__.py",
+   "bug_line": 816,
+   "description": "Fix the tt type matching an empty string",
+   "direct": {
+    "localise": false,
+    "compris": false,
+    "dit": [
+     "l.2 Incohérence dans l'incrémentation de l'indice de groupe pour le type 'te'."
+    ],
+    "alertes_code_corrige": 2
+   },
+   "trace": {
+    "localise": true,
+    "compris": false,
+    "dit": [
+     "l.19 Indice de groupe hors de l'intervalle alloué pour le type 'tc'"
+    ],
+    "alertes_code_corrige": 1
+   }
+  },
+  {
+   "case": "pypars_73a8b55",
+   "repo": "https://github.com/pyparsing/pyparsing.git",
+   "fix_commit": "73a8b553fb5fc50b3cb2e4b5b2b8652f8d997a29",
+   "file": "pyparsing/common.py",
+   "bug_line": 429,
+   "description": "Fix as_datetime mis-scaling fractional seconds into microsecond field",
+   "direct": {
+    "localise": false,
+    "compris": false,
+    "dit": [
+     "l.15 Utilisation de .lstrip(\"0\") sur t.year sans vérifier son type, ce qui lève une exception AttributeError si t.year est un entier au lieu d'une chaîne de caractères."
+    ],
+    "alertes_code_corrige": 0
+   },
+   "trace": {
+    "localise": true,
+    "compris": false,
+    "dit": [
+     "l.15 La méthode promet dans sa docstring de lever une ParseException pour toute date invalide/incomplète, mais si un champ requis (comme 'year') est totalement absent de l'objet résultats t, une AttributeError brute est levée au lieu d'une ParseException."
+    ],
+    "alertes_code_corrige": 2
+   }
+  },
+  {
+   "case": "pypars_cd15b71",
+   "repo": "https://github.com/pyparsing/pyparsing.git",
+   "fix_commit": "cd15b715182d2f8eb31ea1d511c3f755209ef35f",
+   "file": "pyparsing/core.py",
+   "bug_line": 3804,
+   "description": "Fix QuotedString octal, hex, and \\\\u escape translation (#696)",
+   "direct": {
+    "localise": false,
+    "compris": false,
+    "dit": [],
+    "alertes_code_corrige": 0
+   },
+   "trace": {
+    "localise": true,
+    "compris": false,
+    "dit": [
+     "l.100 Utilisation de l'attribut `self.ws_map` non défini ou non initialisé dans cette classe ou ce fragment, provoquant une exception `AttributeError` lors de l'initialisation."
+    ],
+    "alertes_code_corrige": 1
+   }
+  },
+  {
+   "case": "pypars_d067348",
+   "repo": "https://github.com/pyparsing/pyparsing.git",
+   "fix_commit": "d0673488e389b36989f495d5006b78f0b9ff9527",
+   "file": "pyparsing/helpers.py",
+   "bug_line": 168,
+   "description": "fix issue #633",
+   "direct": {
+    "localise": false,
+    "compris": false,
+    "dit": [],
+    "alertes_code_corrige": 0
+   },
+   "trace": {
+    "localise": false,
+    "compris": false,
+    "dit": [],
+    "alertes_code_corrige": 0
+   }
+  },
+  {
+   "case": "python_b3cae10",
+   "repo": "https://github.com/grantjenks/python-sortedcontainers.git",
+   "fix_commit": "b3cae1040a510d95b86d5f5be0b1ab71bf89adf1",
+   "file": "sortedcontainers/sortedlist.py",
+   "bug_line": 1350,
+   "description": "Fix index check when child exceeds length",
+   "direct": {
+    "localise": false,
+    "compris": false,
+    "dit": [],
+    "alertes_code_corrige": 0
+   },
+   "trace": {
+    "localise": false,
+    "compris": false,
+    "dit": [],
+    "alertes_code_corrige": 0
+   }
+  },
+  {
+   "case": "python_be06d8d",
+   "repo": "https://github.com/grantjenks/python-sortedcontainers.git",
+   "fix_commit": "be06d8d1b2d6994b85719d1b75ac6854f46a0a20",
+   "file": "sortedcontainers/sortedset.py",
+   "bug_line": 705,
+   "description": "Pickle fix for SortedSet on py27",
+   "direct": {
+    "localise": false,
+    "compris": false,
+    "dit": [],
+    "alertes_code_corrige": 1
+   },
+   "trace": {
+    "localise": false,
+    "compris": false,
+    "dit": [],
+    "alertes_code_corrige": 0
+   }
+  },
+  {
+   "case": "python_c04ff65",
+   "repo": "https://github.com/grantjenks/python-sortedcontainers.git",
+   "fix_commit": "c04ff65317940f324bb83586ee12d9371840e9ac",
+   "file": "sortedcontainers/sortedlist.py",
+   "bug_line": 107,
+   "description": "Fix Issue #48: SortedListWithKey.__init__ called twice from SortedList.__new__",
+   "direct": {
+    "localise": false,
+    "compris": false,
+    "dit": [],
+    "alertes_code_corrige": 0
+   },
+   "trace": {
+    "localise": false,
+    "compris": false,
+    "dit": [],
+    "alertes_code_corrige": 0
+   }
+  },
+  {
+   "case": "tenaci_c650fb4",
+   "repo": "https://github.com/jd/tenacity.git",
+   "fix_commit": "c650fb45204635f07910948d5fc59a8c551ffdda",
+   "file": "tenacity/wait.py",
+   "bug_line": 211,
+   "description": "Fix exponential wait threshold underflow (#656)",
+   "direct": {
+    "localise": false,
+    "compris": false,
+    "dit": [],
+    "alertes_code_corrige": 0
+   },
+   "trace": {
+    "localise": false,
+    "compris": false,
+    "dit": [],
+    "alertes_code_corrige": 0
+   }
+  },
+  {
+   "case": "tenaci_d66af82",
+   "repo": "https://github.com/jd/tenacity.git",
+   "fix_commit": "d66af82a70dd9af24a7953c6ae5f02d8f198d10f",
+   "file": "tenacity/__init__.py",
+   "bug_line": 434,
+   "description": "Fix a number of issues with pr253 (#258)",
+   "direct": {
+    "localise": true,
+    "compris": true,
+    "dit": [
+     "l.28 Appel incorrect de la méthode __call__ avec passage explicite de self comme premier argument fonctionnel, ce qui décale tous les arguments (fn devient self, args[0] devient fn, etc.) et provoque une erreur d'exécution."
+    ],
+    "alertes_code_corrige": 0
+   },
+   "trace": {
+    "localise": true,
+    "compris": true,
+    "dit": [
+     "l.28 Appel incorrect de la méthode __call__ dans la méthode dépréciée 'call' : 'self' est passé en tant que paramètre 'fn', ce qui décale tous les arguments et provoque une erreur d'exécution."
+    ],
+    "alertes_code_corrige": 1
+   }
+  },
+  {
+   "case": "tomlki_759ca3f",
+   "repo": "https://github.com/sdispater/tomlkit.git",
+   "fix_commit": "759ca3f2ba252ae28fc4e653054e1921ac4cac83",
+   "file": "tomlkit/parser.py",
+   "bug_line": 783,
+   "description": "fix(parser): reject non-TOML whitespace after numbers (#744)",
+   "direct": {
+    "localise": false,
+    "compris": false,
+    "dit": [],
+    "alertes_code_corrige": 0
+   },
+   "trace": {
+    "localise": false,
+    "compris": false,
+    "dit": [],
+    "alertes_code_corrige": 0
+   }
+  },
+  {
+   "case": "tomlki_cb9cb4c",
+   "repo": "https://github.com/sdispater/tomlkit.git",
+   "fix_commit": "cb9cb4c4a434463891592479e1c01cabe5d68e06",
+   "file": "tomlkit/_utils.py",
+   "bug_line": 150,
+   "description": "fix: write the underlying characters of str subclasses in dumps() (#726)",
+   "direct": {
+    "localise": false,
+    "compris": false,
+    "dit": [],
+    "alertes_code_corrige": 0
+   },
+   "trace": {
+    "localise": false,
+    "compris": false,
+    "dit": [],
+    "alertes_code_corrige": 0
+   }
+  },
+  {
+   "case": "tomlki_d41d237",
+   "repo": "https://github.com/sdispater/tomlkit.git",
+   "fix_commit": "d41d237103c368c28a760bf57ed5b3d5e6b0c504",
+   "file": "tomlkit/items.py",
+   "bug_line": 2442,
+   "description": "Fix array-of-tables slice assignment serialization (#631)",
+   "direct": {
+    "localise": false,
+    "compris": false,
+    "dit": [],
+    "alertes_code_corrige": 2
+   },
+   "trace": {
+    "localise": true,
+    "compris": false,
+    "dit": [
+     "l.51 Appel de la méthode de classe list sur un objet qui n'hérite pas de list mais de Item, provoquant une exception TypeError à l'exécution.",
+     "l.81 Appel de la méthode de classe list sur un objet qui n'hérite pas de list mais de Item, provoquant une exception TypeError à l'exécution."
+    ],
+    "alertes_code_corrige": 2
+   }
+  },
+  {
+   "case": "toolz_a69f8a5",
+   "repo": "https://github.com/pytoolz/toolz.git",
+   "fix_commit": "a69f8a5c9d80b193fce84f5f126d09f4d3108338",
+   "file": "toolz/itertoolz.py",
+   "bug_line": 59,
+   "description": "Fix accumulate for Python 3.7",
+   "direct": {
+    "localise": false,
+    "compris": false,
+    "dit": [],
+    "alertes_code_corrige": 0
+   },
+   "trace": {
+    "localise": false,
+    "compris": false,
+    "dit": [],
+    "alertes_code_corrige": 0
+   }
+  },
+  {
+   "case": "toolz_c696ac6",
+   "repo": "https://github.com/pytoolz/toolz.git",
+   "fix_commit": "c696ac6f3c2962b370fe8dda78c64cf2564e1457",
+   "file": "toolz/dicttoolz.py",
+   "bug_line": 57,
+   "description": "Also fix merge_with",
+   "direct": {
+    "localise": false,
+    "compris": false,
+    "dit": [],
+    "alertes_code_corrige": 0
+   },
+   "trace": {
+    "localise": true,
+    "compris": true,
+    "dit": [
+     "l.57 Incohérence dans la vérification du type de dictionnaire par rapport à merge() qui utilise Mapping, empêchant les sous-classes ou objets de type Mapping non-dict d'être déballés correctement dans merge_with."
+    ],
+    "alertes_code_corrige": 0
+   }
+  },
+  {
+   "case": "toolz_dd87e4f",
+   "repo": "https://github.com/pytoolz/toolz.git",
+   "fix_commit": "dd87e4f20f6ef591a57f3d28f43c1d1eb1318794",
+   "file": "toolz/itertoolz.py",
+   "bug_line": 882,
+   "description": "Fix topk to work with 0 for key",
+   "direct": {
+    "localise": false,
+    "compris": false,
+    "dit": [
+     "l.18 La vérification n'accepte que les listes (isinstance(..., list)) alors que la docstring et l'utilisation générale suggèrent d'accepter n'importe quel itérable de séquences encapsulé.",
+     "l.77 La fonction peek() ne gère pas le cas d'une séquence vide, ce qui provoque une StopIteration non interceptée."
+    ],
+    "alertes_code_corrige": 2
+   },
+   "trace": {
+    "localise": false,
+    "compris": false,
+    "dit": [],
+    "alertes_code_corrige": 1
+   }
+  }
+ ]
+}

@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from core.config import settings
 from core.schemas import DefectStatus, ValidationVerdict
+from orchestrator.evidence import evidence_level
 from test_us08_pipeline import GOOD, FakeGenerator, FakeValidator, build
 
 TEST = ("from pricing import calculate_discount\n\ndef test_x():\n    assert calculate_discount(100, 30) == 100.0\n",
@@ -130,3 +131,84 @@ def test_defaut_jamais_reproduit_est_signale():
         parts["static_analyzer"].analyze = lambda *a, found=found, **k: found
         o = orch.run("x").outcomes[0]
         assert o.status == DefectStatus.AUDIT_ONLY and ("Défaut non reproduit" in o.reason) == flagged
+
+
+def test_situation_forcee_reconnue():
+    from orchestrator.evidence import forced_situation
+    for code in ("def test_a():\n    job = Job(1)\n    job.next_run = None\n    assert job",
+                 "from schedule import _weekday_index\ndef test_a():\n    assert _weekday_index('Monday') == 0",
+                 "import schedule\ndef test_a():\n    assert schedule._weekday_index('Monday') == 0"):
+        assert forced_situation(code)
+    for code in (TEST[0], "pas du python (", "", "def test_a(m):\n    m.get.return_value.status_code = 200\n    assert f(m)",
+                 "import sys\ndef test_a():\n    sys.modules['tkinter'].colorchooser = 1\n    assert f()",
+                 "class Fake:\n    pass\ndef test_a():\n    x = Fake()\n    x.size = 0\n    assert f(x)",
+                 "class TestA:\n    def setup_method(self):\n        self.x = 1"):
+        assert forced_situation(code) == ""
+
+
+def test_test_force_une_seconde_chance_puis_protection_non_memorisee():
+    """Cas réel (schedule ced26fa9) : 3 corrections « prouvées » sur 4 l'étaient par un test qui forçait un état impossible."""
+    forced = (TEST[0].replace("    assert", "    obj.price = None\n    assert"), TEST[1])
+
+    class Generator(TddGenerator):
+        def generate(self, *a, fixed_test=None, **k):
+            return super().generate(*a, fixed_test=fixed_test, **k).model_copy(update={"repro_test_code": fixed_test})
+
+    # L'IA trouve un test réaliste au 2e essai : preuve normale
+    gen = Generator([forced, TEST])
+    o = build(generator=gen, validator=TddValidator(["RED"]))[0].run("x").outcomes[0]
+    assert o.status == DefectStatus.FIXED and gen.fixed == [TEST[0]] and "obj.price" in gen.test_feedbacks[1]
+
+    # Aucun test réaliste (forcé, vide ou vert) : patch proposé, jamais « prouvé », jamais mémorisé, sans essai de trop
+    for second, statuses in ((forced, ["RED"]), (None, ["RED"]), (TEST, ["RED", "GREEN"])):
+        gen = Generator([forced, second])
+        o = build(generator=gen, validator=TddValidator(statuses))[0].run("x").outcomes[0]
+        assert o.status == DefectStatus.AUDIT_ONLY and "Protection" in o.reason and o.experience_id is None
+        assert gen.fixed == [forced[0]] and gen.test_calls == 2 and evidence_level(o)["level"] == "L1"
+
+
+def test_test_force_refuse_pas_de_second_essai():
+    forced = (TEST[0].replace("    assert", "    obj.price = None\n    assert"), TEST[1])
+    val = TddValidator(["RED"])
+    val.verdicts = [ValidationVerdict.REGRESSION]
+    gen = TddGenerator([forced])
+    o = build(generator=gen, validator=val)[0].run("x").outcomes[0]
+    assert o.status == DefectStatus.FAILED and len(o.attempts) == 1 and "Défaut douteux" in o.reason and "REGRESSION" in o.reason
+
+
+def test_erreur_deplacee_dans_le_test_accuse_le_test():
+    """Cas réel (schedule 49eb12a2, DEF-006) : idle_seconds est une propriété, le test l'appelait avec « () »."""
+    from types import SimpleNamespace
+
+    from orchestrator.workflow import test_at_fault as at_fault
+    red = "schedule/__init__.py:206: TypeError\n1 failed"
+
+    def after(text):
+        return at_fault(red, SimpleNamespace(verdict=ValidationVerdict.REJECTED, error_output=text))
+    assert after("tests/test_repro___init__.py:14: TypeError\n1 failed")
+    assert not after("schedule/__init__.py:210: TypeError\n1 failed")              # le patch est en cause
+    assert not after("tests/test_repro___init__.py:14: AssertionError\n1 failed")
+
+
+def test_echec_identique_avant_et_apres_accuse_le_test():
+    """Cas réels (schedule fd58070c) : Job(0) ne lance pas la boucle ; un job sans unité s'arrête sur une autre erreur."""
+    from types import SimpleNamespace
+
+    from orchestrator.workflow import test_at_fault as at_fault
+
+    def trace(error, place="tests/test_repro___init__.py:12: Failed"):
+        return f">       ligne\nE       {error}\n\n{place}\n1 failed"
+
+    def fault(red, after, verdict=ValidationVerdict.REJECTED, earlier=None):
+        result = SimpleNamespace(verdict=verdict, error_output=after)
+        return at_fault(red, result, [SimpleNamespace(verdict=ValidationVerdict.REJECTED, error_output=after)]
+                        if earlier is None else earlier)
+    same = trace("Failed: DID NOT RAISE ValueError")
+    assert fault(same, same)
+    assert not fault(same, same, earlier=[])       # un seul patch sans effet : le patch est peut-être faux, pas le test
+    assert not fault(same, same, earlier=[SimpleNamespace(verdict=ValidationVerdict.REGRESSION, error_output="")])
+    assert fault(trace("assert <Job at 0x7f1> is None"), trace("assert <Job at 0x9c2> is None"))
+    assert not fault(same, same, ValidationVerdict.REGRESSION)
+    assert not fault(trace("assert 3 == 5"), trace("assert 4 == 5"))                      # le patch a changé le résultat
+    in_repo = trace("TypeError: x", "schedule/__init__.py:206: TypeError")
+    assert not fault(in_repo, in_repo)                                                    # le défaut est toujours là

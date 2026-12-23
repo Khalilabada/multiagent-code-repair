@@ -23,6 +23,6 @@ def test_un_agent_liste_et_appelle_les_skills(tmp_path):
                          input="".join(json.dumps({"jsonrpc": "2.0", **c}) + "\n" for c in calls).encode())
     replies = [json.loads(line) for line in out.stdout.decode("utf-8").splitlines()]   # rien d'autre que du JSON
     assert [r["id"] for r in replies] == [1, 2, 3, 4, 5]
-    assert len(replies[1]["result"]["tools"]) == 6 and all(t["inputSchema"]["type"] == "object" for t in replies[1]["result"]["tools"])
+    assert len(replies[1]["result"]["tools"]) == 7 and all(t["inputSchema"]["type"] == "object" for t in replies[1]["result"]["tools"])
     assert not replies[2]["result"]["isError"] and "F821" in replies[2]["result"]["content"][0]["text"]
     assert replies[3]["result"]["isError"] and replies[4]["error"]["code"] == -32601

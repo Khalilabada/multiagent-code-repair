@@ -115,12 +115,20 @@ class Settings(BaseSettings):
     DETECT_MAX_WAIT: float = 30       # s : un modèle préféré limité par minute est attendu (au-delà : quota du jour, on passe)
     DETECT_BUDGET: int = 300           # s : durée max de la détection IA (0 = illimitée) ; au-delà, le rapport dit ce qui n'a pas été lu
     REPAIR_DEFECT_BUDGET: int = 300    # s : pas de nouvel essai pour un défaut au-delà (0 = illimité). Mesuré : jusqu'à 10 min pour un faux défaut
+    QUOTA_RESERVE: int = 30            # demandes du jour gardées pour la réparation chez un fournisseur qui les annonce (Groq : 100 par jour)
     DETECT_WAIT_ROUNDS: int = 3        # nombre d'attentes successives par appel de détection
     DETECT_PREFERRED_MODELS: str = "gpt-oss-120b,gemini-3.5-flash-lite"
     # Relecture des morceaux les plus risqués par des modèles plus forts mais lents (25 à 60 s) et limités à 5 appels/min,
     # avec les clés Gemini déjà configurées. Mesuré sur 4 vrais bugs : gemini-4-helium 4/4 (8 réponses sur 8),
     # gemini-3.5-flash 3/4, contre 2/4 pour les modèles rapides. Vide = désactivé.
-    DETECT_STRONG_MODELS: str = "gemini-4-helium,gemini-3.5-flash"
+    # nemotron (OpenRouter, gratuit) prend le relais quand le quota Gemini du jour est épuisé.
+    DETECT_STRONG_MODELS: str = "gemini-4-helium,nvidia/nemotron-3-ultra-550b-a55b:free"
+    # Juge du tri, réservé : la lecture épuisait son quota du jour. Mesuré sur 12 vrais bugs : 12 gardés, et 11 plaintes
+    # sur 12 écartées une fois le code réparé (flash-lite : 4 gardés). Vide = le « bruit » des modèles rapides devient un doute.
+    TRIAGE_STRONG_MODELS: str = "gemini-3.5-flash"
+    # Attente maximale des modèles forts, une fois pour la lecture et une fois pour le tri (s) ; les appels en cours sont abandonnés.
+    # Mesuré : 159 appels sur 164 sans réponse dans 6 analyses ; limiter seulement les NOUVEAUX appels laissait attendre 150 s.
+    STRONG_BUDGET: int = 60
     TRIAGE_ENABLED          : bool = True   # vérification « vrai bug ? » par le LLM avant de choisir les défauts à réparer
     MYPY_ENABLED            : bool = True   # passe de typage mypy en plus de Ruff (bugs None, noms inconnus)
     MYPY_TIMEOUT            : int  = 120
@@ -128,6 +136,7 @@ class Settings(BaseSettings):
     ROUTER_ADAPTIVE         : bool = True   # essaie d'abord le fournisseur LLM le plus rapide et le plus fiable (mesuré)
     SEMGREP_ENABLED         : bool = True   # règles Semgrep locales (analyzer/semgrep_rules.yml)
     SEMGREP_TIMEOUT         : int  = 120
+    DEPS_AUDIT              : bool = True   # bibliothèques vulnérables : nom et version envoyés à osv.dev (false = rien n'est envoyé)
     TRIAGE_MAX_CANDIDATES   : int  = 40     # candidats vérifiés (les mieux classés hors hygiène)
     TRIAGE_BATCH            : int  = 8      # candidats par appel LLM
 

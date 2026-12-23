@@ -23,7 +23,7 @@ export const STATUS = {
 export const EVIDENCE = {
   L3: { cls: 'bg-emerald-700 text-white', short: 'L3 · prouvé' },
   L2: { cls: 'bg-emerald-100 text-emerald-900', short: 'L2 · prouvé partiellement' },
-  L1: { cls: 'bg-amber-100 text-amber-900', short: 'L1 · non testé' },
+  L1: { cls: 'bg-amber-100 text-amber-900', short: 'L1 · non prouvé' },
   L0: { cls: 'bg-slate-200 text-slate-800', short: 'L0 · syntaxe seule' },
 }
 

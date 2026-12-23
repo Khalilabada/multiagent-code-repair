@@ -33,6 +33,7 @@ def render_markdown(report: PipelineReport, max_diff_lines: int = 20) -> str:
         + ("(" + ", ".join(f"{k} {v:.0f}s" for k, v in report.stage_durations.items()) + ")"
            if report.stage_durations else ""),
         f"- **Bilan** : {report.message}",
+        *[f"- {note}" for note in report.diagnostics],
     ]
     if report.python_info:
         lines.append(f"- **Sandbox** : {report.python_info}")

@@ -1,0 +1,13 @@
+{
+  "id": "bo_ead236e",
+  "file": "boltons/iterutils.py",
+  "bug_line": 651,
+  "description": "fix: backoff_iter with factor=1.0 and no count raised ZeroDivisionError",
+  "source_commit": "ead236e278ca0466bf468de746b5960fb12d7e5b",
+  "origin": "git history (avant/après correctif)",
+  "reference_fix": {
+    "search_block": "        count = 1 + math.ceil(math.log(stop/denom, factor))\n        count = count if start else count + 1",
+    "replace_block": "        if factor == 1.0:\n            if start != stop:\n                raise ValueError('expected factor > 1.0 when count is None'\n                                 ' and start != stop, not %r' % factor)\n            count = 1\n        else:\n            count = 1 + math.ceil(math.log(stop/denom, factor))\n            count = count if start else count + 1"
+  },
+  "expected_type": "RUNTIME_ERROR"
+}

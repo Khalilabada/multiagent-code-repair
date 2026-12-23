@@ -1,0 +1,13 @@
+{
+  "id": "sq_111b35c",
+  "file": "sqlparse/engine/grouping.py",
+  "bug_line": 384,
+  "description": "Fix function grouping skipped for lowercase 'as' in CREATE TABLE AS SELECT",
+  "source_commit": "111b35cffcfe44b16fbdd27507f165bafd52a2a1",
+  "origin": "git history (avant/après correctif)",
+  "reference_fix": {
+    "search_block": "        if tmp_token.value == 'AS':",
+    "replace_block": "        if tmp_token.value.upper() == 'AS':"
+  },
+  "expected_type": "LOGIC_ERROR"
+}

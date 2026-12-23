@@ -217,13 +217,13 @@ def test_t14_catalog():
     reg = default_registry()
     names = reg.names()
     check(names == ["preflight_check", "static_analysis", "knowledge_search",
-                    "root_cause_analysis", "apply_patch", "run_tests"], "6 skills dans l'ordre du pipeline")
+                    "root_cause_analysis", "apply_patch", "run_tests", "prove_fix"], "7 skills dans l'ordre du pipeline")
     owners = {s.owner for s in reg.catalog()}
     check(owners == {"Azza", "Khalil"}, "chaque skill a un responsable (Azza/Khalil)")
     for s in reg.catalog():
         check(s.description and s.instructions and s.input_schema.get("properties") and s.output_schema,
               f"{s.name} : description, instructions et schemas renseignes")
-    check(len(reg.tool_specs()) == 6 and all("input_schema" in t for t in reg.tool_specs()),
+    check(len(reg.tool_specs()) == 7 and all("input_schema" in t for t in reg.tool_specs()),
           "tool_specs exploitables par un agent LLM")
     unknown = reg.invoke("n_existe_pas", {})
     check(not unknown.ok and unknown.error_kind == "unknown_skill", "skill inconnue -> echec propre")

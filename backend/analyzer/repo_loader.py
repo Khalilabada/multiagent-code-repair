@@ -1,6 +1,7 @@
 
 import contextlib
 import os
+import re
 import shutil
 import signal
 import stat
@@ -9,6 +10,7 @@ import sys
 import tempfile
 import time
 from base64 import b64encode
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -163,6 +165,38 @@ class RepoLoader:
             if not isinstance(e, RepoLoaderError):
                 raise RepoLoaderError(f"Erreur inattendue : {str(e)}") from e
             raise
+
+    def line_dates(self, repo_dir: str, files: list[str], timeout: int = 15) -> dict[str, list[int]]:
+        """Date de dernière modification de chaque ligne (git blame). {} si l'historique manque ou tarde : simple aide au tri.
+        L'historique vit dans un clone à part, supprimé ensuite : il alourdirait chaque copie isolée du dépôt."""
+        if not (Path(repo_dir) / ".git").exists():   # sinon Git remonterait jusqu'au dépôt de CE projet
+            return {}
+        def ask(*args: str) -> str:
+            return subprocess.run(["git", "-C", repo_dir, *args], capture_output=True, text=True, timeout=20).stdout.strip()
+
+        deadline = time.monotonic() + timeout
+        bare = tempfile.mkdtemp(prefix="sandbox_", dir=self.base_workspace_dir)
+        try:
+            commit, source = ask("rev-parse", "HEAD"), ask("config", "--get", "remote.origin.url") or str(Path(repo_dir).resolve())
+            env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never", GIT_NO_LAZY_FETCH="1")
+            if token := token_for(source, settings):
+                env.update(token_env(token))
+            code, _ = self._run_git(["git", "-c", "credential.helper=", "clone", "--bare", "--depth", "300", "--no-tags",
+                                     "--filter=blob:limit=1m", source, bare], env, deadline)
+            if code != 0:
+                return {}
+
+            def blame(rel: str) -> list[int]:
+                out = subprocess.run(["git", "-C", bare, "blame", "--no-textconv", "--line-porcelain", commit, "--", rel],
+                                     capture_output=True, env=env, timeout=max(0.1, deadline - time.monotonic())).stdout
+                return [int(t) for t in re.findall(rb"^committer-time (\d+)$", out, re.MULTILINE)]
+
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                return dict(zip(files, pool.map(blame, files)))
+        except (OSError, subprocess.SubprocessError, RepoLoaderError):
+            return {}
+        finally:
+            self.cleanup(bare)
 
     @staticmethod
     def _remove_link_stubs(repo_dir: str) -> None:

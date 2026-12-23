@@ -1,0 +1,168 @@
+{
+  "meta": {
+    "date": "2026-12-23 23:13",
+    "tdd_first": true,
+    "rag": "full",
+    "validate": true,
+    "max_defects": 6,
+    "iterations": 2,
+    "repeat": 1,
+    "agent": "multi, test fourni"
+  },
+  "summary": {
+    "treated_rate": 0.667,
+    "mean_detection_rank": 1.0,
+    "localization_exact_rate": 1.0,
+    "mean_line_distance": 0.0,
+    "classification_accuracy": 1.0,
+    "detection_precision_lower_bound": 1.0,
+    "detection_f1": 0.8,
+    "patches_produced": 2,
+    "wrong_patches": 0,
+    "wrong_patches_accepted_by_naive_criterion": 0,
+    "wrong_patches_blocked_by_proof": 0,
+    "cases": 3,
+    "detection_recall": 0.667,
+    "proven_fix_rate": 0.667,
+    "false_proofs": 0,
+    "proof_precision": 1.0,
+    "correct_patch_rate": 0.667,
+    "unproven_correct": 0,
+    "missed": 1,
+    "detected_not_treated": 0,
+    "avg_seconds": 154.6,
+    "avg_extra_defects": 0.0
+  },
+  "rows": [
+    {
+      "detected": true,
+      "detection_rank": 1,
+      "line_distance": 0,
+      "type_correct": true,
+      "treated": true,
+      "status": "FIXED",
+      "defect_id": "DEF-001",
+      "extra_defects": 0,
+      "patch_correct": true,
+      "reason": "Corrigé et prouvé à l'itération 1.",
+      "naive_accept": true,
+      "naive_false_accept": false,
+      "verdict": "PROVEN_FIX",
+      "case": "bo_4aa77cd",
+      "seconds": 48.8,
+      "pipeline_status": "COMPLETED",
+      "defects_detected": 1,
+      "errors": [],
+      "models": {
+        "qwen/qwen3.8-27b": {
+          "calls": 2,
+          "failed": 1,
+          "tokens_in": 2294,
+          "tokens_out": 765,
+          "latency_s": 2.37
+        },
+        "Gemini/gemini-3.5-flash-lite": {
+          "calls": 1,
+          "failed": 1,
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "latency_s": 0.43
+        },
+        "Groq/openai/gpt-oss-120b": {
+          "calls": 2,
+          "failed": 1,
+          "tokens_in": 520,
+          "tokens_out": 687,
+          "latency_s": 1.36
+        },
+        "Groq-2/qwen/qwen3.8-27b": {
+          "calls": 1,
+          "failed": 0,
+          "tokens_in": 2710,
+          "tokens_out": 243,
+          "latency_s": 0.99
+        }
+      },
+      "notes": [
+        "Fichier de test fourni : 43 test(s) déjà réussi(s) mis de côté, 1 en échec gardé(s)."
+      ],
+      "run": 1
+    },
+    {
+      "detected": true,
+      "detection_rank": 1,
+      "line_distance": 0,
+      "type_correct": true,
+      "treated": true,
+      "status": "FIXED",
+      "defect_id": "DEF-001",
+      "extra_defects": 0,
+      "patch_correct": true,
+      "reason": "Corrigé et prouvé à l'itération 1.",
+      "naive_accept": true,
+      "naive_false_accept": false,
+      "verdict": "PROVEN_FIX",
+      "case": "do_bca6644",
+      "seconds": 121.9,
+      "pipeline_status": "COMPLETED",
+      "defects_detected": 1,
+      "errors": [],
+      "models": {
+        "Groq-2/qwen/qwen3.8-27b": {
+          "calls": 3,
+          "failed": 1,
+          "tokens_in": 3807,
+          "tokens_out": 1007,
+          "latency_s": 5.51
+        },
+        "CLOUD2/openai/gpt-oss-120b": {
+          "calls": 1,
+          "failed": 0,
+          "tokens_in": 3647,
+          "tokens_out": 490,
+          "latency_s": 0.87
+        }
+      },
+      "notes": [
+        "Fichier de test fourni : 43 test(s) déjà réussi(s) mis de côté, 2 en échec gardé(s)."
+      ],
+      "run": 1
+    },
+    {
+      "detected": false,
+      "detection_rank": null,
+      "line_distance": null,
+      "type_correct": null,
+      "verdict": "MISSED",
+      "treated": false,
+      "status": null,
+      "patch_correct": null,
+      "extra_defects": 0,
+      "case": "mi_67fcf64",
+      "seconds": 293.0,
+      "pipeline_status": "PARTIAL",
+      "defects_detected": 0,
+      "errors": [],
+      "models": {
+        "CLOUD2/openai/gpt-oss-120b": {
+          "calls": 1,
+          "failed": 1,
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "latency_s": 0.15
+        },
+        "CLOUD2/qwen/qwen3.8-27b": {
+          "calls": 1,
+          "failed": 0,
+          "tokens_in": 3062,
+          "tokens_out": 2048,
+          "latency_s": 4.56
+        }
+      },
+      "notes": [
+        "Fichier de test fourni : 618 test(s) déjà réussi(s) mis de côté, 2 en échec gardé(s)."
+      ],
+      "run": 1
+    }
+  ]
+}

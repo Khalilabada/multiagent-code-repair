@@ -127,7 +127,8 @@ def judge_detection(case: Case, detected: list) -> dict:
             "type_correct": predicted == case.expected_type if case.expected_type and predicted else None}
 
 
-def judge(case: Case, outcomes: list, workdir: Path, detected: Optional[list] = None) -> dict:
+def judge(case: Case, outcomes: list, workdir: Path, detected: Optional[list] = None,
+          any_line: bool = False) -> dict:
     """
     Compare le résultat du pipeline à la vérité terrain.
     Verdicts : PROVEN_FIX (prouvé ET oracle OK) | FALSE_PROOF (prouvé mais oracle KO) |
@@ -136,6 +137,8 @@ def judge(case: Case, outcomes: list, workdir: Path, detected: Optional[list] = 
     """
     found = judge_detection(case, [o.defect for o in outcomes] if detected is None else detected)
     target = next((o for o in outcomes if _matches(case, o.defect)), None)
+    if any_line:   # symptôme fourni : un correctif prouvé ailleurs que la ligne de l'auteur compte aussi
+        target = next((o for o in outcomes if o.status.value == "FIXED"), target or (outcomes[0] if outcomes else None))
     if target is None:
         return {**found, "verdict": "NOT_TREATED" if found["detected"] else "MISSED", "treated": False,
                 "status": None, "patch_correct": None, "extra_defects": len(outcomes)}

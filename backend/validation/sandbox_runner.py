@@ -2,6 +2,7 @@
 import os
 import shutil
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -39,6 +40,16 @@ REQUIREMENT_FILES = [
 
 # pytest qui refuse de démarrer à cause d'un plugin du dépôt (ex. pytest-flake8, abandonné, incompatible avec pytest 8)
 BROKEN_PLUGIN = re.compile(r"PluginValidationError: Plugin '([\w.-]+)'|Error importing plugin \"([\w.-]+)\"")
+
+
+def python_root(ws: Path) -> Path:
+    """Dossier des dépendances Python : la racine, ou l'unique sous-dossier qui en a (dépôt « backend/ + frontend/ »)."""
+    def declares(d: Path) -> bool:
+        return any((d / f).is_file() for f in (*REQUIREMENT_FILES, "pyproject.toml", "setup.py"))
+    if declares(ws):
+        return ws
+    subs = [d for d in ws.iterdir() if d.is_dir() and not d.is_symlink() and not d.name.startswith(".") and declares(d)]
+    return subs[0] if len(subs) == 1 else ws
 
 
 def broken_plugin(output: str) -> str | None:
@@ -158,7 +169,7 @@ class SandboxRunner:
         available = self.available_python_versions()
         if not available:
             return f"Images versionnées absentes : utilisation de {self.image}."
-        version, explanation = pick_python_version(Path(workspace), available)
+        version, explanation = pick_python_version(python_root(Path(workspace)), available)
         self.image = f"{self.image.split(':')[0]}:{version}"
         return explanation
 
@@ -333,7 +344,9 @@ class SandboxRunner:
         return "Installation partielle : certaines dépendances ont échoué."
 
     def _install_steps(self, ws: Path) -> list[str]:
-        steps = []
+        steps, root = [], ws
+        ws = python_root(ws)
+        target = "/sandbox" if ws == root else f"/sandbox/{ws.name}"
         for req in REQUIREMENT_FILES:
             if (ws / req).is_file():
                 # pip -r est atomique : un seul paquet en échec n'installe rien. 1er repli : le même fichier sans les
@@ -350,10 +363,10 @@ class SandboxRunner:
         if (ws / "pyproject.toml").is_file() or (ws / "setup.py").is_file():
             # Extras de test usuels ; pip ignore (avec un avertissement) ceux qui n'existent pas
             steps.append(
-                "pip install -q --target /deps '/sandbox[test,tests,dev]' "
-                "|| pip install -q --target /deps /sandbox || FAIL=1"
+                f"pip install -q --target /deps {shlex.quote(target + '[test,tests,dev]')} "
+                f"|| pip install -q --target /deps {shlex.quote(target)} || FAIL=1"
             )
-        return steps
+        return [f"cd {shlex.quote(target)}", *steps] if steps and ws != root else steps
 
     # ------------------------------------------------------------------
     # Exécution de pytest
@@ -446,9 +459,12 @@ class SandboxRunner:
 
     def _pythonpath(self, ws: Path, root: str, deps_root: str | None, sep: str) -> str:
         # Le code du workspace (donc le code PATCHÉ) passe toujours avant les dépendances
-        parts = [root]
-        if (ws / "src").is_dir():
-            parts.append(f"{root}/src" if root.startswith("/") else str(ws / "src"))
+        parts = []
+        for d in dict.fromkeys((ws, python_root(ws))):
+            base = root if d == ws else f"{root}/{d.name}" if root.startswith("/") else str(d)
+            parts.append(base)
+            if (d / "src").is_dir():
+                parts.append(f"{base}/src" if root.startswith("/") else str(d / "src"))
         if deps_root:
             parts.append(deps_root)
         return sep.join(parts)

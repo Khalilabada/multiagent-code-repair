@@ -1,0 +1,13 @@
+{
+  "id": "bo_4aa77cd",
+  "file": "boltons/iterutils.py",
+  "bug_line": 161,
+  "description": "Fix split maxsplit zero handling",
+  "source_commit": "4aa77cddb5d06def130df6f09aefab4018fa487c",
+  "origin": "git history (avant/après correctif)",
+  "reference_fix": {
+    "search_block": "            yield [src]",
+    "replace_block": "            yield list(src)"
+  },
+  "expected_type": "LOGIC_ERROR"
+}
