@@ -12,6 +12,7 @@ Une skill est un outil d'agent derriere un contrat Pydantic. `run()` ne leve jam
 | [`root_cause_analysis`](#root_cause_analysis) | analysis | Khalil | Determine la cause racine, la categorie (taxonomie), la severite et la priorite d'un defaut. |
 | [`apply_patch`](#apply_patch) | repair | Khalil | Applique un patch Search/Replace dans une copie isolee du depot et retourne son chemin. |
 | [`run_tests`](#run_tests) | validation | Khalil | Execute pytest dans la sandbox Docker (sans reseau) avec timeout et retourne le detail. |
+| [`prove_fix`](#prove_fix) | validation | Khalil | Prouve ou refuse une correction : test rouge avant, vert apres, tests du depot intacts (sandbox Docker, sans LLM). |
 
 ## preflight_check
 
@@ -143,7 +144,7 @@ Applique un patch Search/Replace dans une copie isolee du depot et retourne son 
 
 Execute pytest dans la sandbox Docker (sans reseau) avec timeout et retourne le detail.
 
-**Instructions** : timed_out=true si le delai est depasse (jamais de blocage). Docker doit etre disponible. Un test passe est dans passed_tests ; un test en echec ou en erreur dans failed_tests.
+**Instructions** : timed_out=true si le delai est depasse (jamais de blocage). Docker doit etre disponible. Un test passe est dans passed_tests ; un test en echec ou en erreur dans failed_tests. Avec test_code : executer d'un coup de nombreux cas limites (un test par cas) au lieu de deviner leur resultat.
 
 **Entree**
 
@@ -154,6 +155,7 @@ Execute pytest dans la sandbox Docker (sans reseau) avec timeout et retourne le 
 | `ignore` | array | null | non | Fichiers a exclure de la collecte |
 | `deps_dir` | string | null | non | Dossier des dependances deja installees |
 | `timeout_s` | integer | non | Temps maximal de l'execution (secondes) |
+| `test_code` | string | null | non | Fichier pytest ecrit par l'agent, seul execute, dans une COPIE du depot (workspace = chemin absolu du depot ; dependances installees ; targets, ignore, deps_dir ignores) |
 
 **Sortie**
 
@@ -171,6 +173,33 @@ Execute pytest dans la sandbox Docker (sans reseau) avec timeout et retourne le 
 | `duration_seconds` | number | non |  |
 | `progress_percent` | integer | null | non | Avancement de la suite à l'interruption (timeout), si connu |
 | `output` | string | non | Fin de la sortie pytest (traces) |
+
+## prove_fix
+
+Prouve ou refuse une correction : test rouge avant, vert apres, tests du depot intacts (sandbox Docker, sans LLM).
+
+**Instructions** : Seul ce verdict permet de dire qu'un bug est corrige. Le depot n'est JAMAIS modifie : appliquer la correction soi-meme ensuite. Le test passe par les fonctions publiques, comme un utilisateur ; la valeur attendue vient de la documentation ou des tests du depot, pas d'une supposition. Si proven=false, lire reason et details ; apres 3 refus, abandonner et presenter le bug comme non prouve. Python seulement. Dure de quelques secondes a plusieurs minutes.
+
+**Entree**
+
+| Champ | Type | Requis | Description |
+|---|---|---|---|
+| `repo_path` | string | oui | Chemin ABSOLU du depot (code d'origine, sans la correction) |
+| `file_path` | string | oui | Fichier Python a corriger, relatif au depot |
+| `search_block` | string | oui | Code actuel a remplacer, recopie exactement, present une seule fois |
+| `replace_block` | string | oui | Code corrige |
+| `test_code` | string | oui | Fichier pytest complet : echoue sur le code actuel, passe apres correction |
+| `description` | string | oui | Le bug : entree, resultat obtenu, resultat attendu |
+
+**Sortie**
+
+| Champ | Type | Requis | Description |
+|---|---|---|---|
+| `proven` | boolean | oui | Vrai seulement si le test passe de rouge a vert sans regression constatee |
+| `level` | string | null | non | L3 : regressions verifiees | L2 : pas (toutes) verifiees |
+| `reason` | string | oui |  |
+| `details` | string | non | Trace pytest utile pour corriger le test ou le patch |
+| `regressed_tests` | list[string] | non |  |
 
 ## Utilisation
 

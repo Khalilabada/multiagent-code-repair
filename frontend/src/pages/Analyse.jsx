@@ -44,6 +44,7 @@ export default function Analyse() {
   const [params] = useSearchParams()
   const [url, setUrl] = useState(params.get('url') || '')
   const [maxDefects, setMaxDefects] = useState(20)
+  const [symptom, setSymptom] = useState('')
   const [validate, setValidate] = useState(true)
   const [review, setReview] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -59,6 +60,7 @@ export default function Analyse() {
         max_defects: Number(maxDefects),
         validate_patches: validate,
         review_defects: review,
+        symptom: symptom.trim(),
       })
       navigate(`/jobs/${job_id}`)
     } catch (err) {
@@ -105,6 +107,26 @@ export default function Analyse() {
                 </button>
               ))}
             </div>
+          </div>
+
+          <div>
+            <label htmlFor="symptom" className="block text-sm font-medium text-slate-800">
+              Symptôme (facultatif, recommandé)
+            </label>
+            <textarea
+              id="symptom"
+              rows={5}
+              maxLength={50000}
+              value={symptom}
+              onChange={(e) => setSymptom(e.target.value)}
+              aria-describedby="symptom-help"
+              placeholder={'def test_moyenne():\n    assert moyenne([2, 4]) == 3'}
+              className="input mt-1.5 font-mono text-xs"
+            />
+            <p id="symptom-help" className="mt-1 text-xs leading-5 text-slate-500">
+              Un test qui échoue, le chemin d&apos;un test du dépôt ou un message d&apos;erreur. Le système cherche alors
+              seulement ce défaut, sans pause pour choisir. Vide : il cherche dans tout le dépôt.
+            </p>
           </div>
 
           <div className="grid gap-5 sm:grid-cols-2">

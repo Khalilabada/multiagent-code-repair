@@ -78,7 +78,7 @@ def test_tout_le_fichier_est_lu_meme_au_dela_de_30_ko(tmp_path, monkeypatch):
     assert any("def cible" in c for _, c in seen)
 
 
-def test_budget_va_aux_morceaux_signales_puis_risques(tmp_path, monkeypatch):
+def test_budget_va_aux_morceaux_risques(tmp_path, monkeypatch):
     from core.schemas import DefectCandidate, DefectType
     monkeypatch.setattr(settings, "LLM_DETECT_WORKERS", 1)
     monkeypatch.setattr(settings, "LLM_MAX_CHUNKS_PER_FILE", 0)

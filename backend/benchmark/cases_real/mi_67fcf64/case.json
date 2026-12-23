@@ -1,0 +1,13 @@
+{
+  "id": "mi_67fcf64",
+  "file": "more_itertools/more.py",
+  "bug_line": 1185,
+  "description": "fix: honour a falsey validator in bucket (#1308)",
+  "source_commit": "67fcf640477c78605580f5ee703a54c73c1e7a8a",
+  "origin": "git history (avant/après correctif)",
+  "reference_fix": {
+    "search_block": "        self._validator = validator or (lambda x: True)",
+    "replace_block": "        # Use ``is None`` rather than truthiness: a valid validator may be a\n        # callable object that is falsey (e.g. an empty ``set`` subclass with\n        # ``__call__``), and ``validator or ...`` would silently replace it.\n        self._validator = (lambda x: True) if validator is None else validator"
+  },
+  "expected_type": "LOGIC_ERROR"
+}

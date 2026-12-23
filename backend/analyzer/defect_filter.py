@@ -39,7 +39,7 @@ HYGIENE_RULES = frozenset({
 
 
 # Règles dont le préfixe est « hygiène » mais qui signalent un vrai bug
-REAL_BUG_RULES = frozenset({"SIM115", "RUF012", "RUF006", "SIM401"})
+REAL_BUG_RULES = frozenset({"SIM115", "RUF012", "RUF006", "RUF024", "SIM401"})
 
 
 def is_hygiene(c) -> bool:

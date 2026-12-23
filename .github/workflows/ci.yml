@@ -21,6 +21,12 @@ jobs:
       - run: pip install -r requirements.txt
       # Image sandbox : la validation Docker (US06, cœur du CdC §8) est testée elle aussi
       - run: docker build -f ../docker/sandboxes/Dockerfile.python --build-arg PYTHON_VERSION=3.11 -t sandbox-python:3.11 -t sandbox-python:latest ../docker/sandboxes
+      # Modèle d'embeddings de ChromaDB : téléchargé ici, car conftest.py coupe le réseau pendant les tests
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/chroma
+          key: chroma-all-MiniLM-L6-v2
+      - run: python -c "from chromadb.utils.embedding_functions import DefaultEmbeddingFunction as E; E()(['test'])"
       # Tests hermétiques : aucun appel LLM (réseau coupé par conftest.py)
       - run: pytest tests -q --timeout=300
 

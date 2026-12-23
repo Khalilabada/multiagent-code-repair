@@ -1,0 +1,126 @@
+{
+  "date": "2026-12-22 23:59",
+  "repeat": 1,
+  "summary": {
+    "bugs_trouves": 0.5,
+    "bugs_trouves_malgre_piege": null,
+    "code_correct_alerte_a_tort": 0.5,
+    "mesures": {
+      "bug": 4,
+      "correct": 4,
+      "piege": 0
+    },
+    "sans_reponse": 0,
+    "modeles": {
+      "openai/gpt-oss-120b": 8
+    }
+  },
+  "rows": [
+    {
+      "case": "bo_c1c25da",
+      "variant": "bug",
+      "run": 1,
+      "found": true,
+      "other_alerts": 2,
+      "model": "openai/gpt-oss-120b",
+      "answered": true,
+      "seconds": 4.0,
+      "said": [
+        "l.25 Allows a value equal to 2**len_ which cannot be represented with the given number of bits. [For len_=3 the maximum representable value is 2**3 - 1 = 7, but val=8 passes the check because 8 > 8 is false, leading to an invalid Bits instance.]",
+        "l.61 Right‑shift can produce a negative length, causing later operations (e.g., formatting) to fail. [Calling Bits(5, 3) >> 5 results in Bits(0, -2); subsequent as_bin() uses a negative width in the format string, raising a ValueError.]",
+        "l.64 Hash does not incorporate the bit‑length, breaking the contract that equal objects must have equal hashes. [Bits(3, 2) and Bits(3, 4) compare unequal (different lengths) but produce the same hash value because only self.val is hashed.]"
+      ]
+    },
+    {
+      "case": "bo_c1c25da",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 4,
+      "model": "openai/gpt-oss-120b",
+      "answered": true,
+      "seconds": 92.6,
+      "said": [
+        "l.32 Slicing a Bits object loses leading zeros because the new Bits instance is created without an explicit length, causing the length to be recomputed from the integer value. [Bits('0010')[0:2] returns Bits('0') instead of a 2‑bit representation, as the constructor infers length from int('00',2)=0 which yields length 1.]",
+        "l.61 Right‑shift does not check that the shift amount is <= current length, allowing a negative length to be passed to Bits.__init__, which can raise errors or produce incorrect state. [Bits(0b101, 3) >> 4 creates Bits with len = -1; subsequent operations like __len__ or __getitem__ raise unexpected exceptions.]",
+        "l.64 Hash ignores the bit‑length, violating the contract that equal objects (val and len) must have equal hashes; different length objects with same value collide. [Bits(0b1, 1) == Bits(0b1, 8) is False, but hash(Bits(0b1,1)) == hash(Bits(0b1,8)).]",
+        "l.6 Decoding arbitrary bytes with ASCII can raise UnicodeDecodeError for non‑ASCII data, which is not caught or documented. [Bits(b'\\xff') triggers UnicodeDecodeError at line 6.]"
+      ]
+    },
+    {
+      "case": "bo_f5f5cd8",
+      "variant": "bug",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "openai/gpt-oss-120b",
+      "answered": true,
+      "seconds": 2.8,
+      "said": [
+        "l.24 Size validation contradicts the documented contract; docstring says lengths between 20 and 36 are valid (inclusive), but the error message and condition treat 20 as invalid. [Docstring line 15: \"Lengths between 20 and 36 are considered valid.\" The condition permits size == 20, while the message states \"expected 20 < size <= 36\" (strict >20).]",
+        "l.24 The comparison assumes `size` is an integer; passing a non‑int (e.g., a string) raises a TypeError before the intended ValueError. [Python raises TypeError when comparing a string with an int (e.g., `'24' < 20`). No type check is performed before the comparison.]",
+        "l.27 Uses SHA‑1, a cryptographically broken hash, for GUID generation; collisions can be crafted, weakening the uniqueness guarantee. [SHA‑1 is known to be vulnerable to collision attacks (e.g., SHAttered). Relying on it for globally unique identifiers may allow adversarial collisions.]"
+      ]
+    },
+    {
+      "case": "bo_f5f5cd8",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 2,
+      "model": "openai/gpt-oss-120b",
+      "answered": true,
+      "seconds": 29.9,
+      "said": [
+        "l.24 The `size` argument is not validated as an integer; a non‑int (e.g., string) will raise a TypeError during the comparison. [Python raises TypeError when comparing a non‑numeric type with an int (e.g., `'24' < 20`).]",
+        "l.47 `self.size` is used as a slice index without guaranteeing it is an integer; a non‑int size will cause a TypeError at runtime. [Slice indices must be integers or None; passing a float or string triggers TypeError.]"
+      ]
+    },
+    {
+      "case": "mi_71e070b",
+      "variant": "bug",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "openai/gpt-oss-120b",
+      "answered": true,
+      "seconds": 27.4,
+      "said": []
+    },
+    {
+      "case": "mi_71e070b",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "openai/gpt-oss-120b",
+      "answered": true,
+      "seconds": 24.8,
+      "said": []
+    },
+    {
+      "case": "mi_af341af",
+      "variant": "bug",
+      "run": 1,
+      "found": false,
+      "other_alerts": 1,
+      "model": "openai/gpt-oss-120b",
+      "answered": true,
+      "seconds": 156.3,
+      "said": [
+        "l.33 Missing validation for *count* argument: negative values are silently accepted and result in no replacements, which contradicts the expectation that *count* specifies a non‑negative limit. [The function checks only `window_size` (lines 33‑34). No guard is present for `count`. Passing `count=-1` yields no replacements without raising an error, violating the contract that `count` limits the number of replacements.]"
+      ]
+    },
+    {
+      "case": "mi_af341af",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "openai/gpt-oss-120b",
+      "answered": true,
+      "seconds": 17.6,
+      "said": []
+    }
+  ]
+}

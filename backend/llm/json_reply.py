@@ -24,3 +24,17 @@ def parse_json_object(raw: str | None) -> dict:
             if value:
                 return value
     return {}
+
+
+def parse_json_objects(raw: str | None) -> list[dict]:
+    """Tous les objets JSON lisibles, un par un : un tableau coupé en route garde ses premiers éléments."""
+    text = _ESCAPE.sub(lambda m: m.group(0) if m.group(1) else r"\\", raw or "")
+    out, pos = [], text.find("{")
+    while pos != -1:
+        try:
+            value, end = _DECODER.raw_decode(text, pos)
+            out.append(value)
+        except ValueError:
+            end = pos + 1
+        pos = text.find("{", end)
+    return out

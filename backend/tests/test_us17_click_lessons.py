@@ -157,7 +157,7 @@ def test_test_rouge_pour_une_mauvaise_raison_est_invalide(monkeypatch, tmp_path)
     # Cas réels (schedule) : le test doit échouer DANS la fonction signalée, pas pendant sa propre préparation
     (tmp_path / "pkg").mkdir()
     (tmp_path / "pkg" / "m.py").write_text("def ok():\n    pass\n\ndef bug():\n    x = 1\n    return y\n", encoding="utf-8")
-    defect = SimpleNamespace(file_path="pkg/m.py", line_start=6, line_end=6)
+    defect = SimpleNamespace(file_path="pkg/m.py", line_start=6, line_end=6, description="y absent", evidence="", code_snippet="")
 
     def on_defect(output):
         Runner.result = SimpleNamespace(all_passed=False, failed=1, passed=0, errors=0, exit_code=1, timed_out=False, output=output)
@@ -169,6 +169,10 @@ def test_test_rouge_pour_une_mauvaise_raison_est_invalide(monkeypatch, tmp_path)
     assert on_defect("E   NameError: name 'y' is not defined\n\npkg/m.py:6: NameError") == "RED"
     assert on_defect("E   NameError: name 'z' is not defined\n\ntests/t.py:3: NameError") == "INVALID"
     assert on_defect("E   AssertionError: assert 1 == 2\n\ntests/t.py:3: AssertionError") == "RED"
+    # Attribut inventé par le test, même caché derrière pytest.fail (schedule 49eb12a2 : every().Monday)
+    hidden = "E   AttributeError: 'Job' object has no attribute '{}'\n\ntests/t.py:6: AttributeError\n\nE   Failed: x\n\ntests/t.py:8: Failed"
+    assert on_defect(hidden.format("Monday")) == "INVALID"
+    assert on_defect(hidden.format("y")) == "RED"                            # le défaut parle de ce nom : c'est bien lui
     assert run_with("PluginValidationError", failed=0) == "INVALID"         # pytest planté : aucun test exécuté
     assert run_with("E   ZeroDivisionError: division by zero") == "RED"     # le défaut lui-même plante : valide
 

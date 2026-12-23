@@ -14,6 +14,7 @@ from pathlib import Path
 # Ajouter backend au path pour importer core
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from core.config import settings
 from core.schemas import DefectCandidate, DefectType, DetectionSource
 
 
@@ -54,6 +55,7 @@ class StaticAnalyzer:
             # Python (Ruff / Flake8 / Bandit)
             "B006": DefectType.LOGIC_ERROR,      # Mutable default argument
             "B": DefectType.LOGIC_ERROR,         # Bugbear logic issues
+            "RUF024": DefectType.LOGIC_ERROR,    # dict.fromkeys(cles, []) : une seule liste partagée
             "F821": DefectType.RUNTIME_ERROR,    # Undefined name
             "F401": DefectType.STYLE_VIOLATION,  # Unused import
             "F841": DefectType.STYLE_VIOLATION,  # Unused local variable
@@ -86,8 +88,9 @@ class StaticAnalyzer:
         lang = language.lower()
 
         if lang == "python":
-            # Trois outils indépendants : lancés ensemble, on n'attend que le plus lent
-            passes = (self._analyze_python_ruff, self._analyze_python_mypy, self._analyze_python_semgrep)
+            # Outils indépendants : lancés ensemble, on n'attend que le plus lent
+            passes = (self._analyze_python_ruff, self._analyze_python_mypy, self._analyze_python_semgrep,
+                      self._audit_dependencies)
             with ThreadPoolExecutor(max_workers=len(passes)) as pool:
                 return [c for found in pool.map(lambda run: run(path), passes) for c in found]
         elif lang == "javascript":
@@ -99,6 +102,16 @@ class StaticAnalyzer:
         else:
             print(f"⚠️ Langage '{language}' non supporté par l'analyseur statique.")
             return []
+
+    dependency_note = ""   # une phrase pour le rapport : bibliothèques vérifiées ou non
+
+    def _audit_dependencies(self, path: Path) -> list[DefectCandidate]:
+        self.dependency_note = ""
+        if not settings.DEPS_AUDIT:
+            return []
+        from analyzer.dependency_audit import audit
+        found, self.dependency_note = audit(str(path))
+        return found
 
     # =========================================================================
     # LINTER PYTHON : RUFF
@@ -114,7 +127,7 @@ class StaticAnalyzer:
             *ruff_cmd, "check",
             "--output-format=json",
             "--isolated",   # une configuration Ruff du dépôt, invalide ou très permissive, masquait les défauts
-            "--select=E,F,B,SIM,S",
+            "--select=E,F,B,SIM,S,RUF024",   # Pylint, Pyright et tout Ruff mesurés : 0 vrai bug de plus sur 4, sauf RUF024 (quiz)
             str(path),
         ]
 
@@ -287,7 +300,7 @@ class StaticAnalyzer:
         """
         Règles Semgrep écrites pour ce projet (None après .get(), moyenne sans test de liste vide, assert sur un tuple...).
         100 % local : pas de règles téléchargées, pas de télémétrie. Désactivable (SEMGREP_ENABLED=false) ; toute
-        défaillance est silencieuse et la détection continue sans cette passe.
+        défaillance est affichée dans le journal et la détection continue sans cette passe.
         """
         from core.config import settings
         if not getattr(settings, "SEMGREP_ENABLED", True):
@@ -296,16 +309,21 @@ class StaticAnalyzer:
         rules = Path(__file__).resolve().parent / "semgrep_rules.yml"
         if exe is None or not rules.is_file():
             return []
+        # Fichier de réglages propre à chaque exécution : partagé, il faisait échouer 11 exécutions simultanées sur 12
         try:
-            res = subprocess.run(
-                [exe, "scan", "--config", str(rules), "--json", "--metrics=off", "--disable-version-check", "--quiet",
-                 "--exclude", "venv", "--exclude", ".venv", "--exclude", "node_modules", "--exclude", "tests",
-                 "--exclude", "test_*.py", "--exclude", "examples", "--exclude", "docs", str(path)],
-                cwd=str(path), capture_output=True, text=True, encoding="utf-8",
-                errors="ignore", timeout=getattr(settings, "SEMGREP_TIMEOUT", 120),
-                env={**os.environ, "SEMGREP_SEND_METRICS": "off", "PYTHONUTF8": "1"},
-            )
+            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as private:
+                res = subprocess.run(
+                    [exe, "scan", "--config", str(rules), "--json", "--metrics=off", "--disable-version-check", "--quiet",
+                     "--exclude", "venv", "--exclude", ".venv", "--exclude", "node_modules", "--exclude", "tests",
+                     "--exclude", "test_*.py", "--exclude", "examples", "--exclude", "docs", str(path)],
+                    cwd=str(path), capture_output=True, text=True, encoding="utf-8",
+                    errors="ignore", timeout=getattr(settings, "SEMGREP_TIMEOUT", 120),
+                    env={**os.environ, "SEMGREP_SEND_METRICS": "off", "PYTHONUTF8": "1",
+                         "SEMGREP_SETTINGS_FILE": str(Path(private) / "settings.yml")},
+                )
             data = json.loads(res.stdout or "{}")
+            if res.returncode not in (0, 1):
+                print(f"⚠️ Passe Semgrep en erreur ({res.returncode}) : {str(data.get('errors'))[:200]}")
         except Exception as exc:
             print(f"⚠️ Passe Semgrep ignorée : {type(exc).__name__}")
             return []

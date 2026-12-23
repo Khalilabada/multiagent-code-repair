@@ -43,6 +43,7 @@ from validation.sandbox_runner import (
     SandboxRunner,
     SandboxUnavailableError,
     make_temp_dir,
+    python_root,
 )
 
 SUPPORTED_EXTENSIONS = {".py"}   # V1 du CdC : Python uniquement
@@ -113,28 +114,8 @@ class ValidationAgent:
 
         self._purge_deps_cache()
         iso = self.patcher.create_isolated_workspace(repo_path)
-        # Cache : mêmes fichiers de dépendances + même image = mêmes paquets. On évite ainsi de
-        # réinstaller (plusieurs minutes) à chaque analyse d'un dépôt déjà vu.
-        cache_dir = self._deps_cache_dir(iso)
-        cached = cache_dir is not None and (cache_dir / ".ok").is_file() and self.runner.deps_ready(str(cache_dir))
-        deps_dir = str(cache_dir) if cache_dir is not None else make_temp_dir("deps_", self.workspace_dir)
         try:
-            if cached:
-                (cache_dir / ".ok").touch()   # date de dernière utilisation : lue par _purge_deps_cache
-                from validation.sandbox_runner import InstallResult
-                install = InstallResult(success=True, deps_dir=deps_dir,
-                                        message="Dépendances réutilisées depuis le cache.")
-            else:
-                if cache_dir is not None:
-                    cache_dir.mkdir(parents=True, exist_ok=True)
-                # Sans aucun test dans le dépôt, l'installation ne sert qu'aux tests de reproduction générés :
-                # on ne lui laisse pas 5 minutes (cas réel : 300 s perdus sur un dépôt Flask/celery sans test).
-                if self._repo_has_tests(iso):
-                    install = self.runner.prepare_dependencies(iso, deps_dir)
-                else:
-                    install = self.runner.prepare_dependencies(iso, deps_dir, timeout=settings.NO_TESTS_INSTALL_TIMEOUT)
-                if install.success and cache_dir is not None:
-                    (cache_dir / ".ok").write_text("ok", encoding="utf-8")
+            install, deps_dir, cache_dir, cached = self._install_deps(iso)
             run = self.runner.run_pytest(iso, deps_dir=deps_dir, timeout=settings.BASELINE_TIMEOUT)
             if not cached and not install.success and cache_dir is not None and run.passed > 0 and not run.timed_out:
                 # Un paquet non compilable (ex. typed-ast sans gcc) mais les tests tournent : l'installation est
@@ -151,6 +132,61 @@ class ValidationAgent:
             )
         finally:
             self.patcher.cleanup(iso)
+
+    def run_new_tests(self, repo_path: str, test_code: str, timeout: int) -> TestRunResult:
+        """Exécute un fichier de tests écrit par l'agent sur une copie du dépôt, sans lancer la suite existante."""
+        self.runner.select_image_for(repo_path)
+        self.runner.ensure_ready()
+        iso = self.patcher.create_isolated_workspace(repo_path)
+        deps_dir = cache_dir = None
+        try:
+            _, deps_dir, cache_dir, _ = self._install_deps(iso)
+            target = self._write_test_file(iso, "tests/test_repro_exploration.py", test_code)
+            return self.runner.run_pytest(iso, deps_dir, [target], timeout=timeout)
+        finally:
+            self.patcher.cleanup(iso)
+            if deps_dir and cache_dir is None:
+                self.runner.remove_deps(deps_dir)
+
+    def trace_symptom(self, repo_path: str, test_code: str, baseline: TestBaseline) -> tuple[TestRunResult, list[tuple[str, int]]]:
+        """Exécute le test du symptôme sur le code d'origine : (résultat, fonctions traversées par ses échecs)."""
+        from analyzer.symptom import TRACE_FILE, TRACER, read_trace
+        if baseline.sandbox_image and self.runner.mode == "docker":
+            self.runner.image = baseline.sandbox_image
+        iso = self.patcher.create_isolated_workspace(repo_path)
+        try:
+            trace = Path(iso) / TRACE_FILE
+            trace.unlink(missing_ok=True)   # un fichier du dépôt ne doit pas passer pour notre trace
+            target = self._write_test_file(iso, "tests/test_repro_symptome.py", test_code + TRACER)
+            run = self.runner.run_pytest(iso, baseline.deps_dir, [target], timeout=settings.SCOPED_TIMEOUT)
+            return run, read_trace(trace, {t.split("::")[-1].split("[")[0] for t in run.failed_tests})
+        finally:
+            self.patcher.cleanup(iso)
+
+    def _install_deps(self, iso: str):
+        """(installation, dossier des dépendances, dossier de cache ou None, déjà en cache)."""
+        # Cache : mêmes fichiers de dépendances + même image = mêmes paquets. On évite ainsi de
+        # réinstaller (plusieurs minutes) à chaque analyse d'un dépôt déjà vu.
+        cache_dir = self._deps_cache_dir(iso)
+        cached = cache_dir is not None and (cache_dir / ".ok").is_file() and self.runner.deps_ready(str(cache_dir))
+        deps_dir = str(cache_dir) if cache_dir is not None else make_temp_dir("deps_", self.workspace_dir)
+        if cached:
+            (cache_dir / ".ok").touch()   # date de dernière utilisation : lue par _purge_deps_cache
+            from validation.sandbox_runner import InstallResult
+            install = InstallResult(success=True, deps_dir=deps_dir,
+                                    message="Dépendances réutilisées depuis le cache.")
+        else:
+            if cache_dir is not None:
+                cache_dir.mkdir(parents=True, exist_ok=True)
+            # Sans aucun test dans le dépôt, l'installation ne sert qu'aux tests de reproduction générés :
+            # on ne lui laisse pas 5 minutes (cas réel : 300 s perdus sur un dépôt Flask/celery sans test).
+            if self._repo_has_tests(iso):
+                install = self.runner.prepare_dependencies(iso, deps_dir)
+            else:
+                install = self.runner.prepare_dependencies(iso, deps_dir, timeout=settings.NO_TESTS_INSTALL_TIMEOUT)
+            if install.success and cache_dir is not None:
+                (cache_dir / ".ok").write_text("ok", encoding="utf-8")
+        return install, deps_dir, cache_dir, cached
 
     def _purge_deps_cache(self, days: int = 30) -> None:
         """Supprime les dépendances en cache inutilisées depuis `days` jours (sinon le dossier grossit sans fin)."""
@@ -201,6 +237,12 @@ class ValidationAgent:
             # Un test qui plante sur un nom indéfini ou un import cassé est mal écrit : il n'est « rouge » que par accident
             broken = re.search(r"^E\s+(NameError|ModuleNotFoundError|ImportError|SyntaxError|IndentationError)\b",
                                run.output or "", re.MULTILINE)
+            invented = re.search(r"^E\s+AttributeError: .*has no attribute '(\w+)'", run.output or "", re.MULTILINE)
+            in_test = re.search(rf"{re.escape(Path(test_file).name)}:\d+: AttributeError", run.output or "")
+            if (defect is not None and invented and in_test
+                    and invented.group(1) not in f"{defect.description} {defect.evidence} {defect.code_snippet}"):
+                return "INVALID", (f"Ton test utilise « {invented.group(1)} », qui n'existe pas dans le code et que le défaut ne "
+                                   "mentionne pas. Utilise seulement les noms réels du module.")
             on_defect = defect is not None and self._fails_on_defect(run.output or "", repo_path, defect)
             # NameError dans la fonction signalée : c'est le défaut lui-même (nom non défini, F821), pas un test mal écrit
             if broken and not (on_defect and broken.group(1) == "NameError") and not re.search(r"^E\s+(AssertionError|assert )", run.output or "", re.MULTILINE):
@@ -267,7 +309,7 @@ class ValidationAgent:
         h = hashlib.sha256(self.runner.image.encode())
         found = False
         for name in sorted([*REQUIREMENT_FILES, "pyproject.toml", "setup.py", "setup.cfg"]):
-            f = Path(workspace) / name
+            f = python_root(Path(workspace)) / name
             if f.is_file():
                 h.update(name.encode())
                 h.update(f.read_bytes())
@@ -334,6 +376,8 @@ class ValidationAgent:
         if baseline.sandbox_error:
             return result(ValidationVerdict.AUDIT_ONLY,
                           f"Sandbox indisponible, validation impossible : {baseline.sandbox_error}")
+        if Path(patch.file_path).name in REQUIREMENT_FILES:
+            return self._validate_dependency(repo_path, patch, baseline, result)
         if Path(patch.file_path).suffix.lower() not in SUPPORTED_EXTENSIONS:
             return result(ValidationVerdict.AUDIT_ONLY,
                           "Validation pytest disponible pour Python uniquement (V1 du CdC).")
@@ -487,13 +531,51 @@ class ValidationAgent:
                               "(suite trop longue, aucun test lié au module) : revue humaine." + flaky_note,
                               repro_before=False, repro_after=True, after=after, flaky=flaky)
 
-            if not baseline.has_tests:
+            if not reference.passed:
                 scope = "none"   # preuve L2, pas L3 : il n'y avait rien pour chercher une régression
             return result(ValidationVerdict.ACCEPTED,
-                          ("Test de reproduction ROUGE -> VERT et aucune régression." if baseline.has_tests else
+                          ("Test de reproduction ROUGE -> VERT et aucune régression." if reference.passed else
+                           "Test de reproduction ROUGE -> VERT. Aucun test d'origine ne passait avant le patch : "
+                           "régressions non vérifiables." if baseline.has_tests else
                            "Test de reproduction ROUGE -> VERT. Le dépôt n'a aucun test : régressions non vérifiables.") + flaky_note,
                           repro_before=False, repro_after=True, after=after, flaky=flaky)
         finally:
+            self.patcher.cleanup(iso)
+
+    def _validate_dependency(self, repo_path: str, patch: RepairPatch, baseline: TestBaseline, result) -> ValidationResult:
+        """Nouvelle version d'une bibliothèque : on l'installe vraiment, puis toute la suite doit passer comme avant."""
+        def complete(b: TestBaseline) -> bool:   # un cache « partiel » se présente comme une installation réussie
+            ok = Path(b.deps_dir or "") / ".ok"
+            return b.install_ok and not (ok.is_file() and ok.read_text(encoding="utf-8").startswith("partiel"))
+
+        iso, after = self.patcher.create_isolated_workspace(repo_path), None
+        try:
+            applied = self.patcher.apply_patch(iso, patch, write_repro_test=False)
+            if not applied.success:
+                return result(ValidationVerdict.REJECTED, f"Patch inapplicable : {applied.message}")
+            after = self.compute_baseline(iso)
+            run, before = after.test_run, baseline.test_run
+            if complete(baseline) and not complete(after):
+                return result(ValidationVerdict.REJECTED, "La nouvelle version ne s'installe pas avec les autres "
+                              f"dépendances du dépôt. {after.install_message}", after=run, trace=run.output)
+            if before.timed_out or run.timed_out:
+                return result(ValidationVerdict.AUDIT_ONLY, "Suite de tests trop longue : régressions non vérifiées.", after=run)
+            regressed = set(before.passed_tests) - set(run.passed_tests)
+            if regressed:   # seul un échec reproduit est une régression
+                run = self.runner.run_pytest(iso, after.deps_dir, timeout=self.suite_budget(before.duration_seconds))
+                regressed &= set(before.passed_tests) - set(run.passed_tests)
+            if regressed:
+                return result(ValidationVerdict.REGRESSION, f"La nouvelle version casse {len(regressed)} test(s) : "
+                              "le code doit être adapté.", after=run, regressed=sorted(regressed), trace=run.output)
+            if not complete(after):
+                note = "installation incomplète (déjà le cas avant) : mise à jour non vérifiée."
+            elif before.passed:
+                note = f"elle s'installe et les {before.passed} tests du dépôt passent toujours."
+            else:
+                note = "elle s'installe, mais aucun test ne passe dans ce dépôt : compatibilité non vérifiée."
+            return result(ValidationVerdict.AUDIT_ONLY, f"Version sans vulnérabilité connue ; {note}", after=run)
+        finally:
+            self.release(after)
             self.patcher.cleanup(iso)
 
     def validate_together(self, repo_path: str, patches: list[RepairPatch], baseline: TestBaseline) -> str | None:

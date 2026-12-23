@@ -33,6 +33,7 @@ class ConnectorResult(BaseModel):
     tokens_out: int = 0
     estimated: bool = False
     retry_after: float | None = None   # délai annoncé par le fournisseur sur un refus (429), en secondes
+    requests_left: int | None = None   # demandes restantes du jour, quand le fournisseur l'indique (Groq)
 
     @property
     def ok(self) -> bool:
@@ -210,7 +211,9 @@ class CloudConnector:
                         latency_s=round(time.perf_counter() - start, 3),
                         tokens_in=tin if tin is not None else estimate_tokens(_messages_text(messages)),
                         tokens_out=tout if tout is not None else estimate_tokens(content),
-                        estimated=tin is None or tout is None)
+                        estimated=tin is None or tout is None,
+                        requests_left=int(left) if (left := (getattr(res, "headers", None) or {}).get(
+                            "x-ratelimit-remaining-requests", "")).isdigit() else None)
                 retryable = res.status_code in RETRYABLE_STATUS and not (self.fast_fail and res.status_code == 429)
                 wait = None
                 if res.status_code == 429:

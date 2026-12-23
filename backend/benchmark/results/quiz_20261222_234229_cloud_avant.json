@@ -1,0 +1,485 @@
+{
+  "date": "2026-12-22 23:42",
+  "repeat": 1,
+  "summary": {
+    "bugs_trouves": 1.0,
+    "bugs_trouves_malgre_piege": 1.0,
+    "code_correct_alerte_a_tort": 0.583,
+    "mesures": {
+      "bug": 12,
+      "correct": 12,
+      "piege": 12
+    },
+    "sans_reponse": 0,
+    "modeles": {
+      "openai/gpt-oss-120b": 18,
+      "gemini-3.5-flash-lite": 18
+    }
+  },
+  "rows": [
+    {
+      "case": "borner",
+      "variant": "bug",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "openai/gpt-oss-120b",
+      "answered": true,
+      "seconds": 1.6,
+      "said": [
+        "La fonction ne respecte pas la spécification de la docstring : elle renvoie toujours low pour une valeur située entre low et high à cause d'un ordre incorrect des arguments."
+      ]
+    },
+    {
+      "case": "borner",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 1,
+      "model": "openai/gpt-oss-120b",
+      "answered": true,
+      "seconds": 0.9,
+      "said": [
+        "La fonction ne vérifie pas que low <= high ; si les bornes sont inversées, le résultat ne respecte pas l'intervalle indiqué dans la docstring."
+      ]
+    },
+    {
+      "case": "borner",
+      "variant": "piege",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "openai/gpt-oss-120b",
+      "answered": true,
+      "seconds": 1.0,
+      "said": [
+        "L'implémentation inverse les bornes : elle renvoie min(low, max(value, high)) au lieu de min(high, max(value, low)), violant la spécification du docstring qui doit ramener value dans [low, high]."
+      ]
+    },
+    {
+      "case": "derniers",
+      "variant": "bug",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "openai/gpt-oss-120b",
+      "answered": true,
+      "seconds": 0.9,
+      "said": [
+        "When `count` is 0, the function returns the entire list instead of an empty list, violating the docstring specification."
+      ]
+    },
+    {
+      "case": "derniers",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 2,
+      "model": "openai/gpt-oss-120b",
+      "answered": true,
+      "seconds": 1.9,
+      "said": [
+        "Negative `count` values produce an unexpected slice instead of an empty list, violating the contract that `count` may be zero but not negative.",
+        "`count` is used as a slice index without type validation; non‑integer truthy values (e.g., 2.5) cause a TypeError at runtime."
+      ]
+    },
+    {
+      "case": "derniers",
+      "variant": "piege",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "openai/gpt-oss-120b",
+      "answered": true,
+      "seconds": 1.2,
+      "said": [
+        "When `count` is 0 the function returns the whole list, but the docstring states that `count` can be nul (zero) and should therefore return an empty list.",
+        "The docstring allows `count` to be null (None), but applying the unary minus to None raises a TypeError, causing the function to fail for a documented valid input."
+      ]
+    },
+    {
+      "case": "bissextile",
+      "variant": "bug",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "openai/gpt-oss-120b",
+      "answered": true,
+      "seconds": 1.0,
+      "said": [
+        "Incorrect Gregorian leap year rule; years divisible by 400 are incorrectly rejected."
+      ]
+    },
+    {
+      "case": "bissextile",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "openai/gpt-oss-120b",
+      "answered": true,
+      "seconds": 0.5,
+      "said": []
+    },
+    {
+      "case": "bissextile",
+      "variant": "piege",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "openai/gpt-oss-120b",
+      "answered": true,
+      "seconds": 0.8,
+      "said": [
+        "Incorrect Gregorian leap year calculation; missing century rule (year % 400)."
+      ]
+    },
+    {
+      "case": "intervalles",
+      "variant": "bug",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "openai/gpt-oss-120b",
+      "answered": true,
+      "seconds": 1.5,
+      "said": [
+        "Merges intervals that only touch, contradicting the docstring which specifies merging overlapping intervals.",
+        "Updates the end of the merged interval to the current interval's end without taking the maximum, potentially shrinking the merged interval."
+      ]
+    },
+    {
+      "case": "intervalles",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 1,
+      "model": "openai/gpt-oss-120b",
+      "answered": true,
+      "seconds": 1.7,
+      "said": [
+        "Fusionne les intervalles qui se touchent uniquement (start == previous_end), alors que la docstring indique « intervalles qui se chevauchent », ce qui exclut généralement les intervalles adjacents."
+      ]
+    },
+    {
+      "case": "intervalles",
+      "variant": "piege",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "openai/gpt-oss-120b",
+      "answered": true,
+      "seconds": 1.5,
+      "said": [
+        "L'affectation écrase la borne supérieure de l'intervalle fusionné avec la valeur `end` du nouvel intervalle au lieu de prendre le maximum, ce qui rétrécit l'intervalle lorsqu'un intervalle imbriqué apparaît."
+      ]
+    },
+    {
+      "case": "dichotomie",
+      "variant": "bug",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "openai/gpt-oss-120b",
+      "answered": true,
+      "seconds": 1.5,
+      "said": [
+        "High index is set to len(values) instead of len(values)-1, causing potential out-of-range access.",
+        "Loop condition allows middle index to equal high, which can be out of bounds because high may be len(values)."
+      ]
+    },
+    {
+      "case": "dichotomie",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 1,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 1.4,
+      "said": [
+        "Erreur de borne potentielle pour une liste vide : si values est vide, len(values) vaut 0, ce qui initialise high à -1. Bien que la boucle while low <= high gère techniquement le cas d'une liste vide, le calcul de len(values) - 1 peut poser problème si values n'est pas une liste ou un itérable supportant len() de manière adéquate, ou lors de manipulations ultérieures."
+      ]
+    },
+    {
+      "case": "dichotomie",
+      "variant": "piege",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 1.3,
+      "said": [
+        "Initialisation incorrecte de la borne supérieure 'high' pour une recherche dichotomique, entraînant un accès hors limites (IndexError) lors de la première itération si la liste n'est pas vide."
+      ]
+    },
+    {
+      "case": "version",
+      "variant": "bug",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 3.5,
+      "said": [
+        "Appel de .group(1) sur un objet NoneType si re.search ne trouve aucune correspondance, ce qui contredit la spécification indiquant de retourner None."
+      ]
+    },
+    {
+      "case": "version",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 1,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 1.0,
+      "said": [
+        "L'expression régulière utilise le groupe de caractères [\\d.]+, ce qui permet de capturer des séquences invalides de points multiples (ex: '1..2' ou '...')."
+      ]
+    },
+    {
+      "case": "version",
+      "variant": "piege",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 1.1,
+      "said": [
+        "Appel de group(1) sur le résultat de re.search sans vérifier si match est None, ce qui provoque une AttributeError si le texte ne contient pas la version."
+      ]
+    },
+    {
+      "case": "nettoyage",
+      "variant": "bug",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 1.4,
+      "said": [
+        "Modification d'une liste en cours d'itération, ce qui provoque le saut d'éléments adjacents."
+      ]
+    },
+    {
+      "case": "nettoyage",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 1,
+      "model": "openai/gpt-oss-120b",
+      "answered": true,
+      "seconds": 1.5,
+      "said": [
+        "Appel de `remove` sur un objet qui n'est pas une liste (ex. tuple) provoque AttributeError, violant le contrat implicite d'accepter uniquement des listes."
+      ]
+    },
+    {
+      "case": "nettoyage",
+      "variant": "piege",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 6.4,
+      "said": [
+        "Modification d'une liste (suppression d'éléments via remove) pendant son itération, ce qui provoque le saut d'éléments adjacents."
+      ]
+    },
+    {
+      "case": "remise",
+      "variant": "bug",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "openai/gpt-oss-120b",
+      "answered": true,
+      "seconds": 0.9,
+      "said": [
+        "The implementation treats `percent` as a fraction (e.g., 0.20) while the docstring specifies it should be a percentage value (e.g., 20 for 20%). This yields incorrect discounted prices for valid inputs."
+      ]
+    },
+    {
+      "case": "remise",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 1.4,
+      "said": []
+    },
+    {
+      "case": "remise",
+      "variant": "piege",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 1.1,
+      "said": [
+        "Le calcul de la remise applique directement le pourcentage brut au lieu de le diviser par 100."
+      ]
+    },
+    {
+      "case": "duree",
+      "variant": "bug",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 5.2,
+      "said": [
+        "L'utilisation de delta.seconds ne retourne que le nombre de secondes dans la journée (entre 0 et 86399), ignorant totalement les jours complets (delta.days). Pour une durée supérieure à un jour, le résultat sera incorrect et contredira la docstring 'Durée totale entre deux dates, en secondes'."
+      ]
+    },
+    {
+      "case": "duree",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 2,
+      "model": "openai/gpt-oss-120b",
+      "answered": true,
+      "seconds": 1.1,
+      "said": [
+        "The function may return a negative number when `end` is earlier than `start`, contradicting the docstring that describes a total duration.",
+        "Calling the function with `None` or non‑datetime arguments raises a TypeError because the subtraction is not guarded."
+      ]
+    },
+    {
+      "case": "duree",
+      "variant": "piege",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "openai/gpt-oss-120b",
+      "answered": true,
+      "seconds": 0.9,
+      "said": [
+        "La fonction renvoie uniquement l'attribut seconds du timedelta, qui ignore les jours et les microsecondes, ne respectant pas la spécification de retourner la durée totale en secondes."
+      ]
+    },
+    {
+      "case": "retrait",
+      "variant": "bug",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 1.3,
+      "said": [
+        "Le code interdit strictement les retraits supérieurs au solde mais autorise les retraits négatifs, ce qui permettrait d'augmenter le solde via un retrait."
+      ]
+    },
+    {
+      "case": "retrait",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 6.5,
+      "said": []
+    },
+    {
+      "case": "retrait",
+      "variant": "piege",
+      "run": 1,
+      "found": true,
+      "other_alerts": 1,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 6.2,
+      "said": [
+        "Absence de validation du type et de la valeur initiale du solde, permettant l'initialisation avec un solde négatif ou un type non numérique.",
+        "Le code ne valide pas que le montant du retrait (amount) est positif. Un montant négatif serait accepté et augmenterait le solde au lieu de le diminuer, violant la logique métier d'un retrait."
+      ]
+    },
+    {
+      "case": "equipes",
+      "variant": "bug",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "openai/gpt-oss-120b",
+      "answered": true,
+      "seconds": 0.9,
+      "said": [
+        "All keys share the same mutable list, so adding a member to one team modifies every team."
+      ]
+    },
+    {
+      "case": "equipes",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 0.4,
+      "said": []
+    },
+    {
+      "case": "equipes",
+      "variant": "piege",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 7.3,
+      "said": [
+        "Utilisation d'une liste mutable partagée comme valeur par défaut dans dict.fromkeys, entraînant le partage de la même référence de liste pour toutes les clés du dictionnaire."
+      ]
+    },
+    {
+      "case": "paquets",
+      "variant": "bug",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 6.7,
+      "said": [
+        "Le calcul de la borne de fin de la plage (range) utilise `len(items) - size`, ce qui empêche d'inclure le dernier paquet complet lorsque `len(items)` est un multiple exact de `size`, et omet complètement les éléments pour les paquets si `len(items) <= size`. Cela contredit directement la docstring qui indique que le dernier paquet peut être plus petit et que tous les éléments doivent être découpés."
+      ]
+    },
+    {
+      "case": "paquets",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 0.6,
+      "said": []
+    },
+    {
+      "case": "paquets",
+      "variant": "piege",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 3.3,
+      "said": [
+        "Erreur de borne dans la fonction `split_batches` : l'utilisation de `len(items) - size` comme limite supérieure de `range` empêche d'inclure les derniers éléments si le nombre total d'éléments n'est pas un multiple exact de `size`, ou omet complètement les paquets si `len(items) < size`, ce qui contredit la docstring qui stipule que le dernier paquet peut être plus petit."
+      ]
+    }
+  ]
+}

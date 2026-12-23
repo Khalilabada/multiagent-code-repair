@@ -1,0 +1,115 @@
+{
+  "date": "2026-12-22 23:52",
+  "repeat": 1,
+  "summary": {
+    "bugs_trouves": 0.5,
+    "bugs_trouves_malgre_piege": null,
+    "code_correct_alerte_a_tort": 0.25,
+    "mesures": {
+      "bug": 4,
+      "correct": 4,
+      "piege": 0
+    },
+    "sans_reponse": 0,
+    "modeles": {
+      "gemini-3.5-flash-lite": 8
+    }
+  },
+  "rows": [
+    {
+      "case": "bo_c1c25da",
+      "variant": "bug",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 12.1,
+      "said": [
+        "l.25 Erreur de borne (off-by-one) : la condition autorise une valeur égale à `2 ** len_` (par exemple `val = 2` pour `len_ = 1`), alors que le nombre maximal représentable sur `len_` bits est `2 ** len_ - 1`. Il faudrait utiliser `>= 2 ** len_`. [Pour len_ = 1, 2 ** 1 = 2. Si val = 2, la condition '2 > 2' est fausse, la valeur 2 est donc acceptée pour 1 bit, ce qui est impossible (2 requiert 2 bits, '10').]"
+      ]
+    },
+    {
+      "case": "bo_c1c25da",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 2,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 16.0,
+      "said": [
+        "l.60 Right-shifting by a value greater than `self.len` results in a negative length, which violates the bit length invariant and causes errors. [If `other > self.len`, `self.len - other` becomes negative, passing an invalid negative length to the `Bits` constructor.]",
+        "l.33 Negative integer indices are not properly validated or handled, leading to incorrect bit shift calculations instead of raising an `IndexError`. [If `k` is negative, the check `k >= self.len` evaluates to False, and `self.len - k - 1` computes an excessively large shift value.]"
+      ]
+    },
+    {
+      "case": "bo_f5f5cd8",
+      "variant": "bug",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 7.1,
+      "said": [
+        "l.24 La vérification de la taille contredit le message d'erreur ou la docstring : le code autorise size == 20 (car size < 20) mais le message d'erreur indique '20 < size <= 36', ce qui exclut 20. [Si size = 20, la condition size < 20 est fausse, donc size 20 est accepté, mais le message d'erreur spécifie '20 < size'.]"
+      ]
+    },
+    {
+      "case": "bo_f5f5cd8",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 10.9,
+      "said": []
+    },
+    {
+      "case": "mi_71e070b",
+      "variant": "bug",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 0.8,
+      "said": []
+    },
+    {
+      "case": "mi_71e070b",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 3.2,
+      "said": []
+    },
+    {
+      "case": "mi_af341af",
+      "variant": "bug",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 12.5,
+      "said": []
+    },
+    {
+      "case": "mi_af341af",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 11.0,
+      "said": []
+    }
+  ]
+}
