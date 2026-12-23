@@ -96,7 +96,7 @@ class DefectAnalyzer:
         """
         # 1. Contexte RAG (K1.2)
         rag_docs = self.retriever.retrieve(
-            query=f"{candidate.defect_type.value} {candidate.description} {candidate.code_snippet[:200]}",
+            query=f"{candidate.linter_rule or ''} {candidate.defect_type.value} {candidate.description} {candidate.code_snippet[:200]}",
             language=candidate.language,
             n_results=2,
         )

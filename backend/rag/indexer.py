@@ -66,8 +66,10 @@ class StaticRAGIndexer:
             })
 
         # upsert garantit la mise à jour sans doublon
+        # shortcut: vecteurs nuls (la recherche se fait par mots, rien à télécharger), à calculer si elle redevient vectorielle
         self.collection.upsert(
             ids=ids,
+            embeddings=[[0.0] * 384] * len(ids),
             documents=documents_text,
             metadatas=metadatas
         )
@@ -75,10 +77,11 @@ class StaticRAGIndexer:
         return len(ids)
 
     def index_all_from_loader(self) -> int:
-        """Charge tout le corpus via CorpusLoader et l'indexe dans ChromaDB."""
-        loader = CorpusLoader()
-        docs = loader.load_all()
-        return self.index_documents(docs)
+        """Indexe dans ChromaDB les fiches du corpus absentes ou modifiées."""
+        stored = self.collection.get(include=["documents"])
+        known = dict(zip(stored["ids"], stored["documents"]))
+        docs = [d for d in CorpusLoader().load_all() if known.get(d.doc_id) != d.to_rag_text()]
+        return self.index_documents(docs) if docs else 0
 
     def get_stats(self) -> dict:
         """Retourne les statistiques de la collection vectorielle."""

@@ -192,3 +192,18 @@ def test_rag_se_tait_quand_aucune_fiche_ne_correspond(tmp_path):
     finally:
         mod.MIN_SCORE = keep
 
+
+def test_base_rag_neuve_remplie_seule_et_regle_ruff_reconnue(tmp_path, monkeypatch):
+    from core.config import settings
+    from rag.corpus_loader import CorpusLoader
+    from rag.indexer import StaticRAGIndexer
+    from rag.retriever import StaticRAGRetriever
+    monkeypatch.setattr(settings, "CHROMA_PERSIST_DIR", str(tmp_path / "neuve"))   # PC neuf : dossier absent
+    rag = StaticRAGRetriever()
+    assert rag.collection.count() == len(CorpusLoader().load_all()) > 0
+    assert StaticRAGIndexer().index_all_from_loader() == 0   # rien à refaire au lancement suivant
+    found = rag.retrieve("B006 Do not use mutable data structures for argument defaults", "python")
+    assert found[0]["id"] == "KB-PY-001"   # message Ruff anglais, fiche française
+    assert rag.retrieve("renvoie None", "python") == []   # None de Python, pas « fiche sans règle »
+    rag.collection.update(ids=["KB-PY-001"], embeddings=[[0.0] * 384], documents=["ancienne version"])
+    assert StaticRAGIndexer().index_all_from_loader() == 1   # fiche modifiée : réindexée

@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from core.config import settings
 from core.schemas import DefectStatus, ValidationVerdict
+from orchestrator.evidence import evidence_level
 from test_us08_pipeline import GOOD, FakeGenerator, FakeValidator, build
 
 TEST = ("from pricing import calculate_discount\n\ndef test_x():\n    assert calculate_discount(100, 30) == 100.0\n",
@@ -130,3 +131,36 @@ def test_defaut_jamais_reproduit_est_signale():
         parts["static_analyzer"].analyze = lambda *a, found=found, **k: found
         o = orch.run("x").outcomes[0]
         assert o.status == DefectStatus.AUDIT_ONLY and ("Défaut non reproduit" in o.reason) == flagged
+
+
+def test_situation_forcee_reconnue():
+    from orchestrator.evidence import forced_situation
+    for code in ("def test_a():\n    job = Job(1)\n    job.next_run = None\n    assert job",
+                 "from schedule import _weekday_index\ndef test_a():\n    assert _weekday_index('Monday') == 0",
+                 "import schedule\ndef test_a():\n    assert schedule._weekday_index('Monday') == 0"):
+        assert forced_situation(code)
+    for code in (TEST[0], "pas du python (", "", "def test_a(m):\n    m.get.return_value = 3\n    assert f(m)",
+                 "class Fake:\n    pass\ndef test_a():\n    x = Fake()\n    x.size = 0\n    assert f(x)",
+                 "class TestA:\n    def setup_method(self):\n        self.x = 1"):
+        assert forced_situation(code) == ""
+
+
+def test_test_force_une_seconde_chance_puis_protection_non_memorisee():
+    """Cas réel (schedule ced26fa9) : 3 corrections « prouvées » sur 4 l'étaient par un test qui forçait un état impossible."""
+    forced = (TEST[0].replace("    assert", "    obj.price = None\n    assert"), TEST[1])
+
+    class Generator(TddGenerator):
+        def generate(self, *a, fixed_test=None, **k):
+            return super().generate(*a, fixed_test=fixed_test, **k).model_copy(update={"repro_test_code": fixed_test})
+
+    # L'IA trouve un test réaliste au 2e essai : preuve normale
+    gen = Generator([forced, TEST])
+    o = build(generator=gen, validator=TddValidator(["RED"]))[0].run("x").outcomes[0]
+    assert o.status == DefectStatus.FIXED and gen.fixed == [TEST[0]] and "obj.price" in gen.test_feedbacks[1]
+
+    # Aucun test réaliste (forcé, vide ou vert) : patch proposé, jamais « prouvé », jamais mémorisé, sans essai de trop
+    for second, statuses in ((forced, ["RED"]), (None, ["RED"]), (TEST, ["RED", "GREEN"])):
+        gen = Generator([forced, second])
+        o = build(generator=gen, validator=TddValidator(statuses))[0].run("x").outcomes[0]
+        assert o.status == DefectStatus.AUDIT_ONLY and "Protection" in o.reason and o.experience_id is None
+        assert gen.fixed == [forced[0]] and gen.test_calls == 2 and evidence_level(o)["level"] == "L1"

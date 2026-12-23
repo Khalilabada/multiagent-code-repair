@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from core.config import settings
 from rag.client import open_client
+from rag.indexer import StaticRAGIndexer
 
 
 MIN_SCORE = 3.6   # en dessous, la fiche n'a que des mots communs avec le défaut
@@ -34,6 +35,7 @@ class StaticRAGRetriever:
             self.persist_dir = Path(persist_dir).resolve()
         else:
             self.persist_dir = Path(__file__).resolve().parent.parent / settings.CHROMA_PERSIST_DIR
+            StaticRAGIndexer().index_all_from_loader()   # premier lancement ou fiches modifiées : la base suit le corpus
 
         self.client = open_client(self.persist_dir)
 
@@ -71,6 +73,7 @@ class StaticRAGRetriever:
         average = sum(sizes) / len(sizes) or 1
         spread = Counter(word for words in texts for word in words)
         wanted = set(_words(query))
+        named = set(re.findall(r"[\w-]+", query.lower())) - {"none"}   # « NONE » = fiche sans règle, pas le None de Python
         found = []
         for doc_id, doc, meta, words, size in zip(sheets["ids"], sheets["documents"], sheets["metadatas"], texts, sizes):
             if language and meta.get("language") not in (language.lower().strip(), "universal"):
@@ -78,6 +81,8 @@ class StaticRAGRetriever:
             score = sum(math.log(1 + (len(texts) - spread[w] + 0.5) / (spread[w] + 0.5))
                         * words[w] * 2.2 / (words[w] + 1.2 * (0.25 + 0.75 * size / average)) for w in wanted & words.keys())
             score /= math.sqrt(len(wanted) or 1)   # une longue question additionne des mots communs sans être plus proche
+            if (meta.get("linter_rule") or "").lower() in named:   # même règle Ruff : la fiche est la bonne, d'office en tête
+                score += 100
             if score >= MIN_SCORE:
                 found.append({"id": doc_id, "content": doc, "metadata": meta, "distance": round(1 / (1 + score), 4),
                               "relevance_score": round(score, 4)})

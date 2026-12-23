@@ -38,6 +38,7 @@ from core.schemas import (
     ValidationVerdict,
 )
 from orchestrator import workflow
+from orchestrator.evidence import forced_situation
 import contextlib
 
 # Callback de progression : (étape, message, pourcentage 0-100) — branché plus tard sur l'API /status
@@ -745,6 +746,12 @@ class RepairOrchestrator:
                         # VALIDATE (US06)
                         self._emit(stage, f"   itération {iteration} : validation de {patch.patch_id}", progress)
                         validation = self.validator.validate(local_path, patch, baseline, iteration=iteration)
+                        forced = (forced_situation(patch.repro_test_code)
+                                  if validation.verdict == ValidationVerdict.ACCEPTED else "")
+                        if forced:   # ni « prouvé » ni mémorisé : la situation testée n'existe peut-être jamais
+                            validation = validation.model_copy(update={"verdict": ValidationVerdict.AUDIT_ONLY, "reason": (
+                                f"Protection, pas un bug prouvé : le test passe de rouge à vert, mais il {forced}. "
+                                "Un utilisateur peut-il vraiment rencontrer ce cas ?")})
                         attempt.verdict = validation.verdict
                         tried.append((patch, validation))
                         if validation.verdict == ValidationVerdict.ACCEPTED:
@@ -761,6 +768,8 @@ class RepairOrchestrator:
                         attempt.retryable, attempt.feedback = workflow.classify_validation(
                             validation, patch, environment_ok,
                             install_ok=getattr(baseline, "install_ok", True))
+                        if forced:   # test imposé : une version réaliste a déjà été demandée avant le patch
+                            attempt.retryable, attempt.feedback = fixed_test is None, self._ask_public_api(forced)
                         attempt.outcome = f"{validation.verdict.value} : {validation.reason}"
                         new_test = ""
                         if fixed_test and iteration < self.max_iterations and workflow.test_at_fault(red_output, validation):
@@ -824,13 +833,16 @@ class RepairOrchestrator:
                 and not getattr(baseline, "environment_broken", False)):   # inutile de payer des appels LLM si rien ne peut tourner
             return None, None, ""
         not_reproduced = False
+        spare = None   # test rouge mais forcé : gardé si l'IA n'en trouve pas de réaliste
         for attempt in range(1, max(1, settings.TDD_MAX_TEST_TRIES) + 1):
             if self._time_left() <= 0:
-                return None, analysis, ""
+                return spare or (None, analysis, "")
             try:
                 if analysis is None:
                     analysis = self.analyzer.analyze(candidate, feedback=self._with_hint(candidate, ""))
                 made = self.generator.generate_repro_test(candidate, analysis, source, feedback=feedback)
+                if made is None and spare:
+                    return spare
                 if made is None and attempt == 1 and settings.TDD_MAX_TEST_TRIES > 1:
                     # Réponse vide, illisible ou quota : une seule réponse ne suffit pas pour déclarer un défaut non testable
                     feedback = ("Ta réponse précédente ne contenait aucun test exploitable. Écris un test simple si le défaut a "
@@ -843,7 +855,14 @@ class RepairOrchestrator:
                 status, detail = self.validator.check_repro_red(local_path, code, path, baseline, defect=candidate)
             except Exception as exc:   # K4.4 : une défaillance ici ne bloque pas la réparation
                 print(f"⚠️ Test d'abord indisponible pour {candidate.id} : {exc}")
-                return None, analysis, ""
+                return spare or (None, analysis, "")
+            forced = forced_situation(code) if status == "RED" else ""
+            if forced and spare is None and attempt < settings.TDD_MAX_TEST_TRIES:
+                spare = code, analysis, detail
+                feedback = f"{self._ask_public_api(forced)}\nTest refusé :\n{code}\n"
+                continue
+            if spare and (status != "RED" or forced):
+                return spare
             if status == "RED":
                 self._emit(stage, f"   {candidate.id} : test de reproduction vérifié ROUGE", progress)
                 return code, analysis, detail
@@ -857,6 +876,12 @@ class RepairOrchestrator:
                         "Exécute le vrai module testé, ne le remplace jamais dans sys.modules ; vérifie un comportement observable.")
         self._emit(stage, f"   {candidate.id} : aucun test rouge valide, patch proposé sans preuve", progress)
         return "", analysis, NOT_REPRODUCED if not_reproduced else ""
+
+    @staticmethod
+    def _ask_public_api(forced: str) -> str:
+        return (f"Ton test {forced} : il fabrique une situation que le programme ne produit peut-être jamais. Provoque le défaut "
+                "comme un utilisateur, par les fonctions publiques du module, sans modifier d'attribut ni appeler de nom en « _ ». "
+                "Si c'est impossible, renvoie une chaîne vide.")
 
     def _memorize_rejections(self, candidate, analysis, rejected, repo_url) -> None:
         """CdC §7.2 : les corrections rejetées sont mémorisées comme telles (jamais comme corrections validées)."""

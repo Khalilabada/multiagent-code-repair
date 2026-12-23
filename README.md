@@ -329,6 +329,10 @@ preuves, corrections justes non prouvées, durée. Rapports dans `backend/benchm
 **« Test d'abord » (TDD agentique).** Avant de générer le patch, le système écrit le test de reproduction,
 le vérifie ROUGE sur le code d'origine (Docker), puis impose ce test au patch. Désactivable : `TDD_FIRST=false`.
 
+**Test forcé.** Si ce test modifie lui-même un attribut d'un objet ou appelle une fonction interne (`_nom`), l'IA doit d'abord
+en écrire un qui passe par les fonctions publiques. Sinon la correction est classée « À revoir : protection », jamais « prouvée »,
+et n'entre pas dans la mémoire RAG. Limite : un vrai bug visible seulement par une fonction interne est aussi classé « à revoir ».
+
 **Garde-fous anti-hallucination** (`repair/patch_guards.py`) : import manquant ajouté ou patch refusé,
 diagnostic Ruff encore présent après le patch, test qui lit le texte du code source.
 

@@ -101,7 +101,7 @@ def test_a24_retriever():
     retriever = StaticRAGRetriever()
 
     # Requête test 1 : Python
-    q_py = "argument mutable default list empty items=[]"
+    q_py = "B006 Do not use mutable data structures for argument defaults"
     res_py = retriever.retrieve(query=q_py, language="python", n_results=1)
     print(f"  🔍 Requête Python : '{q_py}'")
     if res_py:
