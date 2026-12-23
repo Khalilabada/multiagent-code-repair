@@ -39,7 +39,7 @@ class TddValidator(FakeValidator):
         super().__init__([ValidationVerdict.ACCEPTED])
         self.statuses, self.red_calls = list(statuses), 0
 
-    def check_repro_red(self, repo, code, path, baseline):
+    def check_repro_red(self, repo, code, path, baseline, defect=None):
         s = self.statuses[min(self.red_calls, len(self.statuses) - 1)]
         self.red_calls += 1
         return s, f"detail {s}"
@@ -52,10 +52,11 @@ def test_test_rouge_valide_est_impose_au_patch():
     assert gen.fixed == [TEST[0]] and gen.test_calls == 1 and val.red_calls == 1
 
 
-def test_test_invalide_regenere_puis_abandon_sans_preuve():
+def test_test_invalide_regenere_puis_abandon_sans_preuve(monkeypatch):
+    monkeypatch.setattr(settings, "TDD_MAX_TEST_TRIES", 2)
     gen, val = TddGenerator([TEST]), TddValidator(["INVALID", "INVALID"])
     build(generator=gen, validator=val)[0].run("x")
-    assert gen.test_calls == settings.TDD_MAX_TEST_TRIES == 2
+    assert gen.test_calls == 2
     assert "INVALID" in gen.test_feedbacks[1] and gen.test_feedbacks[0] == ""
     assert gen.fixed[0] == ""                       # patch généré SANS test (non prouvable)
 
@@ -77,3 +78,55 @@ def test_desactivable(monkeypatch):
     gen, val = TddGenerator([TEST]), TddValidator(["RED"])
     build(generator=gen, validator=val)[0].run("x")
     assert gen.fixed == [None] and gen.test_calls == 0
+
+
+def test_test_defectueux_est_reecrit_et_le_bon_patch_garde():
+    """Cas réel (schedule, ligne 296) : le patch corrige l'AttributeError, mais le test plante ensuite sur un oubli à lui."""
+    fixed_test = (TEST[0] + "# objet complet\n", TEST[1])
+
+    class Validator(TddValidator):
+        def check_repro_red(self, *a, **k):
+            return "RED", "E   AttributeError: args\n\nschedule/__init__.py:296: AttributeError\n1 failed"
+
+        def validate(self, repo, patch, baseline, iteration=1):
+            self.verdicts = [ValidationVerdict.REJECTED if iteration == 1 else ValidationVerdict.ACCEPTED]
+            return super().validate(repo, patch, baseline, iteration).model_copy(
+                update={"error_output": f"E   {self.after}: x\n\nschedule/__init__.py:324: {self.after}\n"})
+
+    gen, val = TddGenerator([TEST, fixed_test]), Validator(["RED"])
+    val.after = "TypeError"
+    o = build(generator=gen, validator=val)[0].run("x").outcomes[0]
+    assert o.status == DefectStatus.FIXED and gen.fixed == [TEST[0], fixed_test[0]]
+    assert "AUTRE erreur" in gen.test_feedbacks[1] and "peut-être correct" in gen.feedbacks[1]
+
+    # Un assert en échec met en cause le PATCH : le test ne bouge pas
+    gen, val = TddGenerator([TEST, fixed_test]), Validator(["RED"])
+    val.after = "AssertionError"
+    build(generator=gen, validator=val)[0].run("x")
+    assert gen.fixed == [TEST[0], TEST[0]] and gen.test_calls == 1
+
+
+def test_memes_tests_casses_a_chaque_essai_signale_un_faux_defaut():
+    o = build([ValidationVerdict.REGRESSION])[0].run("x").outcomes[0]
+    assert o.status == DefectStatus.FAILED and "Peut-être un faux défaut" in o.reason
+    o = build([ValidationVerdict.REGRESSION, ValidationVerdict.REJECTED])[0].run("x").outcomes[0]
+    assert "Peut-être un faux défaut" not in o.reason
+
+
+def test_reponse_vide_une_seconde_chance_avant_non_testable():
+    gen, val = TddGenerator([None, TEST]), TddValidator(["RED"])
+    o = build(generator=gen, validator=val)[0].run("x").outcomes[0]
+    assert o.status == DefectStatus.FIXED and gen.test_calls == 2 and gen.fixed == [TEST[0]]
+
+
+def test_defaut_jamais_reproduit_est_signale():
+    inverted = (TEST[0].replace("assert", "with pytest.raises(NameError):"), TEST[1])
+    # F821 : Ruff est sûr que le nom manque. Test à l'envers : il attend l'erreur, donc il passe. Aucun n'indique un faux défaut.
+    for rule, test, flagged in (("LLM_DETECT", TEST, True), ("F821", TEST, False), ("LLM_DETECT", inverted, False)):
+        gen, val = TddGenerator([test]), TddValidator(["GREEN"])
+        val.verdicts = [ValidationVerdict.AUDIT_ONLY]
+        orch, parts = build(generator=gen, validator=val)
+        found = [c.model_copy(update={"linter_rule": rule}) for c in parts["static_analyzer"].analyze("x")]
+        parts["static_analyzer"].analyze = lambda *a, found=found, **k: found
+        o = orch.run("x").outcomes[0]
+        assert o.status == DefectStatus.AUDIT_ONLY and ("Défaut non reproduit" in o.reason) == flagged

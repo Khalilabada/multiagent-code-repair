@@ -19,6 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from analyzer import detection_cache
 from analyzer.defect_filter import AUDIT_RULES, is_hygiene
 from core.config import settings
 from core.schemas import DefectCandidate
@@ -83,7 +84,7 @@ def crosscheck_class_members(repo_path: str, candidates: list[DefectCandidate]) 
         source = getattr(c.detection_source, "value", c.detection_source)
         if source == "llm" and names and re.search(r"AttributeError|défini|undefined|not defined", text, re.IGNORECASE):
             try:
-                tree = ast.parse((Path(repo_path) / c.file_path).read_text(encoding="utf-8", errors="ignore"))
+                tree = ast.parse((Path(repo_path) / c.file_path).read_text(encoding="utf-8-sig", errors="ignore"))
             except (OSError, SyntaxError, ValueError):
                 tree = ast.Module([], [])
             members = {m for n in ast.walk(tree)
@@ -140,13 +141,15 @@ def file_context(code: str, limit: int = 1500) -> str:
 TRIAGE_PROMPT = """Tu es un relecteur de code Python senior. Pour chaque défaut CANDIDAT ci-dessous, décide s'il s'agit
 d'un VRAI BUG.
 
-- REAL   : le code produit un comportement incorrect observable (plantage, mauvais résultat, fuite de ressource,
+- REAL   : le code produit un comportement incorrect observable (plantage, mauvais résultat, message d'erreur faux, fuite de ressource,
            faille exploitable) dans un usage réaliste.
 - NOISE  : le code est correct, ou l'avertissement ne correspond à aucun bug (style, avertissement de sécurité
            générique, usage voulu, cas protégé ailleurs, hypothèse invraisemblable).
 - UNSURE : impossible de trancher avec cet extrait.
 
 Si un commentaire ou une docstring du code décrit le comportement signalé comme VOULU (ex. « pour des octets, rien ne se passe »), c'est NOISE.
+Une valeur à remplir par l'utilisateur (chemin vide « put your file path here », clé factice) ou un module réservé au système visé
+par le script (winsound dans un outil Windows), c'est NOISE.
 Sois PRUDENT : si tu n'es pas certain, réponds UNSURE. Ne réponds jamais REAL par défaut.
 Réponds UNIQUEMENT par un JSON, sans texte autour :
 {{"verdicts": [{{"id": "<id>", "verdict": "REAL|NOISE|UNSURE", "reason": "une phrase"}}]}}
@@ -183,8 +186,14 @@ class DefectTriager:
         for i in range(0, len(chosen), self.batch_size):
             batch = chosen[i:i + self.batch_size]
             try:
-                raw, _ = self.router.chat(prompt=self._prompt(repo_path, batch))
-                verdicts.update(self._parse(raw, {c.id for c in batch}))
+                prompt = self._prompt(repo_path, batch)
+                raw, source = detection_cache.get(prompt), "cache"   # même code, même verdict d'une analyse à l'autre
+                if raw is None:
+                    raw, source = self.router.chat(prompt=prompt)
+                parsed = self._parse(raw, {c.id for c in batch})
+                if parsed:
+                    detection_cache.put(prompt, raw, source, empty=False)
+                verdicts.update(parsed)
             except Exception as exc:   # le tri est une aide : jamais bloquant
                 print(f"⚠️ Vérification IA des défauts impossible : {exc}")
         if not verdicts:
@@ -207,7 +216,7 @@ class DefectTriager:
         détecteur a vérifié), sinon ±radius lignes ; repli sur l'extrait du candidat."""
         import ast
         try:
-            text = (Path(repo_path) / c.file_path).read_text(encoding="utf-8", errors="ignore")
+            text = (Path(repo_path) / c.file_path).read_text(encoding="utf-8-sig", errors="ignore")
         except OSError:
             return c.code_snippet
         lines = text.splitlines()

@@ -9,7 +9,9 @@ Rend visible la différence entre « prouvé par un test » et « simplement pla
   L3  test ROUGE -> VERT et aucune régression détectée
 """
 
-from core.schemas import ValidationVerdict
+import re
+
+from core.schemas import DefectStatus, ValidationVerdict
 
 LABELS = {
     "L0": "Syntaxe valide seulement",
@@ -17,6 +19,14 @@ LABELS = {
     "L2": "Test rouge puis vert ; régressions partiellement vérifiées",
     "L3": "Test rouge puis vert, aucune régression",
 }
+
+
+def tool_checked(outcome) -> bool:
+    """Défaut signalé par Ruff : garde-fous statiques passés et tests du dépôt intacts, mais PAS prouvé par un test."""
+    val = outcome.validation
+    return (outcome.status == DefectStatus.AUDIT_ONLY and evidence_level(outcome)["level"] == "L1"
+            and re.fullmatch(r"[A-Z]{1,4}\d{3,4}", outcome.defect.linter_rule or "") is not None
+            and val is not None and not val.regression_found and val.tests_passed_after > 0)
 
 
 def evidence_level(outcome) -> dict:

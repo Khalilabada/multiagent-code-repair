@@ -24,6 +24,9 @@ SANDBOX_IMAGE = "sandbox-python:latest"
 OUTPUT_TAIL_CHARS = 4000
 
 # Fichiers de dépendances reconnus (installés dans cet ordre s'ils existent)
+# Outils de style et de mise en forme : jamais nécessaires pour exécuter les tests d'un dépôt
+STYLE_TOOLS = r"^[[:space:]]*(black|isort|flake8|pylint|ruff|pre-commit)([^a-z0-9_-]|$)"
+
 REQUIREMENT_FILES = [
     "requirements.txt",
     "requirements-dev.txt",
@@ -34,10 +37,45 @@ REQUIREMENT_FILES = [
 ]
 
 
+# pytest qui refuse de démarrer à cause d'un plugin du dépôt (ex. pytest-flake8, abandonné, incompatible avec pytest 8)
+BROKEN_PLUGIN = re.compile(r"PluginValidationError: Plugin '([\w.-]+)'|Error importing plugin \"([\w.-]+)\"")
+
+
+def broken_plugin(output: str) -> str | None:
+    m = BROKEN_PLUGIN.search(output or "")
+    return (m.group(1) or m.group(2)) if m else None
+
+
 def _partial_output(exc: subprocess.TimeoutExpired) -> str:
     """Sortie déjà lue avant l'interruption : des octets sous Linux, même avec text=True."""
     out = exc.stdout or ""
     return out.decode("utf-8", errors="replace") if isinstance(out, bytes) else out
+
+
+# Exécuté dans un conteneur séparé qui possède le réseau : le dépôt, lui, n'a pas le droit de défaire ces routes.
+# Routes « refus » (ioctl SIOCADDRT) plutôt qu'iptables : absent de l'image. Le DNS et Internet (PyPI) restent ouverts.
+_NETWORK_FILTER = """
+import fcntl, ipaddress as ip, socket, struct
+sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+address = lambda a: struct.pack("=HH4s8x", socket.AF_INET, 0, a.packed)
+def route(net, gateway=None):
+    flags = 0x3 if gateway else 0x201   # UP|GATEWAY, ou UP|REJECT
+    fcntl.ioctl(sock, 0x890B, struct.pack("@L16s16s16sHhLPhPLLH", 0, address(net.network_address),
+        address(gateway or ip.ip_address(0)), address(net.netmask), flags, 0, 0, 0, 0, 0, 0, 0, 0))
+rows = [line.split() for line in open("/proc/net/route").readlines()[1:]]
+decode = lambda h: ip.ip_address(struct.pack("=L", int(h, 16)))
+gateway = next(decode(r[2]) for r in rows if r[1] == "00000000")
+own = [ip.ip_network(f"{decode(r[1])}/{decode(r[7])}") for r in rows if r[1] != "00000000"]
+private = [ip.ip_network(n) for n in
+           ("10.0.0.0/8", "100.64.0.0/10", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16")]
+for line in open("/etc/resolv.conf"):
+    if line.startswith("nameserver") and ":" not in line:
+        dns = ip.ip_address(line.split()[1])
+        if dns != gateway and any(dns in n for n in private):
+            route(ip.ip_network(dns), gateway)
+for net in private + [half for n in own for half in n.subnets()]:   # deux moitiés : plus précises que la route locale
+    route(net)
+"""
 
 
 class SandboxUnavailableError(RuntimeError):
@@ -76,6 +114,8 @@ class SandboxRunner:
         self.suite_timeout = suite_timeout or settings.SUITE_TIMEOUT
         self.install_timeout = install_timeout or settings.INSTALL_TIMEOUT
         self._image_ok: dict[str, bool] = {}
+        self._volumes: set[str] = set()   # volumes de dépendances dont l'existence est confirmée
+        self._broken_plugins: dict[str, set[str]] = {}   # par dossier de dépendances : plugins pytest désactivés
 
     # ------------------------------------------------------------------
     # Disponibilité
@@ -135,10 +175,79 @@ class SandboxRunner:
     # Installation des dépendances (une fois par dépôt)
     # ------------------------------------------------------------------
 
+    # Les paquets vivent dans un volume Docker, pas dans un dossier Windows : la suite de `schedule` passe de 15 s à 2,5 s.
+    # Le dossier deps_dir ne garde que le repère « .ok » ; son nom sert de clé au volume.
+
+    @staticmethod
+    def _volume(deps_dir: str) -> str:
+        return f"mcr-deps-{Path(deps_dir).name}"
+
+    def _has_volume(self, deps_dir: str) -> bool:
+        name = self._volume(deps_dir)
+        if name not in self._volumes:
+            try:
+                found = subprocess.run(["docker", "volume", "inspect", name], stdout=subprocess.DEVNULL,
+                                       stderr=subprocess.DEVNULL, timeout=20).returncode == 0
+            except (OSError, subprocess.TimeoutExpired):
+                found = False
+            if not found:
+                return False
+            self._volumes.add(name)
+        return True
+
+    def deps_ready(self, deps_dir: str) -> bool:
+        """Faux si les paquets ont disparu alors que le repère « .ok » existe (ex. docker volume prune)."""
+        if self.mode != "docker" or self._has_volume(deps_dir):
+            return True
+        return any(p.name not in (".ok", ".pip-cache") for p in Path(deps_dir).glob("*"))   # ancien cache sur disque
+
+    def remove_deps(self, deps_dir: str | None) -> None:
+        """Supprime les dépendances installées : dossier et volume Docker."""
+        if deps_dir and self.mode == "docker":
+            self._remove_volume(deps_dir)
+        remove_dir(deps_dir)
+
+    def _remove_volume(self, deps_dir: str) -> None:
+        with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+            subprocess.run(["docker", "volume", "rm", self._volume(deps_dir)], stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=20)
+        self._volumes.discard(self._volume(deps_dir))
+
+    def _create_volume(self, deps_dir: str) -> None:
+        # Un volume neuf appartient à root ; la sandbox tourne sans privilège et doit pouvoir y écrire
+        subprocess.run(["docker", "run", "--rm", "--network", "none", "--user", "0", "--cap-drop", "ALL",
+                        "--security-opt", "no-new-privileges", "-v", f"{self._volume(deps_dir)}:/deps",
+                        self.image, "chmod", "777", "/deps"],
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60, check=True)
+        self._volumes.add(self._volume(deps_dir))
+
+    @contextlib.contextmanager
+    def filtered_network(self, lifetime: int):
+        """Conteneur dont le réseau atteint Internet mais ni ce PC ni le réseau local (API, Ollama, box...).
+        Donne son nom, à passer à « --network container: ». Lève SubprocessError si le filtre ne peut pas être posé.
+        shortcut: un miroir PyPI ou un proxy sur le réseau local devient injoignable, prévoir une exception si besoin."""
+        name = f"mcr-net-{uuid.uuid4().hex[:8]}"
+        quiet = {"stdout": subprocess.PIPE, "stderr": subprocess.STDOUT, "text": True,
+                 "encoding": "utf-8", "errors": "replace", "timeout": 60, "check": False}
+        try:
+            for cmd in (["docker", "run", "-d", "--rm", "--name", name, "--user", "0", "--cap-drop", "ALL",
+                         "--cap-add", "NET_ADMIN", "--security-opt", "no-new-privileges", "--memory", "64m",
+                         "--sysctl", "net.ipv6.conf.all.disable_ipv6=1",
+                         # Sans rp_filter=0, le conteneur ne répond plus à la passerelle (ARP) : 1 connexion sur 4 échouait
+                         "--sysctl", "net.ipv4.conf.all.rp_filter=0", "--sysctl", "net.ipv4.conf.default.rp_filter=0",
+                         self.image, "sleep", str(lifetime)],
+                        ["docker", "exec", name, "python", "-I", "-c", _NETWORK_FILTER]):
+                res = subprocess.run(cmd, **quiet)
+                if res.returncode != 0:
+                    raise subprocess.SubprocessError((res.stdout or "")[-300:].strip())
+            yield name
+        finally:
+            self._kill(name)
+
     def prepare_dependencies(self, workspace: str, deps_dir: str, timeout: int | None = None) -> InstallResult:
         """
         Installe les dépendances du dépôt dans `deps_dir` (pip --target).
-        Seule étape exécutée AVEC réseau ; les tests tournent ensuite sans réseau.
+        Seule étape exécutée AVEC réseau (Internet seulement, voir filtered_network) ; les tests tournent sans réseau.
         """
         ws = Path(workspace).resolve()
         deps = Path(deps_dir).resolve()
@@ -167,19 +276,35 @@ class SandboxRunner:
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
             *self._host_user(),
             "--mount", f"type=bind,source={ws},target=/sandbox",
-            "--mount", f"type=bind,source={deps},target=/deps",
+            "--mount", f"type=volume,source={self._volume(deps_dir)},target=/deps",
             "-e", "PIP_DISABLE_PIP_VERSION_CHECK=1",
             "-w", "/sandbox",
             self.image, "sh", "-c", f"FAIL=0 ; {script}",
         ]
         start = time.time()
         install_timeout = timeout or self.install_timeout
+        if not self._has_volume(deps_dir):
+            try:
+                self._create_volume(deps_dir)
+            except (OSError, subprocess.SubprocessError) as exc:
+                self._remove_volume(deps_dir)   # un volume mal initialisé ne serait pas accessible en écriture
+                return InstallResult(success=False, deps_dir=str(deps),
+                                     message=f"Volume Docker des dépendances impossible à créer : {exc}")
+        installing = False
         try:
-            res = subprocess.run(
-                cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                text=True, encoding="utf-8", errors="replace", timeout=install_timeout,
-            )
-        except subprocess.TimeoutExpired:
+            with self.filtered_network(install_timeout + 60) as guard:
+                installing = True
+                res = subprocess.run(
+                    [*cmd[:3], "--network", f"container:{guard}", *cmd[3:]],
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    text=True, encoding="utf-8", errors="replace", timeout=install_timeout,
+                )
+        except (OSError, subprocess.SubprocessError) as exc:
+            if not installing:   # sans filtre, setup.py du dépôt pourrait appeler l'API de ce PC : on n'installe rien
+                return InstallResult(success=False, deps_dir=str(deps),
+                                     message=f"Dépendances non installées : réseau protégé impossible à créer ({exc})")
+            if not isinstance(exc, subprocess.TimeoutExpired):
+                raise
             self._kill(name)
             return InstallResult(
                 success=False, deps_dir=str(deps),
@@ -211,10 +336,13 @@ class SandboxRunner:
         steps = []
         for req in REQUIREMENT_FILES:
             if (ws / req).is_file():
-                # pip -r est atomique : un seul paquet en échec n'installe rien. En repli,
-                # on installe ligne par ligne pour récupérer un maximum de dépendances.
+                # pip -r est atomique : un seul paquet en échec n'installe rien. 1er repli : le même fichier sans les
+                # outils de style, inutiles aux tests (un vieux black exige typed-ast, qui ne compile plus).
+                # 2e repli : ligne par ligne, lent, pour récupérer un maximum de dépendances.
                 steps.append(
-                    f"pip install -q --target /deps -r {req} || {{ FAIL=1 ; "
+                    f"pip install -q --target /deps -r {req} || {{ "
+                    f"grep -viE '{STYLE_TOOLS}' {req} > .mcr-{req} ; ! cmp -s {req} .mcr-{req} "
+                    f"&& pip install -q --target /deps -r .mcr-{req} ; }} || {{ FAIL=1 ; "
                     f"sed -e 's/\\r$//' -e 's/[[:space:]]#.*$//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' {req} "
                     f"| grep -vE '^(#|-|$)' | while IFS= read -r l ; do "
                     f"pip install -q --target /deps \"$l\" || true ; done ; }}"
@@ -262,9 +390,16 @@ class SandboxRunner:
         start = time.time()
         if self.mode == "docker":
             self.ensure_ready()
-            exit_code, output, timed_out = self._run_docker(ws, deps_dir, pytest_args, limit)
-        else:
-            exit_code, output, timed_out = self._run_local(ws, deps_dir, pytest_args, limit)
+        run = self._run_docker if self.mode == "docker" else self._run_local
+        disabled = self._broken_plugins.setdefault(str(deps_dir), set())
+        while True:
+            off = [arg for name in sorted(disabled) for arg in ("-p", f"no:{name}")]
+            exit_code, output, timed_out = run(ws, deps_dir, off + pytest_args, limit)
+            name = None if timed_out else broken_plugin(output)
+            # Un plugin cassé empêche TOUS les tests de tourner : on le désactive et on relance (3 au plus)
+            if not name or name in disabled or len(disabled) >= 3:
+                break
+            disabled.add(name)
         duration = time.time() - start
 
         result = self._parse_junit(junit_host)
@@ -284,6 +419,9 @@ class SandboxRunner:
             if partial.failed or partial.errors:
                 result.failed_tests.append("<échec observé avant l'interruption : nom inconnu>")
         result.output = output[-OUTPUT_TAIL_CHARS:]
+        if disabled:
+            result.output = (f"[sandbox] Plugin(s) pytest incompatible(s) désactivé(s) : {', '.join(sorted(disabled))}\n"
+                             + result.output)
         if timed_out and not result.failed_tests and result.total == 0:
             result.errors += 1
             result.failed_tests.append("<suite interrompue : timeout global>")
@@ -327,7 +465,9 @@ class SandboxRunner:
             "--mount", f"type=bind,source={ws},target=/sandbox",
         ]
         if deps_dir:
-            cmd += ["--mount", f"type=bind,source={Path(deps_dir).resolve()},target=/deps,readonly"]
+            source = (f"type=volume,source={self._volume(deps_dir)}" if self._has_volume(deps_dir)
+                      else f"type=bind,source={Path(deps_dir).resolve()}")
+            cmd += ["--mount", f"{source},target=/deps,readonly"]
         cmd += [
             "-e", f"PYTHONPATH={self._pythonpath(ws, '/sandbox', '/deps' if deps_dir else None, ':')}",
             "-e", "PYTHONDONTWRITEBYTECODE=1",

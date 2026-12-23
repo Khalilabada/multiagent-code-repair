@@ -92,6 +92,14 @@ def test_reponse_invalide_ou_panne_laisse_les_candidats_inchanges():
     assert DefectTriager(router=Boom()).triage(".", cands) == cands
 
 
+def test_le_modele_local_ne_juge_jamais_les_defauts():
+    from llm.llm_router import LLMRouter
+    for policy in ("quality", "frugal", "cloud_only", "local_only"):
+        assert "local" not in LLMRouter(task="triage", policy=policy).tier_order(), policy
+    cands = [cand(1)]
+    assert DefectTriager(router=LLMRouter(task="triage", policy="local_only")).triage(".", cands) == cands
+
+
 # ---------------- intégration orchestrateur ----------------
 
 def test_l_orchestrateur_traite_d_abord_les_bugs_confirmes_et_laisse_le_bruit_en_dernier():

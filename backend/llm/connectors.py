@@ -189,6 +189,10 @@ class CloudConnector:
             "X-Title": "Multiagent Code Repair",
         }
         payload = {"model": self.model, "messages": messages, "temperature": temperature}
+        if "openrouter.ai" in self.url:
+            # Réflexion cachée des modèles gratuits (mesuré : 9 000 jetons et 110 à 166 s par appel), et notre délai
+            # ne la coupe pas : OpenRouter envoie des octets de maintien pendant l'attente
+            payload["reasoning"] = {"enabled": False}
         start = time.perf_counter()
         last = ConnectorResult(model=self.model, error="aucune tentative")
         for attempt in range(self.max_attempts):

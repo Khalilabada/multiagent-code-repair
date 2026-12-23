@@ -33,6 +33,8 @@ class LLMDetector:
     ):
         self.retriever = retriever or StaticRAGRetriever()
         self.router = router or LLMRouter(task="detection")
+        # Un même prompt a deux réponses en cache : celle des modèles rapides et celle des modèles forts
+        self.cache_tag = "\nstrong" if getattr(self.router, "task", "") == "strong_detection" else ""
         self.use_cloud = self.router.use_cloud
         self.model = self.router.cloud_model if self.use_cloud else self.router.ollama_model
         # Qui a répondu à chaque morceau (modèle, cache, personne) : rapporté tel quel, sans embellir
@@ -78,7 +80,7 @@ class LLMDetector:
         )
 
         # 3. Appel du modèle LLM via le routeur unifié, sauf si ce prompt exact a déjà reçu une réponse fiable
-        cached = detection_cache.get(prompt)
+        cached = detection_cache.get(prompt + self.cache_tag)
         if cached is not None:
             raw_response, source = cached, "cache"
         else:
@@ -96,7 +98,7 @@ class LLMDetector:
             code=code,
         )
         if cached is None:
-            detection_cache.put(prompt, raw_response, source, empty=not found)
+            detection_cache.put(prompt + self.cache_tag, raw_response, source, empty=not found)
         return found
 
     def _build_detection_prompt(

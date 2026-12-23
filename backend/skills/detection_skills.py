@@ -3,7 +3,7 @@ backend/skills/detection_skills.py
 T1.2 - Skills de detection et de recuperation (Azza) :
   - preflight_check   : eligibilite du depot et choix de l'image sandbox
   - static_analysis   : execution du linter (Ruff pour Python)
-  - knowledge_search  : recherche vectorielle dans la base de connaissances (ChromaDB)
+  - knowledge_search  : recherche par mots (BM25) dans la base de connaissances
 Les composants metier sont injectables (tests) et construits a la demande.
 """
 
@@ -103,7 +103,7 @@ class KnowledgeSearchSkill(Skill[KnowledgeSearchInput, KnowledgeSearchOutput]):
     name = "knowledge_search"
     owner = "Azza"
     category = "retrieval"
-    description = "Recherche semantique dans la base de connaissances statique (RAG, ChromaDB)."
+    description = "Recherche par mots (BM25) dans la base de connaissances statique (RAG)."
     instructions = (
         "Retourne les fiches les plus proches avec leur score de pertinence ; liste vide si la base n'est pas indexee. "
         "A utiliser pour enrichir un prompt d'analyse ou de reparation."

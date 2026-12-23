@@ -43,7 +43,7 @@ export default function Analyse() {
   const navigate = useNavigate()
   const [params] = useSearchParams()
   const [url, setUrl] = useState(params.get('url') || '')
-  const [maxDefects, setMaxDefects] = useState(10)
+  const [maxDefects, setMaxDefects] = useState(20)
   const [validate, setValidate] = useState(true)
   const [review, setReview] = useState(true)
   const [busy, setBusy] = useState(false)

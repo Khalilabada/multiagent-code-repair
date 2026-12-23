@@ -216,6 +216,8 @@ def test_installation_garde_les_telechargements(tmp_path, monkeypatch):
     seen = {}
 
     def fake_run(cmd, **kw):
+        if "pip install" not in cmd[-1]:      # pose du filtre réseau
+            return subprocess.CompletedProcess(cmd, 0, stdout="")
         seen["script"] = cmd[-1]
         raise subprocess.TimeoutExpired(cmd, 1)
 
@@ -223,6 +225,118 @@ def test_installation_garde_les_telechargements(tmp_path, monkeypatch):
     monkeypatch.setattr(runner, "ensure_ready", lambda: None)
     monkeypatch.setattr(runner, "_kill", lambda name: None)
     monkeypatch.setattr(sandbox_runner.subprocess, "run", fake_run)
+    runner._volumes.add(runner._volume("deps"))
     result = runner.prepare_dependencies(str(tmp_path), str(tmp_path / "deps"))
     assert not result.success and "relancez" in result.message
     assert "PIP_CACHE_DIR=/deps/.pip-cache" in seen["script"] and "! -name .pip-cache" in seen["script"]
+
+
+def test_cache_ignore_si_le_volume_docker_a_disparu(tmp_path, monkeypatch):
+    """Après « docker volume prune », le repère .ok seul ferait tourner les tests sans aucun paquet."""
+    from validation.sandbox_runner import SandboxRunner
+    runner = SandboxRunner(mode="docker")
+    monkeypatch.setattr(runner, "_has_volume", lambda d: False)
+    (tmp_path / ".ok").write_text("ok", encoding="utf-8")
+    assert not runner.deps_ready(str(tmp_path))
+    (tmp_path / "flask").mkdir()                       # ancien cache, encore sur le disque
+    assert runner.deps_ready(str(tmp_path))
+
+
+def test_modeles_lents_en_dernier_recours(monkeypatch):
+    from types import SimpleNamespace
+    from llm.llm_router import LLMRouter
+    router = LLMRouter(task="patch")
+    router.cloud = [SimpleNamespace(model=m, label=m, url="u", api_key="k")
+                    for m in ("nvidia/nemotron-3-ultra:free", "gemini-3-flash-preview", "gemini-3.5-flash-lite")]
+    assert router._ordered_cloud()[0].model == "gemini-3.5-flash-lite"
+
+
+def test_controle_par_outil_n_est_pas_une_preuve():
+    from types import SimpleNamespace as NS
+    from core.schemas import DefectStatus, ValidationVerdict
+    from orchestrator.evidence import tool_checked
+    def outcome(rule, passed=5):
+        return NS(status=DefectStatus.AUDIT_ONLY, defect=NS(linter_rule=rule),
+                  final_patch=NS(is_syntax_valid=True, static_issues=[]),
+                  validation=NS(verdict=ValidationVerdict.AUDIT_ONLY, repro_test_before=False, repro_test_after=False,
+                                regression_scope="full", regression_found=False, tests_passed_after=passed, reason=""))
+    assert tool_checked(outcome("F821"))
+    assert not tool_checked(outcome("LLM_DETECT")) and not tool_checked(outcome("F821", passed=0))
+
+
+def test_deuxieme_essai_change_de_modele():
+    from types import SimpleNamespace as NS
+    from llm.llm_router import LLMRouter
+    router = LLMRouter(task="patch")
+    asked = []
+    def conn(name):
+        def chat(messages, temperature):
+            asked.append(name)
+            return NS(ok=True, content="{}", latency_s=1.0, status=200, error="", tokens_in=1, tokens_out=1, retry_after=None)
+        return NS(model=name, label=name, name=f"{name} [Cloud]", url=name, api_key="k", until=0.0, chat=chat)
+    router.cloud = [conn("a"), conn("b")]
+    router._record = lambda *args, **kw: None
+    assert router.chat("x")[1] == "a [Cloud]"
+    assert router.chat("x", avoid="a [Cloud]")[1] == "b [Cloud]"
+
+
+# ---------------- Dépôt de scripts (cas réel qxresearch-event-1 : 0 correction prouvée sur 20) ----------------
+
+def test_import_etoile_de_tkinter_n_est_pas_un_defaut(tmp_path):
+    pytest.importorskip("tkinter")
+    from analyzer.defect_filter import is_hygiene
+    from analyzer.static_analyzer import StaticAnalyzer
+    _write(tmp_path, {"a.py": "from tkinter import *\nb = Button()\npyautogui.screenshot()\n",
+                      "b.py": "from inconnu import *\nMachin()\n"})
+    found = StaticAnalyzer()._analyze_python_ruff(tmp_path)
+    undefined = [(c.file_path, c.line_start) for c in found if c.linter_rule == "F821"]
+    assert undefined == [("a.py", 3)]                                     # pyautogui : vrai bug
+    assert not any(c.linter_rule == "F405" and c.file_path == "a.py" for c in found)   # Button : aucun
+    assert all(is_hygiene(c) for c in found if c.linter_rule == "F405")   # module inconnu : jamais prioritaire
+
+
+def test_un_script_au_nom_impossible_peut_etre_teste(tmp_path, monkeypatch):
+    from repair import patch_guards
+    from repair.patch_generator import PatchGenerator
+    source = ("import requests\nimport moviepy.editor\nfrom tkinter import *\nroot = Tk()\n"
+              "r = requests.get('http://x')\nv = moviepy.editor.VideoFileClip('')\n"
+              "def shot():\n    return pyautogui.screenshot()\n")
+    path = "Mes Scripts/source-code.py"
+    _write(tmp_path, {path: source})
+    externals = patch_guards.script_modules(source, path)
+    assert externals == ["moviepy.editor", "requests", "tkinter"]
+    assert patch_guards.script_modules("import requests\ndef f():\n    pass\n", "pkg/mod.py") is None   # module normal : inchangé
+    rule = PatchGenerator._script_test_rule(path, patch_guards.stub_code(source, externals))
+    code = rule[rule.index("import importlib.util"):rule.index("   - Puis écris")]
+    ns: dict = {}
+    exec(code, ns)   # le code imposé à l'IA doit charger le vrai fichier
+    monkeypatch.chdir(tmp_path)
+    ns["simuler"](monkeypatch)
+    mod = ns["charger"](monkeypatch)
+    assert ns["sys"].modules["requests"].get.call_args.kwargs.get("timeout") is None
+    with pytest.raises(NameError):   # le vrai défaut n'est pas masqué par la simulation
+        mod.shot()
+
+
+def test_patchs_faux_acceptes_a_tort_sont_refuses():
+    from repair.patch_guards import broken_by_patch
+    before = "audio = video.audio\naudio.write('x')\n"
+    assert broken_by_patch(before, "if video.audio is not None:\n    audio = video.audio\naudio.write('x')\n")
+    assert not broken_by_patch(before, "audio = video.audio\nif audio is not None:\n    audio.write('x')\n")
+    assert broken_by_patch("f('a')\n", "f(\text = 'a')\n")             # « \text » du JSON
+    assert not broken_by_patch("f('a')\n", "f('\ta')\n")
+
+
+def test_controle_du_schema_accepte_pour_s310():
+    from repair.patch_guards import unresolved_linter_defect
+    before = "from urllib.request import urlopen\ndef f(u):\n    return urlopen(u)\n"
+    good = before.replace("    return", "    if not u.startswith(('http://', 'https://')):\n        raise ValueError(u)\n    return")
+    assert unresolved_linter_defect(before, good, "S310", 3) is None
+    assert unresolved_linter_defect(before, before + "x = 1\n", "S310", 3)
+
+
+def test_un_patch_qui_ne_compile_pas_est_invalide():
+    from repair.patch_generator import PatchGenerator
+    check = PatchGenerator._check_syntax
+    assert not check(None, "if x:\n    continue\n", "python")   # cas réel : « continue » hors d'une boucle
+    assert check(None, "for x in y:\n    continue\n", "python")

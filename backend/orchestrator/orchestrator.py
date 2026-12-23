@@ -112,8 +112,16 @@ class _BaselineJob:
             report_errors.append(f"nettoyage baseline : {exc}")
 
 
+class PipelineCancelled(Exception):
+    """Annulation demandée pendant une étape longue."""
+
+
 class PipelineTimeout(Exception):
     """Budget global PIPELINE_TIMEOUT épuisé."""
+
+
+NOT_REPRODUCED = ("Défaut non reproduit : les tests écrits pour le montrer passent déjà sur le code d'origine. "
+                  "Peut-être un faux défaut ; patch non prouvé, à vérifier avant de l'accepter.")
 
 
 class RepairOrchestrator:
@@ -166,6 +174,8 @@ class RepairOrchestrator:
         self.testability: dict[str, int] = {}   # défaut -> nombre de fichiers de test liés (-1 = inconnu)
         self._deadline = 0.0
         self._cancelled = False
+        self.strong_detector = None   # relecture par les modèles forts ; créé avec les vrais agents
+        self._closed = False   # rapport rendu : une étape abandonnée ne doit plus rien afficher
         self._memory_lock = threading.Lock()
         self._units_total = 0
         self.localization_used = False
@@ -198,6 +208,11 @@ class RepairOrchestrator:
         self.profiler = self.profiler or ProjectProfiler()
         self.static_analyzer = self.static_analyzer or StaticAnalyzer()
         self.detector = self.detector or LLMDetector(retriever=retriever)
+        if real_run and self.detector.use_cloud and settings.DETECT_STRONG_MODELS:
+            from llm.llm_router import LLMRouter
+            strong = LLMRouter(task="strong_detection")
+            if strong.use_cloud:
+                self.strong_detector = LLMDetector(retriever=retriever, router=strong)
         self.defect_filter = self.defect_filter or DefectFilter()
         self.analyzer = self.analyzer or DefectAnalyzer(retriever=retriever)
         self.generator = self.generator or PatchGenerator(retriever=retriever)
@@ -242,6 +257,9 @@ class RepairOrchestrator:
             # --- INGESTION (US01) ---
             self._emit(stage, f"Clonage et profilage de {repo_url}", 2)
             self.loader.should_stop = lambda: self._cancelled   # une annulation interrompt aussi le clonage
+            for agent in (self.detector, self.strong_detector, self.triager, self.analyzer, self.generator):
+                if hasattr(getattr(agent, "router", None), "should_stop"):
+                    agent.router.should_stop = lambda: self._cancelled   # plus de nouvel appel LLM après annulation
             with self._timed(report, stage):
                 local_path, commit = self.loader.clone_repository(repo_url)
                 profile = self.profiler.build(repo_url=repo_url, local_path=local_path)
@@ -270,11 +288,11 @@ class RepairOrchestrator:
                 self._emit(stage, f"Diagnostic du dépôt : {note}", 10)
             with self._timed(report, stage):
                 self.detection_coverage = ""
-                defects = self._detect(local_path, profile)
+                defects = self._abandonable(self._detect, local_path, profile)
             if self.detection_coverage:
                 report.diagnostics.append(self.detection_coverage)
                 self._emit(stage, self.detection_coverage, 15)
-            defects = self._triage(local_path, defects, stage)
+            defects = self._abandonable(self._triage, local_path, defects, stage)
             defects = self._rank_by_testability(local_path, defects)
             report.defects_detected = len(defects)
             self.detected = list(defects)
@@ -307,7 +325,7 @@ class RepairOrchestrator:
             if self.validate_patches:
                 self._emit(stage, "Baseline Docker : dépendances et suite de tests d'origine", 30)
                 wait_started = time.time()
-                baseline = baseline_job.wait()
+                baseline = self._abandonable(baseline_job.wait)
                 # L'attente de la baseline (au-delà de la détection) ne consomme pas le budget de réparation
                 self._deadline += time.time() - wait_started
                 report.stage_durations[stage.value] = round(baseline_job.duration, 2)
@@ -488,7 +506,7 @@ class RepairOrchestrator:
         from analyzer.code_units import risk_score, split_units
         ranked: list[tuple[tuple, int, tuple[str, int, str, list, str]]] = []
         for rel in files:
-            code = (root / rel).read_text(encoding="utf-8", errors="ignore")
+            code = (root / rel).read_text(encoding="utf-8-sig", errors="ignore")
             file_signals = [c for c in static if c.file_path == rel]
             if profile.detected_language == "python" and rel.endswith(".py"):
                 chunks = split_units(code, settings.LLM_DETECT_UNIT_CHARS)
@@ -514,18 +532,21 @@ class RepairOrchestrator:
                 ranked = self._rag_rerank(ranked)
             print(f"   Détection LLM : {settings.LLM_MAX_DETECT_CALLS} morceaux les plus risqués sur {len(ranked)}")
             ranked = ranked[: settings.LLM_MAX_DETECT_CALLS]
-        tasks = [task for _, _, task in sorted(ranked, key=lambda x: x[1])]   # ordre du dépôt : résultats stables
         sources = getattr(self.detector, "sources", None)
         if sources is not None and hasattr(sources, "clear"):
             sources.clear()
 
-        def detect_one(task) -> list[DefectCandidate]:
-            rel, offset, chunk, chunk_signals, ctx = task
-            if self._time_left() <= 0:
+        budget_end = time.time() + settings.DETECT_BUDGET if settings.DETECT_BUDGET > 0 else float("inf")
+        unread: list[int] = []   # morceaux non demandés : budget de temps épuisé ou analyse annulée
+
+        def detect_one(item, detector=self.detector, unread=unread) -> list[DefectCandidate]:
+            _, position, (rel, offset, chunk, chunk_signals, ctx) = item
+            if self._time_left() <= 0 or time.time() > budget_end:
+                unread.append(position)
                 return []
             try:
                 extra = {"file_context": ctx} if ctx else {}
-                found = self.detector.detect_in_code(
+                found = detector.detect_in_code(
                     file_path=rel, code=chunk, language=profile.detected_language,
                     static_signals=chunk_signals, **extra,
                 )
@@ -537,18 +558,24 @@ class RepairOrchestrator:
                 return []
 
         # Les appels LLM sont dominés par la latence réseau : on les parallélise (borné pour les quotas gratuits)
-        workers = max(1, min(settings.LLM_DETECT_WORKERS, len(tasks) or 1))
-        llm: list[DefectCandidate] = []
-        if workers == 1:
-            for task in tasks:
-                llm.extend(detect_one(task))
-        else:
-            from concurrent.futures import ThreadPoolExecutor
-            with ThreadPoolExecutor(max_workers=workers) as pool:
-                for found in pool.map(detect_one, tasks):   # pool.map conserve l'ordre des tâches
-                    llm.extend(found)
+        # Les morceaux les plus risqués partent d'abord : si le temps manque, ce sont les moins suspects qui restent
+        from concurrent.futures import ThreadPoolExecutor
+        workers = max(1, min(settings.LLM_DETECT_WORKERS, len(ranked) or 1))
+        strong = self.strong_detector
+        with ThreadPoolExecutor(max_workers=workers) as pool, ThreadPoolExecutor(max_workers=8) as strong_pool:
+            second = strong_pool.map(lambda item: detect_one(item, strong, []), ranked) if strong else []
+            answers = list(pool.map(detect_one, ranked))
+            second = list(second)
+        # Ordre du dépôt : résultats stables. Les doublons des deux lectures sont fusionnés par le filtre.
+        in_repo_order = sorted([*zip(ranked, answers), *zip(ranked, second)], key=lambda pair: pair[0][1])
+        llm = [c for _, found in in_repo_order for c in found]
 
-        self.detection_coverage = self._coverage_note(len(tasks), self._units_total, sources, self.localization_used)
+        self.detection_coverage = self._coverage_note(len(ranked) - len(unread), self._units_total, sources,
+                                                      self.localization_used, late=len(unread))
+        if strong:
+            read = sum(n for name, n in strong.sources.items() if name != "aucune réponse")
+            self.detection_coverage += (f" Relecture par un modèle fort : {read} morceau(x), les plus risqués d'abord"
+                                        f" ({', '.join(sorted(n for n in strong.sources if n != 'aucune réponse')) or 'aucune réponse'}).")
         if skipped_files:
             self.detection_coverage += (f" Attention : {skipped_files} fichier(s) NON lus par l'IA "
                                         f"(réglage MAX_LLM_FILES={self.max_llm_files} ; 0 = tous).")
@@ -577,18 +604,25 @@ class RepairOrchestrator:
         return [ranked[i] for i in order]
 
     @staticmethod
-    def _coverage_note(read: int, total: int, sources, localized: bool = False) -> str:
+    def _coverage_note(asked: int, total: int, sources, localized: bool = False, late: int = 0) -> str:
         """Une ligne honnête pour le rapport : combien de morceaux de code l'IA a lus, et QUI a répondu."""
         if not total:
             return ""
-        note = f"Détection IA : {read} morceau(x) de code lu(s) sur {total}"
-        if read < total:
+        silent = (sources or {}).get("aucune réponse", 0)
+        note = f"Détection IA : {max(0, asked - silent)} morceau(x) de code lu(s) sur {total}"
+        capped = total - asked - late
+        if capped > 0:
             how = "risque + RAG de localisation" if localized else "risque"
             note += (f" (budget LLM_MAX_DETECT_CALLS atteint : choix par {how}, "
-                     f"les {total - read} jugés les moins suspects n'ont pas été lus)")
+                     f"les {capped} jugés les moins suspects n'ont pas été lus)")
+        if late:
+            note += f". {late} non lu(s) faute de temps (DETECT_BUDGET={settings.DETECT_BUDGET} s)"
+        if silent:
+            note += f". {silent} sans réponse : modèles IA indisponibles ou quotas épuisés"
         if sources:
-            parts = ", ".join(f"{name} {n}" for name, n in sorted(sources.items(), key=lambda kv: -kv[1]))
-            note += f". Réponses : {parts}"
+            parts = ", ".join(f"{name} {n}" for name, n in sorted(sources.items(), key=lambda kv: -kv[1])
+                              if name != "aucune réponse")
+            note += f". Réponses : {parts}" if parts else ""
         return note + "."
 
     # ------------------------------------------------------------------
@@ -624,12 +658,18 @@ class RepairOrchestrator:
 
         items = list(enumerate(defects, start=1))
         workers = max(1, min(settings.REPAIR_WORKERS, total or 1))
-        if workers == 1:
-            return [one(item) for item in items]
-        self._emit(stage, f"Réparation de {total} défaut(s), {workers} à la fois", 35)
-        from concurrent.futures import ThreadPoolExecutor
-        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="repair") as pool:
-            return list(pool.map(one, items))          # pool.map conserve l'ordre de priorité
+        if workers > 1:
+            self._emit(stage, f"Réparation de {total} défaut(s), {workers} à la fois", 35)
+        from concurrent.futures import ThreadPoolExecutor, wait
+        pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="repair")
+        futures = [pool.submit(one, item) for item in items]   # ordre de priorité conservé
+        while wait(futures, timeout=0.2).not_done and not self._cancelled:
+            pass
+        pool.shutdown(wait=False, cancel_futures=True)
+        # Annulation : les réparations déjà finies sont gardées, celles en cours sont abandonnées
+        return [f.result() if f.done() and not f.cancelled() else
+                DefectOutcome(defect=d, status=DefectStatus.SKIPPED, reason="Analyse annulée.")
+                for f, d in zip(futures, defects)]
 
     def _repair_defect(self, idx: int, candidate: DefectCandidate, local_path: str, baseline,
                        repo_url: str, stage: PipelineStage, progress: int) -> DefectOutcome:
@@ -647,9 +687,15 @@ class RepairOrchestrator:
             outcome.status, outcome.reason = DefectStatus.SKIPPED, f"Fichier illisible : {exc}"
             return outcome
 
-        fixed_test, pre_analysis = self._prepare_red_test(candidate, source, local_path, baseline, stage, progress)
+        from repair.patch_guards import is_tool_only
+        started, style = time.time(), is_tool_only(candidate)
+        # Mise en forme : aucun comportement à tester, Ruff répond toujours pareil -> ni test rouge ni 2e essai
+        fixed_test, pre_analysis, red_output = ("", None, "") if style else self._prepare_red_test(
+            candidate, source, local_path, baseline, stage, progress)
 
-        for iteration in range(1, self.max_iterations + 1):
+        for iteration in range(1, (1 if style else self.max_iterations) + 1):
+            if iteration > 1 and 0 < settings.REPAIR_DEFECT_BUDGET < time.time() - started:
+                break   # l'issue des essais précédents reste la bonne explication
             if self._time_left() <= 0:
                 outcome.reason = f"Budget global épuisé après {iteration - 1} itération(s)."
                 break
@@ -667,7 +713,8 @@ class RepairOrchestrator:
                                                 source_code=source, patch_index=idx, feedback=feedback, **extra)
                 if patch is None:
                     attempt.retryable, attempt.feedback = workflow.feedback_no_patch()
-                    attempt.outcome = "Aucun patch exploitable généré."
+                    attempt.outcome = ("Mise en forme que Ruff ne sait pas corriger seul : à faire à la main (aucun appel IA)."
+                                       if style else "Aucun patch exploitable généré.")
                 else:
                     patch = patch.model_copy(update={"patch_id": f"PATCH-{idx:03d}.{iteration}"})
                     attempt.patch_id, attempt.model_used = patch.patch_id, patch.model_used
@@ -703,7 +750,19 @@ class RepairOrchestrator:
                             validation, patch, environment_ok,
                             install_ok=getattr(baseline, "install_ok", True))
                         attempt.outcome = f"{validation.verdict.value} : {validation.reason}"
-                        if validation.verdict in (ValidationVerdict.REJECTED, ValidationVerdict.REGRESSION):
+                        new_test = ""
+                        if fixed_test and iteration < self.max_iterations and workflow.test_at_fault(red_output, validation):
+                            # Le nouveau test est lui aussi vérifié ROUGE sur le code d'origine : la preuve reste entière
+                            new_test, _, new_red = self._prepare_red_test(
+                                candidate, source, local_path, baseline, stage, progress, analysis=analysis,
+                                feedback=("Ton test est défectueux : une fois le défaut corrigé, il plante sur une AUTRE erreur. "
+                                          "Initialise complètement les objets, de préférence par l'API publique.\n"
+                                          f"Trace :\n{(validation.error_output or '')[-1200:]}\nTest refusé :\n{fixed_test}\n"))
+                        if new_test and new_test != fixed_test:
+                            fixed_test, red_output = new_test, new_red
+                            attempt.outcome += " Test de reproduction défectueux, réécrit."
+                            attempt.feedback = workflow.feedback_test_rewritten(patch)
+                        elif validation.verdict in (ValidationVerdict.REJECTED, ValidationVerdict.REGRESSION):
                             rejected.append((patch, attempt.outcome))
 
             except Exception as exc:  # K4.4 : un agent qui plante n'arrête pas le pipeline
@@ -726,20 +785,24 @@ class RepairOrchestrator:
         last = outcome.attempts[-1].outcome if outcome.attempts else ""
         if patch is not None:
             outcome.status, outcome.final_patch, outcome.validation = DefectStatus.AUDIT_ONLY, patch, validation
+            if red_output == NOT_REPRODUCED:
+                outcome.reason = outcome.reason or NOT_REPRODUCED
             outcome.reason = outcome.reason or f"Patch non prouvé, revue humaine nécessaire. {last}"
         else:
             outcome.status = DefectStatus.FAILED
             outcome.validation = tried[-1][1] if tried else None
-            outcome.reason = outcome.reason or f"Échec après {len(outcome.attempts)} itération(s). {last}"
+            outcome.reason = (outcome.reason or workflow.intended_behaviour([v for _, v in tried])
+                              or f"Échec après {len(outcome.attempts)} itération(s). {last}")
         return outcome
 
     def _prepare_red_test(self, candidate: DefectCandidate, source: str, local_path: str, baseline,
-                          stage: PipelineStage, progress: int) -> tuple[str | None, DefectAnalysis | None]:
+                          stage: PipelineStage, progress: int, analysis: DefectAnalysis | None = None,
+                          feedback: str = "") -> tuple[str | None, DefectAnalysis | None, str]:
         """
         TDD d'abord : obtient un test de reproduction VÉRIFIÉ ROUGE sur le code d'origine avant de
         générer le patch. Retourne le test (imposé au patch), "" (défaut non testable : pas de test),
         ou None (fonction désactivée ou indisponible : le LLM écrit lui-même le test, comportement d'avant).
-        Retourne aussi l'analyse déjà calculée (réutilisée à l'itération 1).
+        Retourne aussi l'analyse déjà calculée (réutilisée à l'itération 1) et la trace du test rouge.
         """
         if not (settings.TDD_FIRST and self.validate_patches and baseline is not None
                 and candidate.language.lower() == "python"
@@ -747,34 +810,41 @@ class RepairOrchestrator:
                 and hasattr(self.validator, "check_repro_red")
                 and not getattr(baseline, "sandbox_error", None)
                 and not getattr(baseline, "environment_broken", False)):   # inutile de payer des appels LLM si rien ne peut tourner
-            return None, None
-        analysis = None
-        feedback = ""
+            return None, None, ""
+        not_reproduced = False
         for attempt in range(1, max(1, settings.TDD_MAX_TEST_TRIES) + 1):
             if self._time_left() <= 0:
-                return None, analysis
+                return None, analysis, ""
             try:
                 if analysis is None:
                     analysis = self.analyzer.analyze(candidate, feedback=self._with_hint(candidate, ""))
                 made = self.generator.generate_repro_test(candidate, analysis, source, feedback=feedback)
+                if made is None and attempt == 1 and settings.TDD_MAX_TEST_TRIES > 1:
+                    # Réponse vide, illisible ou quota : une seule réponse ne suffit pas pour déclarer un défaut non testable
+                    feedback = ("Ta réponse précédente ne contenait aucun test exploitable. Écris un test simple si le défaut a "
+                                "un effet observable (exception, valeur fausse) ; sinon confirme avec une chaîne vide.")
+                    continue
                 if made is None:
                     self._emit(stage, f"   {candidate.id} : défaut non testable, patch proposé sans preuve", progress)
-                    return "", analysis
+                    return "", analysis, ""
                 code, path = made
-                status, detail = self.validator.check_repro_red(local_path, code, path, baseline)
+                status, detail = self.validator.check_repro_red(local_path, code, path, baseline, defect=candidate)
             except Exception as exc:   # K4.4 : une défaillance ici ne bloque pas la réparation
                 print(f"⚠️ Test d'abord indisponible pour {candidate.id} : {exc}")
-                return None, analysis
+                return None, analysis, ""
             if status == "RED":
                 self._emit(stage, f"   {candidate.id} : test de reproduction vérifié ROUGE", progress)
-                return code, analysis
+                return code, analysis, detail
+            # Un test à l'envers (pytest.raises) ou un nom absent confirmé par Ruff : pas un indice de faux défaut
+            not_reproduced = (status == "GREEN" and "pytest.raises" not in code
+                              and (candidate.linter_rule or "").upper() not in {"F821", "F822", "F823"})
             if status == "SKIPPED":
-                return None, analysis
+                return None, analysis, ""
             feedback = (f"Ton test (essai {attempt}) est inutilisable ({status}) : {detail}\n"
                         f"Test refusé :\n{code}\n"
-                        "Importe le vrai module ; n'écrase jamais sys.modules ; vérifie un comportement observable.")
+                        "Exécute le vrai module testé, ne le remplace jamais dans sys.modules ; vérifie un comportement observable.")
         self._emit(stage, f"   {candidate.id} : aucun test rouge valide, patch proposé sans preuve", progress)
-        return "", analysis
+        return "", analysis, NOT_REPRODUCED if not_reproduced else ""
 
     def _memorize_rejections(self, candidate, analysis, rejected, repo_url) -> None:
         """CdC §7.2 : les corrections rejetées sont mémorisées comme telles (jamais comme corrections validées)."""
@@ -803,8 +873,29 @@ class RepairOrchestrator:
     # ------------------------------------------------------------------
 
     def cancel(self) -> None:
-        """Demande l'arrêt : l'étape en cours se termine, les suivantes sont ignorées, le rapport reste produit."""
+        """Demande l'arrêt : l'étape en cours est abandonnée, les suivantes ignorées, le rapport partiel reste produit."""
         self._cancelled = True
+
+    def _abandonable(self, fn, *args):
+        """Exécute une étape longue sans rester bloqué dessus : l'annulation rend la main en moins d'une seconde.
+        shortcut: un appel LLM ou Docker déjà parti finit seul en arrière-plan, le tuer si cela gêne l'analyse suivante."""
+        box: dict = {}
+
+        def work() -> None:
+            try:
+                box["result"] = fn(*args)
+            except BaseException as exc:
+                box["error"] = exc
+
+        thread = threading.Thread(target=work, name="etape", daemon=True)
+        thread.start()
+        while thread.is_alive():
+            if self._cancelled:
+                raise PipelineCancelled
+            thread.join(0.2)
+        if "error" in box:
+            raise box["error"]
+        return box["result"]
 
     @property
     def cancelled(self) -> bool:
@@ -814,6 +905,8 @@ class RepairOrchestrator:
         return 0.0 if self._cancelled else self._deadline - time.time()
 
     def _emit(self, stage: PipelineStage, message: str, progress: int) -> None:
+        if self._closed:
+            return
         try:
             with self._emit_lock:   # réparations parallèles : la progression affichée ne recule jamais
                 self._last_progress = max(self._last_progress, max(0, min(100, progress)))
@@ -859,9 +952,13 @@ class RepairOrchestrator:
             report.status = PipelineStatus.PARTIAL
             report.message = report.message or "Budget de temps épuisé : certains défauts n'ont pas été traités."
         if report.status in (PipelineStatus.COMPLETED, PipelineStatus.PARTIAL) and not report.message:
+            from orchestrator.evidence import tool_checked
+            checked = sum(tool_checked(o) for o in report.outcomes)
+            note = f" (dont {checked} contrôlé(s) par outil, tests du dépôt intacts)" if checked else ""
             report.message = (f"{report.count(DefectStatus.FIXED)} corrigé(s) et prouvé(s), "
-                              f"{report.count(DefectStatus.AUDIT_ONLY)} à revoir, "
+                              f"{report.count(DefectStatus.AUDIT_ONLY)} à revoir{note}, "
                               f"{report.count(DefectStatus.FAILED)} en échec.")
         if report.status != PipelineStatus.FAILED and report.stage_reached == PipelineStage.REPORT:
             report.stage_reached = PipelineStage.DONE
         self._emit(report.stage_reached, report.message, 100)
+        self._closed = True

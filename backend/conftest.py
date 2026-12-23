@@ -84,3 +84,26 @@ def _no_rag_localization(monkeypatch):
     except Exception:
         pass
     yield
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _separate_docker_volumes():
+    """Les tests ont leurs propres volumes de dépendances, supprimés à la fin : jamais ceux des vraies analyses."""
+    import contextlib
+    import subprocess
+    from pathlib import Path
+    from validation.sandbox_runner import SandboxRunner
+
+    used, original = set(), SandboxRunner._volume
+
+    def volume(deps_dir):
+        name = f"mcr-pytest-{os.getpid()}-{Path(deps_dir).name}"
+        used.add(name)
+        return name
+
+    SandboxRunner._volume = staticmethod(volume)
+    yield
+    SandboxRunner._volume = staticmethod(original)
+    if used:
+        with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+            subprocess.run(["docker", "volume", "rm", "-f", *used], capture_output=True, timeout=30)

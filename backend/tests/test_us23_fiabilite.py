@@ -233,3 +233,61 @@ def test_cache_des_dependances_purge_les_vieux_dossiers(tmp_path):
         os.utime(p, (past, past))
     ValidationAgent(runner=SandboxRunner(mode="local"), workspace_dir=str(tmp_path))._purge_deps_cache()
     assert not old.exists() and recent.exists()
+
+
+# ---------------- plugin pytest cassé du dépôt (cas réel : dbader/schedule et pytest-flake8) ----------------
+
+def test_plugin_pytest_casse_desactive_puis_relance(tmp_path):
+    from validation.sandbox_runner import SandboxRunner, broken_plugin
+    crash = ("Error while loading plugin \"pytest11\".\npluggy._manager.PluginValidationError: Plugin 'flake8' for hook "
+             "'pytest_collect_file'")
+    assert broken_plugin(crash) == "flake8" and broken_plugin("1 passed") is None
+    runner = SandboxRunner(mode="local")
+    calls = []
+
+    def fake(ws, deps, args, limit):
+        calls.append(args)
+        return (0, "1 passed", False) if "no:flake8" in args else (1, crash, False)
+    runner._run_local = fake
+    first = runner.run_pytest(str(tmp_path), deps_dir="d")
+    assert len(calls) == 2 and first.exit_code == 0 and "flake8" in first.output
+    runner.run_pytest(str(tmp_path), deps_dir="d")      # le plugin cassé est retenu : aucun nouvel échec à payer
+    assert len(calls) == 3 and "no:flake8" in calls[2]
+
+
+def test_plugin_casse_toujours_present_ne_boucle_pas(tmp_path):
+    from validation.sandbox_runner import SandboxRunner
+    runner = SandboxRunner(mode="local")
+    calls = []
+    runner._run_local = lambda ws, deps, args, limit: calls.append(args) or (1, "PluginValidationError: Plugin 'x' ", False)
+    runner.run_pytest(str(tmp_path), deps_dir="d")
+    assert len(calls) == 2
+
+
+def test_installation_partielle_gardee_si_les_tests_tournent(tmp_path):
+    """Cas réel (dbader/schedule) : typed-ast ne compile pas, mais 100+ tests passent ; ne pas tout réinstaller."""
+    from core.schemas import TestRunResult
+    from validation.sandbox_runner import InstallResult
+    from validation.validation_agent import ValidationAgent
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "requirements-dev.txt").write_text("black==20.8b1\npytest\n", encoding="utf-8")
+    (repo / "test_x.py").write_text("def test_x():\n    assert True\n", encoding="utf-8")
+
+    class Runner:
+        mode, image, installs = "docker", "sandbox-python:3.13", 0
+        def select_image_for(self, path): return ""
+        def ensure_ready(self): pass
+        def deps_ready(self, deps): return True
+        def prepare_dependencies(self, iso, deps, timeout=None):
+            Runner.installs += 1
+            return InstallResult(success=False, deps_dir=deps, message="Installation partielle : typed-ast")
+        def run_pytest(self, iso, deps_dir=None, timeout=None):
+            return TestRunResult(passed=3, exit_code=0, total=3)
+
+    agent = ValidationAgent(runner=Runner(), workspace_dir=str(tmp_path / "ws"))
+    first = agent.compute_baseline(str(repo))
+    second = agent.compute_baseline(str(repo))
+    assert not first.environment_broken and Runner.installs == 1
+    assert second.install_message == "Dépendances réutilisées depuis le cache."

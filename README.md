@@ -108,7 +108,7 @@ cd backend
 .\venv\Scripts\activate
 
 # 3. Lancer l'API FastAPI
-uvicorn main:app --reload --port 8000
+uvicorn main:app --port 8000
 ```
 
 Accès aux services Backend :
@@ -287,6 +287,12 @@ pytest --ignore=tests/test_us06_pipeline.py   # idem sans Docker
 $env:RUN_LIVE_TESTS=1 ; pytest           # ajoute les scénarios live US01-US04 + E2E (vrais LLM, réseau)
 cd ..\frontend ; npm run build          # vérifie que le frontend compile
 ```
+
+### Utiliser les skills depuis un agent (MCP)
+
+Les 6 skills de `backend/skills/` (préflight, analyse statique, recherche RAG, cause racine, patch isolé, tests en sandbox)
+sont exposées comme outils MCP. Ouvrir un client MCP à la racine du projet : il lit `.mcp.json` et demande d'autoriser
+`code-repair-skills`. Le pipeline web appelle les mêmes composants directement, sans passer par les skills.
 
 ### Limites connues
 

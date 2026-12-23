@@ -113,7 +113,9 @@ class RepoLoader:
         try:
             # Cas 1 : URL Git distante
             if repo_url_or_path.startswith(("http://", "https://", "git@")):
-                cmd = ["git", "clone", "--depth", "1", "--filter=blob:none", "--no-checkout"]
+                # core.symlinks=false : un lien du dépôt vers un fichier de l'hôte devient un simple texte
+                cmd = ["git", "clone", "-c", "core.symlinks=false", "--depth", "1", "--filter=blob:none",
+                       "--no-checkout"]
                 if branch:
                     cmd.extend(["--branch", branch])
                 cmd.extend(["--single-branch", "--no-tags"])   # clone minimal, sans sous-modules
@@ -136,6 +138,7 @@ class RepoLoader:
                     code, stderr = self._run_git(step, env, deadline)
                     if code != 0:
                         raise RepoLoaderError(explain_clone_error(stderr.replace(token, "***") if token else stderr))
+                self._remove_link_stubs(temp_dir)
 
             # Cas 2 : Dossier local (très pratique pour tester rapidement)
             elif os.path.isdir(repo_url_or_path):
@@ -160,6 +163,14 @@ class RepoLoader:
             if not isinstance(e, RepoLoaderError):
                 raise RepoLoaderError(f"Erreur inattendue : {str(e)}") from e
             raise
+
+    @staticmethod
+    def _remove_link_stubs(repo_dir: str) -> None:
+        """Retire les liens devenus des fichiers texte : « ../x.py » dans un .py serait pris pour une erreur de syntaxe."""
+        listing = subprocess.run(["git", "-C", repo_dir, "ls-files", "-s", "-z"], capture_output=True, check=True).stdout
+        for entry in listing.decode("utf-8", errors="surrogateescape").split("\0"):
+            if entry.startswith("120000 "):
+                (Path(repo_dir) / entry.split("\t", 1)[1]).unlink(missing_ok=True)
 
     def get_head_commit_hash(self, repo_dir: str) -> str:
         """Extrait le commit hash HEAD."""

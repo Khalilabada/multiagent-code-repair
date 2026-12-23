@@ -14,6 +14,8 @@ const STATE = {
   cancelled: { label: 'Annulée', cls: 'bg-slate-100 text-slate-700 ring-1 ring-inset ring-slate-200' },
 }
 
+const ACTIVE = ['queued', 'running', 'awaiting_review']
+
 const when = (ts) => (ts ? new Date(ts * 1000).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' }) : '')
 function duration(j) {
   if (!j.started_at || !j.finished_at) return ''
@@ -28,11 +30,20 @@ export default function History() {
 
   useEffect(() => {
     let alive = true
-    listJobs()
-      .then((j) => alive && setJobs(j))
-      .catch((e) => alive && setError(errorMessage(e)))
+    let timer
+    const load = () =>
+      listJobs()
+        .then((j) => {
+          if (!alive) return
+          setJobs(j)
+          setError('')
+          if (j.some((x) => ACTIVE.includes(x.status))) timer = setTimeout(load, 3000)
+        })
+        .catch((e) => alive && setError(errorMessage(e)))
+    load()
     return () => {
       alive = false
+      clearTimeout(timer)
     }
   }, [])
 
@@ -83,7 +94,8 @@ export default function History() {
                     : j.status === 'completed' && j.pipeline_status === 'FAILED'
                       ? 'failed'
                       : j.status
-                const st = STATE[key] || STATE.queued
+                // Annulée en cours de route : le serveur garde un rapport partiel et la compte comme terminée
+                const st = j.message?.startsWith('Analyse annulée') ? STATE.cancelled : STATE[key] || STATE.queued
                 return (
                   <tr key={j.job_id} className="hover:bg-slate-50">
                     <td className="px-4 py-3">

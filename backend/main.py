@@ -1,5 +1,5 @@
 # backend/main.py
-# Point d'entree FastAPI, a lancer depuis backend/ :  uvicorn main:app --reload --port 8000
+# Point d'entree FastAPI, a lancer depuis backend/ :  uvicorn main:app --port 8000
 
 import sys
 import contextlib
@@ -16,4 +16,5 @@ from api.app import create_app  # noqa: E402
 app = create_app()
 
 if __name__ == "__main__":
-    uvicorn.run("main:app", host="127.0.0.1", port=8000, reload=True)
+    # Pas de reload : chaque analyse écrit des .py dans workspace_temp/, ce qui redémarrerait le serveur en plein travail
+    uvicorn.run(app, host="127.0.0.1", port=8000)

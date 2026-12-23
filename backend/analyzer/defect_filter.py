@@ -33,6 +33,7 @@ HYGIENE_RULES = frozenset({
     "S110", "S112", "S311", "S101", "S105", "S106", "S107", "S108", "S104",
     # Avertissements « à auditer » : le message reste tant que l'API est utilisée, aucun changement de code ne le supprime
     *(AUDIT_RULES - {"S301", "S324"}),   # S301 (pickle) et S324 (hachage faible) restent des défauts plausibles
+    "F403", "F405",   # import * : les vrais noms absents sont reclassés F821 par l'analyseur statique
     "E722", "B007", "B018", "F841", "E731", "B904", "PLR", "C4", "UP", "SIM", "RUF", "T20", "ERA",
 })
 

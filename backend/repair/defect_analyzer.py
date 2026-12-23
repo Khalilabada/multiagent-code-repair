@@ -23,6 +23,7 @@ from core.schemas import (
 from rag.retriever import StaticRAGRetriever
 from llm.json_reply import parse_json_object
 from llm.llm_router import LLMRouter
+from repair.patch_guards import is_tool_only
 
 
 # =============================================================================
@@ -103,7 +104,10 @@ class DefectAnalyzer:
         rag_used = len(rag_docs) > 0
 
         # 2. Appel LLM pour RCA (retourne aussi la source réelle)
-        llm_result, actual_model = self._call_llm_for_rca(candidate, rag_context, feedback)
+        if is_tool_only(candidate):   # mise en forme : pas de cause à chercher, pas d'appel IA
+            llm_result, actual_model = {}, "Déterministe [Ruff]"
+        else:
+            llm_result, actual_model = self._call_llm_for_rca(candidate, rag_context, feedback)
 
         # 3. Classification taxonomique (K1.3)
         taxonomy = TYPE_TO_TAXONOMY.get(candidate.defect_type, TaxonomyCategory.UNKNOWN)

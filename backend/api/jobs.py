@@ -147,8 +147,8 @@ class JobManager:
             return sorted(self._jobs.values(), key=lambda j: j.created_at, reverse=True)
 
     def cancel(self, job_id: str) -> Job | None:
-        """Annule une analyse. En attente : elle ne démarrera pas. En cours : l'étape courante se termine
-        puis un rapport PARTIEL est produit (un appel LLM ou Docker en vol n'est pas interrompu brutalement)."""
+        """Annule une analyse. En attente : elle ne démarrera pas. En cours : l'étape courante est
+        abandonnée et un rapport PARTIEL est produit (un appel LLM ou Docker en vol finit seul en arrière-plan)."""
         job = self.get(job_id)
         if job is None or job.done:
             return job
@@ -190,6 +190,8 @@ class JobManager:
             "related_tests": getattr(job.orchestrator, "testability", {}).get(c.id, -1),
         } for c in candidates]
         job.selection, job.selection_event = None, threading.Event()
+        if job.cancel_requested:   # annulée pendant la détection : ne pas attendre une sélection
+            return {}
         job.status = JobStatus.AWAITING_REVIEW
         job.add_event("REVIEW", f"{len(candidates)} défaut(s) détecté(s) : choisissez ceux à réparer", job.progress)
         answered = job.selection_event.wait(self.review_timeout or None)

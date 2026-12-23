@@ -6,8 +6,8 @@ US07 (A4.3) : le prompt est enrichi par les corrections déjà validées (RAG dy
 Responsable : Khalil Ben Abada
 """
 
-import ast
 import difflib
+import io
 import re
 import sys
 from pathlib import Path
@@ -54,6 +54,7 @@ class PatchGenerator:
     ):
         self.retriever = retriever or StaticRAGRetriever()
         self.router = router or LLMRouter(task="patch")
+        self._last_model: dict = {}   # dernier modèle essayé par défaut
         self.repo_root: str | None = None   # fixé par l'orchestrateur : sert à trouver appels et tests existants
         # RAG dynamique (US07) : désactivable pour l'étude d'ablation (F1.4)
         enabled = settings.DYNAMIC_RAG_ENABLED if use_dynamic_rag is None else use_dynamic_rag
@@ -86,6 +87,10 @@ class PatchGenerator:
         fixed_test (TDD d'abord) : None = le LLM écrit aussi le test ; "" = pas de test possible ;
         sinon = test DÉJÀ vérifié rouge sur le code d'origine, imposé tel quel au patch.
         """
+        # BOM : invisible, mais ast et compile le refusent. On travaille sans, le diff le garde.
+        bom = "\ufeff" if source_code.startswith("\ufeff") else ""
+        source_code = source_code.removeprefix("\ufeff")
+
         # 1. Contexte RAG ciblé
         rag_docs = self.retriever.retrieve(
             query=f"{candidate.defect_type.value} {analysis.root_cause} {analysis.suggested_fix}",
@@ -130,9 +135,15 @@ class PatchGenerator:
         )
         parsed = self._deterministic_fix(candidate, source_code)
         if parsed is not None:
-            actual_model = "Déterministe [import manquant]"
+            actual_model = parsed.get("engine", "Déterministe [import manquant]")
+        elif patch_guards.is_tool_only(candidate):
+            return None   # mise en forme que Ruff ne sait pas corriger : aucun appel IA
         else:
-            raw, actual_model = self.router.chat(prompt=prompt, temperature=0.1)
+            # 2e essai : un autre modèle d'abord, le même refait souvent la même erreur (mesuré : 0 réussite au 2e essai)
+            key = (candidate.file_path, candidate.line_start, candidate.id)
+            last = self._last_model.get(key) if feedback else None
+            raw, actual_model = self.router.chat(prompt=prompt, temperature=0.1, **({"avoid": last} if last else {}))
+            self._last_model[key] = actual_model
             if not raw:
                 print(f"⚠️ {candidate.id} : aucun LLM n'a répondu (fournisseurs indisponibles ou trop lents).")
                 return None
@@ -174,6 +185,7 @@ class PatchGenerator:
             changed = patch_guards.changed_signature(source_code, patched_code)
             if changed:
                 static_issues.append(changed)
+            static_issues += patch_guards.broken_by_patch(source_code, patched_code)
             if candidate.linter_rule:
                 unresolved_defect = patch_guards.unresolved_linter_defect(
                     source_code, patched_code, candidate.linter_rule, candidate.line_start)
@@ -188,8 +200,8 @@ class PatchGenerator:
 
         # 5. Générer le diff unifié lisible
         unified_diff = self._compute_unified_diff(
-            original=source_code,
-            patched=patched_code,
+            original=bom + source_code,
+            patched=bom + patched_code,
             file_path=candidate.file_path,
         )
 
@@ -236,7 +248,7 @@ class PatchGenerator:
         TDD d'abord : écrit SEULEMENT le test de reproduction (avant tout patch), pour qu'il soit
         vérifié ROUGE sur le code d'origine. Retourne (code, chemin) ou None (défaut non testable).
         """
-        source_code = source_code.replace("\r\n", "\n")
+        source_code = source_code.removeprefix("\ufeff").replace("\r\n", "\n")
         excerpt, win_start, win_end = self._extract_window(
             source_code, candidate.line_start, candidate.line_end, radius=20)
         feedback_section = (f"\nTENTATIVE PRÉCÉDENTE REFUSÉE — corrige ton test :\n{feedback}\n" if feedback else "")
@@ -259,10 +271,12 @@ EXTRAIT DU FICHIER (lignes {win_start} à {win_end}) :
 ```
 
 RÈGLES :
-- {self._repro_test_rule(candidate)}
+- {self._repro_test_rule(candidate, source_code)}
 - N'utilise JAMAIS pytest.skip, xfail ni importorskip : un test sauté ne prouve rien. N'invente aucun nom de méthode
   ni d'argument : si tu ne peux pas appeler le code réel avec les noms ci-dessus, renvoie "repro_test_code": "".
-- Ne simule JAMAIS le module testé ni tout un framework ; ne lis pas le texte du code source.
+- N'attends JAMAIS l'erreur du défaut (pas de pytest.raises(NameError) pour un nom absent) : ton test passerait sur le code
+  bogué. Appelle le code et vérifie le comportement CORRECT ; pytest.raises sert seulement à une erreur que le correctif ajoute.
+- Ne simule JAMAIS le module testé ; ne lis pas le texte du code source.
 - Si le défaut n'a aucun comportement observable (style, hygiène), renvoie "repro_test_code": "".
 
 Réponds UNIQUEMENT avec ce JSON valide :
@@ -375,6 +389,12 @@ Réponds UNIQUEMENT avec ce JSON valide :
         """Nom courant de la stdlib non importé (F821) : correctif connu, sans LLM (rapide, reproductible)."""
         if candidate.language.lower() != "python":
             return None
+        if patch_guards.is_tool_only(candidate):
+            style = patch_guards.ruff_style_fix(
+                source_code.replace("\r\n", "\n"), candidate.linter_rule or "", candidate.line_start)
+            return style and {"search_block": style[0], "replace_block": style[1], "strategy": "", "confidence": 0.95,
+                              "explanation": f"Mise en forme corrigée par Ruff ({candidate.linter_rule}), sans IA.",
+                              "engine": "Déterministe [Ruff]"}
         text = f"{candidate.linter_rule or ''} {candidate.description or ''}".lower()
         if not (re.match(r"\s*f82[123]", (candidate.linter_rule or "").lower())
                 or re.search(r"non défini|non importé|undefined|not defined|nameerror|sans avoir été importé", text)):
@@ -526,20 +546,21 @@ Réponds UNIQUEMENT avec ce JSON valide :
         return "\n".join(lines[start - 1 : end]), start, end
 
     def _compute_unified_diff(self, original: str, patched: str, file_path: str) -> str:
+        # StringIO coupe seulement sur \n, comme git ; splitlines coupe aussi sur un saut de page
         diff = difflib.unified_diff(
-            original.splitlines(keepends=True),
-            patched.splitlines(keepends=True),
+            list(io.StringIO(original)),
+            list(io.StringIO(patched)),
             fromfile=f"a/{file_path}",
             tofile=f"b/{file_path}",
         )
-        return "".join(diff)
+        return "".join(l if l.endswith("\n") else f"{l}\n\\ No newline at end of file\n" for l in diff)
 
     def _check_syntax(self, code: str, language: str) -> bool:
         if language.lower() == "python":
             try:
-                ast.parse(code)
+                compile(code, "patch", "exec", dont_inherit=True)   # ast.parse accepte `continue` ou `return` mal placés
                 return True
-            except SyntaxError:
+            except (SyntaxError, ValueError):
                 return False
         # Pour JS/Java/Go : non vide et accolades équilibrées en pré-vérification
         return bool(code.strip()) and code.count("{") == code.count("}")
@@ -554,10 +575,17 @@ Réponds UNIQUEMENT avec ce JSON valide :
             parts = parts[:-1]
         return ".".join(parts)
 
-    def _repro_test_rule(self, candidate: DefectCandidate) -> str:
+    def _repro_test_rule(self, candidate: DefectCandidate, source_code: str = "") -> str:
         """Consigne du test de reproduction : il doit ÉCHOUER avant le patch et PASSER après (US06)."""
         if candidate.language.lower() != "python":
             return ("test unitaire qui ÉCHOUE sur le code actuel et PASSE avec ton correctif.")
+        externals = patch_guards.script_modules(source_code, candidate.file_path) if source_code else None
+        if externals is not None:
+            folder = Path(self.repo_root or ".") / Path(candidate.file_path).parent
+            # un module voisin du dépôt n'est pas « externe » : le vrai doit être chargé
+            externals = [m for m in externals if not (folder / f"{m.split('.')[0]}.py").is_file()
+                         and not (folder / m.split(".")[0]).is_dir()]
+            return self._script_test_rule(candidate.file_path, patch_guards.stub_code(source_code, externals))
         module = self._python_module_path(candidate.file_path)
         return (
             "test pytest autonome qui ÉCHOUE sur le code actuel et PASSE avec ton correctif "
@@ -572,8 +600,36 @@ Réponds UNIQUEMENT avec ce JSON valide :
             "   - Si le défaut n'a aucun effet observable à l'exécution (pur style/qualité), renvoie \"\"."
         )
 
+    @staticmethod
+    def _script_test_rule(file_path: str, stubs: str) -> str:
+        """Script qu'un `import` ne peut pas charger : on exécute le VRAI fichier, seuls les modules externes sont simulés."""
+        path = file_path.replace("\\", "/")
+        folder = path.rpartition("/")[0] or "."
+        return f"""test pytest autonome qui ÉCHOUE sur le code actuel et PASSE avec le correctif (exécuté depuis la racine du dépôt).
+   - Ce fichier est un SCRIPT : `from ... import` est impossible. Commence ton test par CE CODE, recopié tel quel :
+import importlib.util, sys, types
+import pytest
+from unittest.mock import MagicMock
+{stubs}
+def charger(monkeypatch):
+    monkeypatch.syspath_prepend({folder!r})
+    spec = importlib.util.spec_from_file_location("cible", {path!r})
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+   - Puis écris `def test_...(monkeypatch):` : appelle simuler(monkeypatch), configure les retours que lit le script
+     (ex. sys.modules["requests"].get.return_value.status_code = 200, ....json.return_value = {{...}}), puis charger(monkeypatch).
+     Ces modules simulés remplacent le réseau, l'écran et les paquets absents de la sandbox.
+   - input() : monkeypatch.setattr("builtins.input", lambda *a: next(reponses)). Boucle infinie : fais lever une exception
+     par un appel simulé. time.sleep : à neutraliser.
+   - `if __name__ == "__main__"` ne s'exécute pas : appelle les fonctions du module chargé.
+   - Termine par un assert précis sur l'EFFET du vrai code. Exemples : l'appel réseau simulé a reçu un `timeout` non nul ;
+     la clé d'API envoyée est celle de la variable d'environnement posée par monkeypatch.setenv ; une URL file:// est refusée
+     (pytest.raises) ; la valeur reste inchangée si l'utilisateur annule. N'exige pas un détail que le correctif attendu ne garantit pas.
+   - Si le comportement signalé est en fait correct, ou si rien n'est observable, renvoie \"\"."""
+
     def _default_repro_test_path(self, file_path: str, language: str) -> str:
-        stem = Path(file_path).stem
+        stem = re.sub(r"\W", "_", Path(file_path).stem)
         ext_map = {
             "python":     f"tests/test_repro_{stem}.py",
             "javascript": f"tests/repro_{stem}.test.js",

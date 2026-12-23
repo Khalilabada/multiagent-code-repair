@@ -31,7 +31,7 @@ def _key(prompt: str) -> str:
 
 
 def _preferred(source: str) -> bool:
-    wanted = [w.strip().lower() for w in settings.DETECT_PREFERRED_MODELS.split(",") if w.strip()]
+    wanted = [w.strip().lower() for w in f"{settings.DETECT_PREFERRED_MODELS},{settings.DETECT_STRONG_MODELS}".split(",") if w.strip()]
     return any(w in (source or "").lower() for w in wanted)
 
 

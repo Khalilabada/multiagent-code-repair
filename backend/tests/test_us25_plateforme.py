@@ -45,3 +45,19 @@ def test_mesures_fichier_casse_ignore(tmp_path):
     (tmp_path / "benchmark_1.json").write_text("{", encoding="utf-8")
     runs = insights.benchmark_runs(tmp_path)
     assert [r["id"] for r in runs] == ["benchmark_2"] and runs[0]["real"] is True
+
+
+def test_ouvertures_simultanees_de_la_base_rag(tmp_path):
+    """Cas réel : deux requêtes juste après le démarrage -> « Could not connect to tenant », erreur 500."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from rag.client import open_client
+
+    barrier = Barrier(3)
+
+    def go(_):
+        barrier.wait()
+        return open_client(tmp_path / "chroma").heartbeat()
+
+    with ThreadPoolExecutor(3) as pool:
+        assert all(pool.map(go, range(3)))

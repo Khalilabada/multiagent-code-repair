@@ -23,6 +23,7 @@ une copie isolée créée par IsolatedPatcher (CdC §1, §8, §12).
 Responsable : Khalil Ben Abada
 """
 
+import ast
 import os
 import hashlib
 import re
@@ -42,7 +43,6 @@ from validation.sandbox_runner import (
     SandboxRunner,
     SandboxUnavailableError,
     make_temp_dir,
-    remove_dir,
 )
 
 SUPPORTED_EXTENSIONS = {".py"}   # V1 du CdC : Python uniquement
@@ -90,6 +90,7 @@ class ValidationAgent:
     ):
         self.runner = runner or SandboxRunner()
         self.workspace_dir = workspace_dir
+        self._verified_red: set[tuple[str, str]] = set()   # (dépôt, test) déjà vus ROUGES sur le code d'origine
         self.patcher = patcher or IsolatedPatcher(base_workspace_dir=workspace_dir)
 
     # ------------------------------------------------------------------
@@ -115,7 +116,7 @@ class ValidationAgent:
         # Cache : mêmes fichiers de dépendances + même image = mêmes paquets. On évite ainsi de
         # réinstaller (plusieurs minutes) à chaque analyse d'un dépôt déjà vu.
         cache_dir = self._deps_cache_dir(iso)
-        cached = cache_dir is not None and (cache_dir / ".ok").is_file()
+        cached = cache_dir is not None and (cache_dir / ".ok").is_file() and self.runner.deps_ready(str(cache_dir))
         deps_dir = str(cache_dir) if cache_dir is not None else make_temp_dir("deps_", self.workspace_dir)
         try:
             if cached:
@@ -135,6 +136,10 @@ class ValidationAgent:
                 if install.success and cache_dir is not None:
                     (cache_dir / ".ok").write_text("ok", encoding="utf-8")
             run = self.runner.run_pytest(iso, deps_dir=deps_dir, timeout=settings.BASELINE_TIMEOUT)
+            if not cached and not install.success and cache_dir is not None and run.passed > 0 and not run.timed_out:
+                # Un paquet non compilable (ex. typed-ast sans gcc) mais les tests tournent : l'installation est
+                # utilisable. Sans ce repère, chaque analyse refaisait plusieurs minutes d'installation inutile.
+                (cache_dir / ".ok").write_text(f"partiel : {install.message}", encoding="utf-8")
             return TestBaseline(
                 test_run=run,
                 deps_dir=deps_dir,
@@ -154,7 +159,7 @@ class ValidationAgent:
             ok = d / ".ok"
             # dossier modifié récemment = installation peut-être en cours (sans .ok) : on n'y touche pas
             if d.is_dir() and d.stat().st_mtime < limit and (not ok.is_file() or ok.stat().st_mtime < limit):
-                remove_dir(str(d))
+                self.runner.remove_deps(str(d))
 
     @staticmethod
     def _repo_has_tests(path: str) -> bool:
@@ -166,7 +171,7 @@ class ValidationAgent:
         return False
 
     def check_repro_red(self, repo_path: str, test_code: str, test_file: str,
-                        baseline: TestBaseline) -> tuple[str, str]:
+                        baseline: TestBaseline, defect=None) -> tuple[str, str]:
         """
         TDD d'abord : exécute le test de reproduction sur le code d'ORIGINE (aucun patch).
         Retourne (statut, détail) avec statut :
@@ -190,17 +195,43 @@ class ValidationAgent:
             if getattr(run, "skipped", 0) > 0 and run.failed == 0 and run.passed == 0 and run.errors == 0:
                 return "INVALID", ("Le test de reproduction a été SAUTÉ (pytest.skip) : il n'exécute rien et ne prouve rien. "
                                    "Écris un test qui appelle réellement le code, sans pytest.skip.")
-            invalid = run.failed == 0 and run.passed == 0 and (run.errors > 0 or run.exit_code in (2, 4, 5))
-            if invalid or run.timed_out:
+            # Aucun test en échec (pytest a planté, rien collecté) : ce n'est pas un test ROUGE
+            if run.failed == 0 or run.timed_out:
                 return "INVALID", (run.output or "")[-1200:]
             # Un test qui plante sur un nom indéfini ou un import cassé est mal écrit : il n'est « rouge » que par accident
             broken = re.search(r"^E\s+(NameError|ModuleNotFoundError|ImportError|SyntaxError|IndentationError)\b",
                                run.output or "", re.MULTILINE)
-            if broken and not re.search(r"^E\s+(AssertionError|assert )", run.output or "", re.MULTILINE):
+            on_defect = defect is not None and self._fails_on_defect(run.output or "", repo_path, defect)
+            # NameError dans la fonction signalée : c'est le défaut lui-même (nom non défini, F821), pas un test mal écrit
+            if broken and not (on_defect and broken.group(1) == "NameError") and not re.search(r"^E\s+(AssertionError|assert )", run.output or "", re.MULTILINE):
                 return "INVALID", f"Le test échoue pour une mauvaise raison ({broken.group(1)}), pas à cause du défaut.\n" + (run.output or "")[-800:]
+            if defect is not None and not on_defect:
+                return "INVALID", ("Le test plante AVANT d'atteindre le défaut (préparation incorrecte des objets) : un patch "
+                                   f"correct ne pourrait jamais le faire passer. Il doit échouer dans la fonction de la ligne "
+                                   f"{defect.line_start}, ou sur un assert. Imite la préparation des tests existants du dépôt.\n"
+                                   + (run.output or "")[-800:])
+            self._verified_red.add((str(repo_path), test_code))
             return "RED", (run.output or "")[-600:]
         finally:
             self.patcher.cleanup(iso)
+
+    @staticmethod
+    def _fails_on_defect(output: str, repo_path: str, defect) -> bool:
+        """Vrai si l'échec est un assert, ou si la trace passe par la fonction qui contient le défaut."""
+        if re.search(r"^E\s+(AssertionError|assert |Failed: )", output, re.MULTILINE):
+            return True
+        path = defect.file_path.replace("\\", "/")
+        first, last = defect.line_start, max(defect.line_start, defect.line_end)
+        try:
+            tree = ast.parse((Path(repo_path) / path).read_text(encoding="utf-8-sig", errors="ignore"))
+            spans = [(n.lineno, n.end_lineno) for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                     and n.lineno <= first <= n.end_lineno]
+            if spans:
+                first, last = min(spans, key=lambda s: s[1] - s[0])
+        except (OSError, SyntaxError, ValueError):
+            pass
+        frames = re.findall(r"^(\S.*?\.py):(\d+): ", output, re.MULTILINE)
+        return any(name.replace("\\", "/").endswith(path) and first <= int(line) <= last for name, line in frames)
 
     @staticmethod
     def _related_tests(workspace: str, file_path: str, limit: int = 10) -> list[str]:
@@ -253,7 +284,7 @@ class ValidationAgent:
     def release(self, baseline: TestBaseline | None) -> None:
         """Supprime le dossier de dépendances partagé d'une baseline."""
         if baseline and not baseline.deps_shared:
-            remove_dir(baseline.deps_dir)
+            self.runner.remove_deps(baseline.deps_dir)
 
     # ------------------------------------------------------------------
     # Validation d'un patch
@@ -323,7 +354,7 @@ class ValidationAgent:
                 repro_target = self._write_repro_test(iso, patch)
                 if repro_target is None:
                     has_repro = False
-                else:
+                elif (str(repo_path), patch.repro_test_code) not in self._verified_red:   # déjà vu ROUGE : inutile de le relancer
                     run_before = self.runner.run_pytest(iso, baseline.deps_dir, [repro_target], timeout=budget)
                     repro_before = run_before.all_passed
 
@@ -456,8 +487,11 @@ class ValidationAgent:
                               "(suite trop longue, aucun test lié au module) : revue humaine." + flaky_note,
                               repro_before=False, repro_after=True, after=after, flaky=flaky)
 
+            if not baseline.has_tests:
+                scope = "none"   # preuve L2, pas L3 : il n'y avait rien pour chercher une régression
             return result(ValidationVerdict.ACCEPTED,
-                          "Test de reproduction ROUGE -> VERT et aucune régression." + flaky_note,
+                          ("Test de reproduction ROUGE -> VERT et aucune régression." if baseline.has_tests else
+                           "Test de reproduction ROUGE -> VERT. Le dépôt n'a aucun test : régressions non vérifiables.") + flaky_note,
                           repro_before=False, repro_after=True, after=after, flaky=flaky)
         finally:
             self.patcher.cleanup(iso)

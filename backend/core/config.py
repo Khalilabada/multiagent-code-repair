@@ -48,6 +48,9 @@ class Settings(BaseSettings):
     CLOUD5_API_KEY : str = ""
     CLOUD5_BASE_URL: str = ""
     CLOUD5_MODEL   : str = ""
+    CLOUD6_API_KEY : str = ""
+    CLOUD6_BASE_URL: str = ""
+    CLOUD6_MODEL   : str = ""
     CLOUD_COOLDOWN : int = 60   # secondes pendant lesquelles un fournisseur épuisé est évité
 
     # IA frugale : Model Router (US10)
@@ -80,7 +83,7 @@ class Settings(BaseSettings):
     RAG_IN_DETECTION     : bool = False  # le RAG statique n'alimente pas la détection (aucun gain mesuré, fausses alertes)
     RAG_ENABLED          : bool = True  # False = aucun contexte RAG statique (mesure « sans RAG »)
     TDD_FIRST            : bool = True  # génère et vérifie ROUGE le test AVANT le patch
-    TDD_MAX_TEST_TRIES   : int = 2      # essais de génération du test rouge par défaut
+    TDD_MAX_TEST_TRIES   : int = 3      # essais de génération du test rouge par défaut
     EXCLUDE_EXAMPLES     : bool = True   # ignore examples/, docs/, demo/... : du code d'illustration, rarement testé
     SCOPED_TIMEOUT       : int = 240   # timeout de la suite ciblée (s)
     MAX_REPAIR_ITERATIONS: int = 3     # boucle Analysis/Repair/Validation par défaut (Anti-Piège 4)
@@ -110,11 +113,18 @@ class Settings(BaseSettings):
     DETECT_CACHE_DAYS: int = 14        # durée de vie d'une réponse en cache
     REPAIR_INTENT_CONTEXT: bool = True  # le réparateur voit docstring, fonction entière, appels et tests existants
     DETECT_MAX_WAIT: float = 30       # s : un modèle préféré limité par minute est attendu (au-delà : quota du jour, on passe)
+    DETECT_BUDGET: int = 300           # s : durée max de la détection IA (0 = illimitée) ; au-delà, le rapport dit ce qui n'a pas été lu
+    REPAIR_DEFECT_BUDGET: int = 300    # s : pas de nouvel essai pour un défaut au-delà (0 = illimité). Mesuré : jusqu'à 10 min pour un faux défaut
     DETECT_WAIT_ROUNDS: int = 3        # nombre d'attentes successives par appel de détection
     DETECT_PREFERRED_MODELS: str = "gpt-oss-120b,gemini-3.5-flash-lite"
+    # Relecture des morceaux les plus risqués par des modèles plus forts mais lents (25 à 60 s) et limités à 5 appels/min,
+    # avec les clés Gemini déjà configurées. Mesuré sur 4 vrais bugs : gemini-4-helium 4/4 (8 réponses sur 8),
+    # gemini-3.5-flash 3/4, contre 2/4 pour les modèles rapides. Vide = désactivé.
+    DETECT_STRONG_MODELS: str = "gemini-4-helium,gemini-3.5-flash"
     TRIAGE_ENABLED          : bool = True   # vérification « vrai bug ? » par le LLM avant de choisir les défauts à réparer
     MYPY_ENABLED            : bool = True   # passe de typage mypy en plus de Ruff (bugs None, noms inconnus)
     MYPY_TIMEOUT            : int  = 120
+    SLOW_MODELS             : str  = "gemini-3-flash-preview,nemotron"   # essayés en dernier (mesuré : 72 % d'échecs ; 49 s par appel)
     ROUTER_ADAPTIVE         : bool = True   # essaie d'abord le fournisseur LLM le plus rapide et le plus fiable (mesuré)
     SEMGREP_ENABLED         : bool = True   # règles Semgrep locales (analyzer/semgrep_rules.yml)
     SEMGREP_TIMEOUT         : int  = 120

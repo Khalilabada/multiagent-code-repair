@@ -1,4 +1,5 @@
 import ast
+import importlib
 import os
 import re
 import sys
@@ -14,6 +15,32 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from core.schemas import DefectCandidate, DefectType, DetectionSource
+
+
+@lru_cache(maxsize=64)
+def _stdlib_exports(module: str) -> "frozenset[str] | None":
+    """Noms donnés par `from module import *`. Bibliothèque standard seulement : le code du dépôt n'est jamais exécuté."""
+    root = module.split(".")[0]
+    if root not in sys.stdlib_module_names or root in {"antigravity", "this", "idlelib", "test", "__main__"}:
+        return None
+    try:
+        mod = importlib.import_module(module)
+    except Exception:   # module d'un autre système, tkinter absent...
+        return None
+    return frozenset(getattr(mod, "__all__", None) or [n for n in dir(mod) if not n.startswith("_")])
+
+
+def star_import_exports(path: Path, name: str) -> "bool | None":
+    """Le nom vient-il d'un `import *` du fichier ? True / False, ou None si un module n'est pas vérifiable."""
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8-sig", errors="ignore"))
+    except (OSError, SyntaxError, ValueError):
+        return None
+    exports = [_stdlib_exports(n.module) if n.level == 0 and n.module else None for n in ast.walk(tree)
+               if isinstance(n, ast.ImportFrom) and any(a.name == "*" for a in n.names)]
+    if any(e and name in e for e in exports):
+        return True
+    return None if not exports or None in exports else False
 
 
 class StaticAnalyzer:
@@ -117,6 +144,15 @@ class StaticAnalyzer:
                 except Exception:
                     file_rel = file_abs.name
 
+                message = issue.get("message", "")
+                if rule_code == "F405":
+                    name = re.match(r"`(\w+)`", message)
+                    exported = star_import_exports(file_abs, name.group(1)) if name else None
+                    if exported:
+                        continue   # `Button` vient bien de tkinter : aucun défaut
+                    if exported is False:
+                        rule_code, message = "F821", f"Undefined name `{name.group(1)}` (absent des modules importés par *)"
+
                 loc = issue.get("location", {})
                 end_loc = issue.get("end_location", {})
                 line_start = loc.get("row", 1)
@@ -136,8 +172,8 @@ class StaticAnalyzer:
                         code_snippet=snippet,
                         defect_type=defect_type,
                         linter_rule=rule_code,
-                        description=issue.get("message", "Anomalie détectée par linter"),
-                        evidence=f"Ruff [{rule_code}] ligne {line_start}: {issue.get('message')}",
+                        description=message or "Anomalie détectée par linter",
+                        evidence=f"Ruff [{rule_code}] ligne {line_start}: {message}",
                         confidence=confidence,
                         detection_source=DetectionSource.LINTER,
                     )
@@ -418,7 +454,7 @@ class StaticAnalyzer:
         if not file_path.exists() or not file_path.is_file():
             return "N/A"
         try:
-            lines = file_path.read_text(encoding="utf-8", errors="ignore").splitlines()
+            lines = file_path.read_text(encoding="utf-8-sig", errors="ignore").splitlines()
             s_idx = max(0, start - 1)
             e_idx = min(len(lines), end)
             selected = lines[s_idx:e_idx]
