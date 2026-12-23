@@ -25,6 +25,7 @@ Les décisions sont des fonctions pures : testables sans LLM, sans Docker.
 Responsable : Khalil Ben Abada
 """
 
+import re
 import sys
 from pathlib import Path
 
@@ -161,6 +162,38 @@ def classify_validation(
         )
 
     return False, validation.reason
+
+
+def error_kind(output: str) -> str:
+    """Type de la dernière erreur d'une trace pytest (« schedule/__init__.py:324: TypeError » -> « TypeError »)."""
+    kinds = re.findall(r"^\S+\.py:\d+: (\w+)", output or "", re.MULTILINE)
+    return kinds[-1] if kinds else ""
+
+
+def test_at_fault(red_output: str, validation: ValidationResult) -> bool:
+    """
+    Vrai si le patch a fait disparaître l'erreur d'origine et que le test plante ensuite sur une AUTRE erreur
+    (cas réel : objet mal initialisé dans le test). Un assert en échec met en cause le patch, jamais le test.
+    """
+    before, after = error_kind(red_output), error_kind(validation.error_output or "")
+    return (validation.verdict == ValidationVerdict.REJECTED and bool(before) and bool(after)
+            and before != after and "AssertionError" not in (before, after))
+
+
+def feedback_test_rewritten(patch: RepairPatch) -> str:
+    return ("Le test de reproduction était défectueux et a été réécrit. Le patch précédent était peut-être correct : "
+            "repropose-le s'il satisfait le nouveau test.\n"
+            f"--- search_block ---\n{patch.search_block}\n--- replace_block ---\n{patch.replace_block}\n")
+
+
+def intended_behaviour(validations: list[ValidationResult | None]) -> str:
+    """Au moins 2 patchs qui cassent exactement les mêmes tests : le dépôt vérifie le comportement signalé."""
+    broken = {tuple(sorted(v.regressed_tests)) if v is not None and v.verdict == ValidationVerdict.REGRESSION else ()
+              for v in validations}
+    if len(validations) < 2 or len(broken) != 1 or broken == {()}:
+        return ""
+    return (f"Peut-être un faux défaut : {len(validations)} essais de correction cassent les mêmes "
+            f"{len(next(iter(broken)))} test(s) du dépôt, qui vérifient ce comportement. Aucun patch retenu, à vérifier.")
 
 
 def best_unproven(candidates: list[tuple[RepairPatch, ValidationResult | None]]):

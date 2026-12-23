@@ -33,8 +33,21 @@ class LLMDetector:
     ):
         self.retriever = retriever or StaticRAGRetriever()
         self.router = router or LLMRouter(task="detection")
+        # Un même prompt a deux réponses en cache : celle des modèles rapides et celle des modèles forts
+        self.cache_tag = "\nstrong" if getattr(self.router, "task", "") == "strong_detection" else ""
         self.use_cloud = self.router.use_cloud
         self.model = self.router.cloud_model if self.use_cloud else self.router.ollama_model
+        # Qui a répondu à chaque morceau (modèle, cache, personne) : rapporté tel quel, sans embellir
+        import threading
+        from collections import Counter
+        self.sources: Counter = Counter()
+        self._sources_lock = threading.Lock()
+
+    def _note_source(self, source: str, answered: bool) -> None:
+        label = "cache" if source == "cache" else (source.replace(" [Cloud]", "").replace(" [Ollama]", " (local)")
+                                                     if answered else "aucune réponse")
+        with self._sources_lock:
+            self.sources[label] += 1
 
     def detect_in_code(
         self,
@@ -67,11 +80,12 @@ class LLMDetector:
         )
 
         # 3. Appel du modèle LLM via le routeur unifié, sauf si ce prompt exact a déjà reçu une réponse fiable
-        cached = detection_cache.get(prompt)
+        cached = detection_cache.get(prompt + self.cache_tag)
         if cached is not None:
             raw_response, source = cached, "cache"
         else:
             raw_response, source = self._call_llm_with_source(prompt)
+        self._note_source(source, bool(raw_response))
         if not raw_response:
             return []
 
@@ -84,7 +98,7 @@ class LLMDetector:
             code=code,
         )
         if cached is None:
-            detection_cache.put(prompt, raw_response, source, empty=not found)
+            detection_cache.put(prompt + self.cache_tag, raw_response, source, empty=not found)
         return found
 
     def _build_detection_prompt(
@@ -112,6 +126,12 @@ class LLMDetector:
                 "CONTEXTE DU FICHIER : le code ci-dessous n'est qu'UN MORCEAU du fichier. Ces noms sont déjà importés "
                 "ou définis AILLEURS dans le fichier ; ne les signale JAMAIS comme « non définis » ou « non importés » :\n"
                 f"{file_context}\n")
+        # Bloc RAG envoyé seulement s'il contient quelque chose (RAG désactivé en détection par défaut : ~60 jetons par appel)
+        rag_block = ""
+        if rag_context.strip():
+            rag_block = ("CONNAISSANCES DE RÉFÉRENCE (RAG) — documentation générale, PAS une preuve : ne signale JAMAIS un défaut "
+                         "parce qu'une fiche y ressemble ; il doit être visible dans le code ci-dessous :\n"
+                         f"{rag_context}\n\n")
         numbered = "\n".join(f"{i:>4} | {line}" for i, line in enumerate(code.splitlines(), start=1))
 
         return f"""Tu es un expert mondial en ingénierie logicielle et détection de défauts (APR).
@@ -120,11 +140,7 @@ Analyse le code suivant pour identifier les anomalies logiques, de sécurité ou
 FICHIER : {file_path}
 LANGAGE : {language}
 
-CONNAISSANCES DE RÉFÉRENCE (RAG) — documentation générale, PAS une preuve : ne signale JAMAIS un défaut parce qu'une fiche y
-ressemble ; il doit être visible dans le code ci-dessous :
-{rag_context}
-
-{signals_summary}
+{rag_block}{signals_summary}
 
 {context_block}CODE SOURCE (chaque ligne est préfixée de son numéro et de " | ", qui ne font PAS partie du code) :
 ```
@@ -183,17 +199,22 @@ Si aucun défaut avéré n'est présent, réponds : [].
     ) -> list[DefectCandidate]:
         candidates: list[DefectCandidate] = []
         code_lines = code.splitlines()
+        # Premier tableau JSON qui commence par un objet ou qui est vide : ignore « voir [1] » dans le texte autour
+        match = re.search(r"\[\s*[{\]]", raw_response or "")
+        if not match:
+            return []
         try:
-            match = re.search(r"\[.*\]", raw_response, re.DOTALL)
-            if not match:
-                return []
+            items, _ = json.JSONDecoder(strict=False).raw_decode(raw_response[match.start():])
+        except ValueError:
+            return []
+        if not isinstance(items, list):
+            return []
+        valid_types = {e.value for e in DefectType}
 
-            items = json.loads(match.group(0))
-            valid_types = {e.value for e in DefectType}
-
-            for idx, item in enumerate(items, start=1):
-                if not isinstance(item, dict):
-                    continue
+        for idx, item in enumerate(items, start=1):
+            if not isinstance(item, dict):
+                continue
+            try:   # un élément mal formé est ignoré, les autres défauts du morceau restent
                 snippet = str(item.get("code_snippet") or "N/A")
                 line_start = max(1, int(item.get("line_start", 1)))
                 line_end = max(line_start, int(item.get("line_end", line_start)))
@@ -221,8 +242,8 @@ Si aucun défaut avéré n'est présent, réponds : [].
                         rag_context=rag_context[:300],
                     )
                 )
-        except Exception:
-            pass
+            except (TypeError, ValueError):   # ValidationError de pydantic hérite de ValueError
+                continue
 
         return candidates
 

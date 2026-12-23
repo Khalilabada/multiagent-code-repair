@@ -39,3 +39,6 @@ backend/benchmark/results/*.log
 
 # Résultats des analyses (persistance API)
 backend/jobs_data/
+
+# Sauvegarde locale de la mémoire dynamique (entrées retirées)
+backend/memory_backup_*.json

@@ -56,8 +56,8 @@ class GitHubPR:
         if not token:
             raise GitHubError("GITHUB_TOKEN non configuré.")
         if session is None:
-            import requests
-            session = requests.Session()
+            import httpx   # dépendance déclarée (requirements.txt) ; même API .request que requests
+            session = httpx.Client()
         self.s = session
         self.headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
                         "X-GitHub-Api-Version": "2022-11-28"}
@@ -70,28 +70,48 @@ class GitHubPR:
             except Exception:  # noqa: BLE001
                 msg = ""
             raise GitHubError(f"GitHub {method} {path.split('?')[0]} -> {r.status_code} {msg}".strip())
+        if r.status_code == 204:   # suppression : aucune réponse
+            return {}
         return r.json()
 
     def create_pull_request(self, repo_url: str, patches: list, title: str, body: str,
-                            base: str | None = None, branch: str | None = None) -> dict:
+                            base: str | None = None, branch: str | None = None,
+                            commit_sha: str | None = None) -> dict:
         owner, repo = parse_repo(repo_url)
         root = f"/repos/{owner}/{repo}"
         base = base or self._call("GET", root)["default_branch"]
-        sha = self._call("GET", f"{root}/git/ref/heads/{base}")["object"]["sha"]
+        # Branche créée depuis le commit ANALYSÉ : les patchs s'appliquent au code qui a été testé
+        # (si le dépôt a avancé depuis, GitHub signale le conflit au lieu d'un patch posé sur du code non testé)
+        sha = commit_sha or self._call("GET", f"{root}/git/ref/heads/{base}")["object"]["sha"]
         branch = branch or f"multiagent-fix-{int(time.time())}"
         self._call("POST", f"{root}/git/refs", json={"ref": f"refs/heads/{branch}", "sha": sha})
-
-        by_file: dict[str, list] = {}
-        for p in patches:
-            by_file.setdefault(p.file_path.replace("\\", "/"), []).append(p)
-        for path, file_patches in by_file.items():
-            meta = self._call("GET", f"{root}/contents/{path}?ref={branch}")
-            text = base64.b64decode(meta["content"]).decode("utf-8")
-            for p in file_patches:
-                text = apply_patch_to_text(text, p)
-            ids = ", ".join(p.defect_id for p in file_patches)
-            self._call("PUT", f"{root}/contents/{path}", json={
-                "message": f"fix({path}): {ids}", "branch": branch, "sha": meta["sha"],
-                "content": base64.b64encode(text.encode("utf-8")).decode("ascii")})
-        pr = self._call("POST", f"{root}/pulls", json={"title": title, "head": branch, "base": base, "body": body})
+        try:
+            by_file: dict[str, list] = {}
+            for p in patches:
+                by_file.setdefault(p.file_path.replace("\\", "/"), []).append(p)
+            for path, file_patches in by_file.items():
+                meta = self._call("GET", f"{root}/contents/{path}?ref={branch}")
+                text = base64.b64decode(meta["content"]).decode("utf-8")
+                for p in file_patches:
+                    text = apply_patch_to_text(text, p)
+                ids = ", ".join(p.defect_id for p in file_patches)
+                self._call("PUT", f"{root}/contents/{path}", json={
+                    "message": f"fix({path}): {ids}", "branch": branch, "sha": meta["sha"],
+                    "content": base64.b64encode(text.encode("utf-8")).decode("ascii")})
+            # Les tests de reproduction voyagent avec la PR : la CI du dépôt vérifie les corrections ENSEMBLE
+            # (chacune n'a été validée que seule). Un fichier par défaut : deux défauts d'un même module ne s'écrasent pas.
+            for p in patches:
+                if p.repro_test_code.strip() and p.repro_test_file:
+                    test_path = (p.repro_test_file.replace("\\", "/").removesuffix(".py")
+                                 + f"_{p.defect_id.lower().replace('-', '_')}.py")
+                    self._call("PUT", f"{root}/contents/{test_path}", json={
+                        "message": f"test({p.defect_id}): test de reproduction", "branch": branch,
+                        "content": base64.b64encode(p.repro_test_code.encode("utf-8")).decode("ascii")})
+            pr = self._call("POST", f"{root}/pulls", json={"title": title, "head": branch, "base": base, "body": body})
+        except GitHubError:
+            try:   # aucune branche à moitié écrite laissée sur le dépôt de l'utilisateur
+                self._call("DELETE", f"{root}/git/refs/heads/{branch}")
+            except GitHubError:
+                pass
+            raise
         return {"url": pr["html_url"], "number": pr["number"], "branch": branch, "base": base}

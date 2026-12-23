@@ -12,6 +12,7 @@ import json
 import threading
 import time
 import uuid
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from enum import Enum
@@ -85,6 +86,7 @@ class Job:
             "awaiting_review": self.status == JobStatus.AWAITING_REVIEW,
             "pipeline_status": r.status.value if r else None,
             "defects_detected": r.defects_detected if r else None,
+            "outcomes": dict(Counter(o.status.value for o in r.outcomes)) if r else None,
         }
 
 
@@ -145,8 +147,8 @@ class JobManager:
             return sorted(self._jobs.values(), key=lambda j: j.created_at, reverse=True)
 
     def cancel(self, job_id: str) -> Job | None:
-        """Annule une analyse. En attente : elle ne démarrera pas. En cours : l'étape courante se termine
-        puis un rapport PARTIEL est produit (un appel LLM ou Docker en vol n'est pas interrompu brutalement)."""
+        """Annule une analyse. En attente : elle ne démarrera pas. En cours : l'étape courante est
+        abandonnée et un rapport PARTIEL est produit (un appel LLM ou Docker en vol finit seul en arrière-plan)."""
         job = self.get(job_id)
         if job is None or job.done:
             return job
@@ -188,6 +190,8 @@ class JobManager:
             "related_tests": getattr(job.orchestrator, "testability", {}).get(c.id, -1),
         } for c in candidates]
         job.selection, job.selection_event = None, threading.Event()
+        if job.cancel_requested:   # annulée pendant la détection : ne pas attendre une sélection
+            return {}
         job.status = JobStatus.AWAITING_REVIEW
         job.add_event("REVIEW", f"{len(candidates)} défaut(s) détecté(s) : choisissez ceux à réparer", job.progress)
         answered = job.selection_event.wait(self.review_timeout or None)
@@ -202,7 +206,7 @@ class JobManager:
 
     # ---- persistance : résultats et décisions survivent à un redémarrage ------------
     def save(self, job: Job) -> None:
-        if self.store_dir is None or not job.done:
+        if self.store_dir is None:
             return
         try:
             self.store_dir.mkdir(parents=True, exist_ok=True)
@@ -224,8 +228,12 @@ class JobManager:
         for f in sorted(self.store_dir.glob("*.json")):
             try:
                 d = json.loads(f.read_text(encoding="utf-8"))
+                status = JobStatus(d["status"])
+                if status not in (JobStatus.COMPLETED, JobStatus.FAILED, JobStatus.CANCELLED):
+                    # Sauvegardée en cours (démarrage) puis serveur arrêté : elle ne reprendra pas, on le dit
+                    status, d["error"] = JobStatus.FAILED, "Interrompue par un redémarrage du serveur"
                 job = Job(id=d["id"], repo_url=d["repo_url"], options=d.get("options", {}),
-                          status=JobStatus(d["status"]), stage=d.get("stage", "DONE"),
+                          status=status, stage=d.get("stage", "DONE"),
                           progress=d.get("progress", 100), message=d.get("message", ""),
                           error=d.get("error"), decisions=d.get("decisions", {}),
                           created_at=d.get("created_at", 0.0), started_at=d.get("started_at"),
@@ -260,6 +268,7 @@ class JobManager:
         job.status = JobStatus.RUNNING
         job.started_at = time.time()
         job.add_event("STARTING", "Analyse démarrée", 0)
+        self.save(job)   # visible dans l'historique même si le serveur s'arrête (uvicorn --reload)
         try:
             options = dict(job.options)
             if options.pop("review", False):   # human-in-the-loop : pause après la détection

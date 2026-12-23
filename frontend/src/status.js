@@ -1,3 +1,17 @@
+/** Ordre et couleurs des barres de bilan (mêmes couleurs que la scène 3D). */
+export const OUTCOME_BAR = [
+  ['FIXED', 'bg-proven'],
+  ['AUDIT_ONLY', 'bg-pending'],
+  ['FAILED', 'bg-found'],
+  ['SKIPPED', 'bg-slate-300'],
+]
+
+/** proprietaire/depot, ou le nom du dossier pour un dépôt local. */
+export const repoName = (url) => {
+  const parts = (url || '').replace(/\.git$/, '').split(/[\\/]/).filter(Boolean)
+  return /^https?:/.test(url || '') ? parts.slice(2).join('/') : parts.at(-1) || ''
+}
+
 export const STATUS = {
   FIXED: { label: 'Corrigé et prouvé', cls: 'bg-emerald-50 text-emerald-800 ring-1 ring-inset ring-emerald-200' },
   AUDIT_ONLY: { label: 'À revoir (non prouvé)', cls: 'bg-amber-50 text-amber-800 ring-1 ring-inset ring-amber-200' },
@@ -16,7 +30,7 @@ export const EVIDENCE = {
 /** Les agents du cahier des charges (section 6), dans l'ordre du pipeline. */
 export const AGENTS = [
   { key: 'INGESTION', icon: 'repo', name: 'Repository Analyzer', role: 'Clone le dépôt et construit son profil' },
-  { key: 'DETECTION', icon: 'search', name: 'Detection Agent', role: 'Ruff + IA + RAG : candidats de défauts' },
+  { key: 'DETECTION', icon: 'search', name: 'Detection Agent', role: 'Ruff, mypy, Semgrep et IA : candidats de défauts' },
   { key: 'ANALYSIS', icon: 'layers', name: 'Analysis Agent', role: 'Cause racine, gravité, priorité' },
   { key: 'REPAIR', icon: 'wrench', name: 'Repair Agent', role: 'Test rouge d’abord, puis correctif' },
   { key: 'VALIDATION', icon: 'flask', name: 'Validation Agent', role: 'Docker + pytest, détection de régressions' },

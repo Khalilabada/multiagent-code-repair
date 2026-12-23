@@ -93,19 +93,16 @@ def test_dependances_pyproject_lues(tmp_path):
 
 
 def test_clonage_sans_invite_d_identifiants_et_message_clair(tmp_path, monkeypatch):
-    import subprocess
-    from types import SimpleNamespace
     import pytest
     from analyzer import repo_loader
 
     seen = {}
 
-    def fake_run(cmd, **kw):
-        seen["cmd"], seen["env"] = cmd, kw.get("env") or {}
-        return SimpleNamespace(returncode=128, stdout="",
-                               stderr="remote: Repository not found.\nfatal: repository 'x' not found")
+    def fake_git(self, cmd, env, deadline):
+        seen["cmd"], seen["env"] = cmd, env
+        return 128, "remote: Repository not found.\nfatal: repository 'x' not found"
 
-    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(repo_loader.RepoLoader, "_run_git", fake_git)
     loader = repo_loader.RepoLoader(base_workspace_dir=str(tmp_path))
     with pytest.raises(repo_loader.RepoLoaderError) as err:
         loader.clone_repository("https://github.com/nobody/nothing")

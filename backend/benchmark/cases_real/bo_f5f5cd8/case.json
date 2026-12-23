@@ -5,6 +5,7 @@
   "description": "iterutils: correct inclusive GUIDerator size message (#451)",
   "source_commit": "f5f5cd867ee98f15def2b6a19bfba203de29b961",
   "origin": "git history (avant/après correctif)",
+  "expected_type": "LOGIC_ERROR",
   "reference_fix": {
     "search_block": "            raise ValueError('expected 20 < size <= 36')",
     "replace_block": "            raise ValueError('expected 20 <= size <= 36')"

@@ -22,7 +22,7 @@ function Badge({ className, children }) {
 function Row({ label, children }) {
   return (
     <div className="grid gap-1 text-sm sm:grid-cols-[9rem_1fr]">
-      <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</dt>
+      <dt className="text-[13px] font-medium text-slate-500">{label}</dt>
       <dd className="text-slate-800">{children}</dd>
     </div>
   )
@@ -122,6 +122,8 @@ export default function DefectCard({ outcome, decision, onDecide, deciding }) {
         <Row label="Défaut">{d.description}</Row>
         {a && <Row label="Cause racine">{a.root_cause}</Row>}
         {a && <Row label="Impact">{a.impact}</Row>}
+        {a && <Row label="Priorité">{a.priority} sur 10 (1 = urgent)</Row>}
+        <Row label="Confiance">{Math.round(d.confidence * 100)} % à la détection</Row>
         <Row label="Résultat">{outcome.reason}</Row>
       </dl>
 

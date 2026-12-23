@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import pytest
 from fastapi.testclient import TestClient
 
 from api.app import create_app
@@ -227,3 +228,57 @@ def test_annulation_d_un_job_en_cours(monkeypatch):
         _t.sleep(0.05)
     assert job.done and job.orchestrator.cancelled
     assert client.post("/jobs/inconnu/cancel").status_code == 404
+
+
+@pytest.mark.parametrize("bloque", ["detection", "baseline", "reparation"])
+def test_annulation_rend_la_main_meme_si_une_etape_est_bloquee(bloque):
+    """Cas réel (click) : annulée pendant la détection, l'analyse restait « En cours » et bloquait la file."""
+    import threading
+    import time as _t
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from test_us08_pipeline import build
+
+    entered, release, events = threading.Event(), threading.Event(), []
+    orch, parts = build(n_defects=2, on_event=lambda *e: events.append(e))
+    agent, name = {"detection": (parts["detector"], "detect_in_code"),
+                   "baseline": (parts["validator"], "compute_baseline"),
+                   "reparation": (parts["generator"], "generate")}[bloque]
+    original = getattr(agent, name)
+
+    def slow(*a, **k):
+        entered.set()
+        release.wait(20)
+        return original(*a, **k)
+
+    setattr(agent, name, slow)
+    out = {}
+    runner = threading.Thread(target=lambda: out.update(report=orch.run("x")), daemon=True)
+    runner.start()
+    try:
+        assert entered.wait(10)
+        t0 = _t.monotonic()
+        orch.cancel()
+        runner.join(5)
+        assert "report" in out and _t.monotonic() - t0 < 5
+        assert out["report"].status == PipelineStatus.PARTIAL and "annulée" in out["report"].message
+        count = len(events)
+    finally:
+        release.set()
+    _t.sleep(0.5)
+    assert len(events) == count   # l'étape abandonnée n'écrit plus dans l'analyse terminée
+
+
+def test_annulee_pendant_la_detection_n_attend_pas_la_selection_humaine():
+    from api.jobs import Job
+    mgr = JobManager(factory=lambda **kw: None, store_dir="", review_timeout=30)
+    job = Job(id="j", repo_url="x", options={})
+    job.cancel_requested = True
+    assert mgr._await_selection(job, [], []) == {}
+
+
+def test_routeur_ne_lance_plus_d_appel_apres_annulation(monkeypatch):
+    from llm.llm_router import LLMRouter
+    router = LLMRouter(task="detection", policy="local_only")
+    monkeypatch.setattr(router, "_try_local", lambda *a: pytest.fail("appel lancé après annulation"))
+    router.should_stop = lambda: True
+    assert router.chat("x")[0] is None

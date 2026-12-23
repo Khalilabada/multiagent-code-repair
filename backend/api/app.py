@@ -7,6 +7,8 @@ API REST du systeme (T3.1) :
   GET  /results/{job_id}           rapport final (JSON structure)
   GET  /results/{job_id}/report.md | report.json    rapports telechargeables (T3.4)
   GET  /jobs                       historique
+  GET  /memory, /memory/search     contenu du RAG statique et dynamique
+  GET  /benchmarks                 mesures enregistrees (CdC 15)
 """
 
 from __future__ import annotations
@@ -18,12 +20,13 @@ import time
 from typing import Literal
 from urllib.parse import urlparse
 
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from pydantic import BaseModel, Field, field_validator
 
+from api import insights
 from api.github_pr import GitHubError, GitHubPR, build_body
 from api.jobs import JobManager
 from core.config import settings
@@ -88,10 +91,16 @@ class PullRequestRequest(BaseModel):
     base_branch: str | None = Field(None, max_length=100)
 
 
-def require_api_key(x_api_key: str | None = Header(None)) -> None:
-    """Protège l'API quand API_KEY est définie (sinon accès libre, usage local)."""
+OPEN_PATHS = {"/", "/health"}   # sonde de vie : toujours accessibles
+
+
+def require_api_key(request: Request, x_api_key: str | None = Header(None)) -> None:
+    """Quand API_KEY est définie, TOUTE l'API l'exige (lecture comprise : rapports, code et diffs des dépôts
+    analysés), sauf / et /health. Sans API_KEY : accès libre, usage local."""
     expected = settings.API_KEY
-    if expected and not hmac.compare_digest(x_api_key or "", expected):
+    if not expected or request.url.path in OPEN_PATHS:
+        return
+    if not hmac.compare_digest(x_api_key or "", expected):
         raise HTTPException(status_code=401, detail="Clé d'API manquante ou invalide (en-tête X-API-Key)")
 
 
@@ -102,6 +111,7 @@ def create_app(manager: JobManager | None = None) -> FastAPI:
         description="Système intelligent multi-agent de correction de défauts logiciels",
         docs_url="/docs",
         redoc_url="/redoc",
+        dependencies=[Depends(require_api_key)],
     )
     app.add_middleware(
         CORSMiddleware,
@@ -136,7 +146,7 @@ def create_app(manager: JobManager | None = None) -> FastAPI:
     def health():
         return {"status": "healthy"}
 
-    @app.post("/analyze", status_code=202, dependencies=[Depends(require_api_key)])
+    @app.post("/analyze", status_code=202)
     def analyze(req: AnalyzeRequest):
         options: dict[str, object] = {"validate": req.validate_patches}
         if req.review_defects:
@@ -152,7 +162,19 @@ def create_app(manager: JobManager | None = None) -> FastAPI:
     def list_jobs():
         return [j.summary() for j in jobs.list()]
 
-    @app.post("/jobs/{job_id}/cancel", dependencies=[Depends(require_api_key)])
+    @app.get("/memory")
+    def memory():
+        return insights.memory_overview(*insights._stores())
+
+    @app.get("/memory/search")
+    def memory_search(q: str = Query(..., min_length=2, max_length=500)):
+        return insights.memory_search(insights._stores()[0], q)
+
+    @app.get("/benchmarks")
+    def benchmarks():
+        return insights.benchmark_runs()
+
+    @app.post("/jobs/{job_id}/cancel")
     def cancel_job(job_id: str):
         job = jobs.cancel(job_id)
         if job is None:
@@ -166,7 +188,7 @@ def create_app(manager: JobManager | None = None) -> FastAPI:
         return {"awaiting_review": job.status.value == "awaiting_review", "candidates": job.candidates,
                 "timeout_seconds": jobs.review_timeout}
 
-    @app.post("/jobs/{job_id}/selection", dependencies=[Depends(require_api_key)])
+    @app.post("/jobs/{job_id}/selection")
     def selection(job_id: str, req: SelectionRequest):
         """Valide le choix humain : seuls les défauts sélectionnés seront réparés, avec vos indications."""
         get_job(job_id)
@@ -229,7 +251,7 @@ def create_app(manager: JobManager | None = None) -> FastAPI:
                 out.append(o)
         return out
 
-    @app.post("/results/{job_id}/decisions", dependencies=[Depends(require_api_key)])
+    @app.post("/results/{job_id}/decisions")
     def decide(job_id: str, req: DecisionRequest):
         job = get_job(job_id)
         report = get_report(job_id)
@@ -258,7 +280,7 @@ def create_app(manager: JobManager | None = None) -> FastAPI:
         return Response("\n".join(chunks), media_type="text/x-diff; charset=utf-8",
                         headers={"Content-Disposition": f'attachment; filename="corrections-{job_id}.diff"'})
 
-    @app.post("/results/{job_id}/pull-request", dependencies=[Depends(require_api_key)])
+    @app.post("/results/{job_id}/pull-request")
     def pull_request(job_id: str, req: PullRequestRequest):
         """Crée une Pull Request (nouvelle branche) avec les corrections acceptées. La fusion reste humaine."""
         job = get_job(job_id)
@@ -271,10 +293,12 @@ def create_app(manager: JobManager | None = None) -> FastAPI:
                   "level": evidence_level(o)["level"], "explanation": o.final_patch.explanation} for o in accepted]
         try:
             gh = (app.state.github_factory or GitHubPR)(settings.GITHUB_TOKEN)
+            commit = getattr(job.report, "commit_hash", "") or None
+            commit = None if commit == "unknown_commit" else commit
             return gh.create_pull_request(
                 job.repo_url, [o.final_patch for o in accepted],
                 title=req.title or f"Corrections automatiques ({len(accepted)}) - analyse {job_id}",
-                body=build_body(job_id, items), base=req.base_branch)
+                body=build_body(job_id, items), base=req.base_branch, commit_sha=commit)
         except GitHubError as e:
             raise HTTPException(status_code=502, detail=str(e)) from e
 

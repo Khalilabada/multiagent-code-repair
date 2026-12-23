@@ -3,6 +3,7 @@
   "file": "pricing.py",
   "bug_line": 3,
   "description": "Seuil d'âge : > au lieu de >= (65 ans inclus)",
+  "expected_type": "LOGIC_ERROR",
   "reference_fix": {
     "search_block": "    return age > 65",
     "replace_block": "    return age >= 65"

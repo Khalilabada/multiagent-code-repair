@@ -1,9 +1,14 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { cancelJob, errorMessage, eventsUrl, getCandidates, getResults, getStatus } from '../api.js'
 import Dashboard from '../components/Dashboard.jsx'
 import ProgressTracker from '../components/ProgressTracker.jsx'
 import ReviewPanel from '../components/ReviewPanel.jsx'
+import Sculpture from '../components/Sculpture.jsx'
+import { repoName } from '../status.js'
+
+// Étape réelle du pipeline -> étape montrée par la sculpture
+const PHASE = { INGESTION: 0, DETECTION: 1, BASELINE: 1, REPAIR: 2, REPORT: 3, DONE: 3 }
 
 /** Suivi en direct d'une analyse (SSE), puis affichage du tableau de bord des résultats. */
 /** key={jobId} : l'état est réinitialisé par remontage quand on change d'analyse. */
@@ -20,23 +25,23 @@ function Job({ jobId }) {
   const [review, setReview] = useState(null) // { candidates, timeout_seconds } quand l'humain doit choisir
   const seen = useRef(new Set())
 
+  /** Affiche l'état final : appelé par la fin du flux SSE, ou par l'interrogation si le flux est coupé. */
+  const finish = useCallback(async () => {
+    try {
+      const s = await getStatus(jobId)
+      if (s.status === 'completed') setReport(await getResults(jobId))
+      else if (s.status === 'failed') setError(s.error || "L'analyse a échoué")
+      else if (s.status === 'cancelled') setError(s.error || 'Analyse annulée')
+      setStatus(s)
+    } catch (err) {
+      setError(errorMessage(err))
+    }
+  }, [jobId])
+
   useEffect(() => {
     let source
     let cancelled = false
     seen.current = new Set()
-
-    async function finish() {
-      try {
-        const s = await getStatus(jobId)
-        if (cancelled) return
-        setStatus(s)
-        if (s.status === 'completed') setReport(await getResults(jobId))
-        else if (s.status === 'failed') setError(s.error || "L'analyse a échoué")
-        else if (s.status === 'cancelled') setError(s.error || 'Analyse annulée')
-      } catch (err) {
-        if (!cancelled) setError(errorMessage(err))
-      }
-    }
 
     async function start() {
       try {
@@ -45,6 +50,7 @@ function Job({ jobId }) {
         if (!cancelled) setError(errorMessage(err))
         return
       }
+      if (cancelled) return // page quittée pendant la requête : ne pas laisser un flux ouvert
       source = new EventSource(eventsUrl(jobId))
       source.addEventListener('progress', (msg) => {
         const ev = JSON.parse(msg.data)
@@ -64,7 +70,7 @@ function Job({ jobId }) {
       cancelled = true
       source?.close()
     }
-  }, [jobId])
+  }, [jobId, finish])
 
   const finished =
     ['completed', 'failed', 'cancelled'].includes(status?.status) || Boolean(report)
@@ -77,7 +83,9 @@ function Job({ jobId }) {
       try {
         const s = await getStatus(jobId)
         if (stop) return
-        if (s.status === 'awaiting_review') {
+        if (['completed', 'failed', 'cancelled'].includes(s.status)) {
+          await finish() // flux SSE coupé (serveur redémarré) : la page restait bloquée sur « en cours »
+        } else if (s.status === 'awaiting_review') {
           const data = await getCandidates(jobId)
           if (!stop && data.awaiting_review) setReview((prev) => prev || data)
         } else {
@@ -91,7 +99,7 @@ function Job({ jobId }) {
       stop = true
       clearInterval(timer)
     }
-  }, [jobId, finished])
+  }, [jobId, finished, finish])
   const [cancelling, setCancelling] = useState(false)
 
   async function onCancel() {
@@ -111,12 +119,12 @@ function Job({ jobId }) {
       <div className="no-print flex items-center justify-between">
         <div>
           <p className="eyebrow">Analyse <span className="font-mono normal-case tracking-normal">{jobId}</span></p>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight">
-            {status?.repo_url ? status.repo_url.replace(/^https?:\/\/[^/]+\//, '').replace(/\.git$/, '') : 'Analyse en cours'}
+          <h1 className="mt-1 page-title">
+            {repoName(status?.repo_url) || 'Analyse en cours'}
           </h1>
           {status?.repo_url && <p className="font-mono text-xs text-slate-500">{status.repo_url}</p>}
         </div>
-        <Link to="/" className="btn">
+        <Link to="/analyser" className="btn">
           Nouvelle analyse
         </Link>
       </div>
@@ -148,6 +156,12 @@ function Job({ jobId }) {
           timeoutSeconds={review.timeout_seconds}
           onDone={() => setReview(null)}
         />
+      )}
+
+      {!report && !finished && (
+        <div className="no-print h-64 overflow-hidden rounded-xl border border-slate-200 bg-slate-200/60 sm:h-80">
+          <Sculpture phase={PHASE[status?.stage] ?? 0} frame={[0, 0, 0.72]} />
+        </div>
       )}
 
       {!report && (

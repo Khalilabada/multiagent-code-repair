@@ -5,6 +5,7 @@
   "description": "Fix replace() leaking a padding value for an empty iterable",
   "source_commit": "af341af7fd98bd77246930eed7260ee64f83201e",
   "origin": "git history (avant/après correctif)",
+  "expected_type": "LOGIC_ERROR",
   "reference_fix": {
     "search_block": "    windows = windowed(it, window_size)",
     "replace_block": "    # Fill short windows with _marker (not the default None) so that the\n    # marker-stripping below removes all padding. For an empty iterable the\n    # padding is one item shorter than a window, so a default None fill would\n    # survive and leak out as a spurious item (see locate() for the same\n    # pattern).\n    windows = windowed(it, window_size, fillvalue=_marker)"

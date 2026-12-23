@@ -6,7 +6,7 @@
 |---|---|
 | **Auteurs** | Azza Jaziri & Khalil Ben Abada |
 | **Année** | 2026 – 2027 |
-| **Langages Supportés** | Python, JavaScript/TypeScript, Java, Go |
+| **Langages Supportés** | Python (V1, CdC §4.1) ; JavaScript/TypeScript, Java et Go détectés mais refusés au préflight (prévus en V2) |
 | **Stack Principale** | FastAPI, React + Vite + Tailwind, Docker Sandboxes, ChromaDB, orchestrateur Python maison |
 | **Statut** | US01 à US11 implémentées (analyse → réparation → validation Docker → mémoire → orchestration → skills → IA frugale → interface web) |
 
@@ -22,7 +22,7 @@ URL GitHub ──► Ingestion & Profilage ──► RAG Statique ──► Dét
 
 1. **Ingestion & Profilage Universel (US01) :** Clonage isolé, détection automatique du langage (Python, JS/TS, Java, Go), analyse des dépendances et de la suite de tests (avec bascule automatique en mode Audit si 0 test).
 2. **Base de Connaissances & RAG Statique (US02) :** Base vectorielle ChromaDB contenant les patrons de défauts internationaux (CWE, PEP, ESLint, SpotBugs, Effective Go), indexée et interrogeable sémantiquement par les agents.
-3. **Détection Multi-Langages (US03) :** Analyseurs statiques (Ruff, ESLint, Checkstyle, Golangci-lint) + détection par LLM.
+3. **Détection (US03) :** Analyse statique Python (Ruff, mypy, Semgrep) + détection par LLM fonction par fonction, puis tri « vrai bug ou bruit ? ».
 4. **Analyse de Cause Racine (US04) :** RCA catégorisée et priorisée selon la sévérité.
 5. **Génération de Patchs (US05) :** Patch Search/Replace minimal + test unitaire de reproduction (TDD).
 6. **Validation en Sandbox Docker (US06) :** Exécution hermétique et sécurisée dans des conteneurs dédiés.
@@ -60,7 +60,7 @@ multiagent-code-repair/
 │   ├── repair/                       ► Génération de patchs & tests de repro
 │   ├── validation/                   ► Validation Docker & Sandbox Runner
 │   ├── llm/                          ► Router LLM (Ollama / OpenRouter)
-│   ├── orchestrator/                 ► Orchestration LangGraph
+│   ├── orchestrator/                 ► Orchestrateur Python maison (machine à états, workflow.py)
 │   ├── api/                          ► Routes de l'API REST
 │   └── tests/                        ► Suites de tests d'intégration du système
 │       ├── test_us01_pipeline.py     ► Pipeline d'intégration US01 (Analyse & Profilage)
@@ -108,7 +108,7 @@ cd backend
 .\venv\Scripts\activate
 
 # 3. Lancer l'API FastAPI
-uvicorn main:app --reload --port 8000
+uvicorn main:app --port 8000
 ```
 
 Accès aux services Backend :
@@ -125,6 +125,8 @@ Endpoints principaux :
 | GET | `/events/{job_id}` | Progression en direct (Server-Sent Events) |
 | GET | `/results/{job_id}` | Rapport final structuré (défauts, patchs, validation) |
 | GET | `/results/{job_id}/report.json` ou `report.md` | Rapport téléchargeable |
+| GET | `/memory`, `/memory/search?q=` | Contenu du RAG et essai de la recherche |
+| GET | `/benchmarks` | Mesures enregistrées (CdC §15) |
 
 Une seule analyse tourne à la fois (`API_MAX_CONCURRENT_JOBS`) ; les suivantes sont mises en file d'attente. Si le port 8000
 est déjà pris, lancer l'API sur un autre port et démarrer le front avec `VITE_API_TARGET=http://127.0.0.1:<port>`.
@@ -144,9 +146,23 @@ npm run dev
 Accès à l'application Web :
 * **Interface Web :** [http://localhost:5173](http://localhost:5173)
 
-Le front appelle `/api/*`, que Vite redirige vers FastAPI. Écrans : saisie de l'URL, suivi en direct des agents, tableau de
-bord des défauts (diff coloré avant/après, logs de tests, décision de validation) et export du rapport (JSON, Markdown, PDF via
-l'impression du navigateur). Vérification : `npm run lint` puis `npm run build`.
+Le front appelle `/api/*`, que Vite redirige vers FastAPI.
+
+| Page | Contenu |
+|---|---|
+| `/` | Accueil : sculpture 3D du dépôt (three.js) pilotée par le défilement |
+| `/tableau-de-bord` | Bilan de toutes les analyses, analyses en cours |
+| `/analyser` | Lancement d'une analyse |
+| `/jobs/:id` | Suivi en direct, puis défauts, diffs, tests, décisions et export (JSON, Markdown, PDF) |
+| `/history` | Historique |
+| `/memoire` | RAG : fiches, corrections prouvées, corrections refusées, essai de la recherche |
+| `/evaluation` | Mesures du benchmark |
+| `/ci` | Workflow GitHub Actions |
+
+**Évaluer :** `python -m benchmark.run_benchmark --rag none|static|full` (ajouter `--real` pour les vrais bugs). La mémoire
+dynamique du benchmark est vide au départ et séparée de celle de l'application.
+
+Vérification : `npm run lint` puis `npm run build`.
 
 ---
 
@@ -191,10 +207,10 @@ python tests/test_us03_pipeline.py --real-repos
 | **Base Vectorielle (RAG)** | ChromaDB (Collection `static_knowledge_base`) |
 | **Environnements Sandbox** | Docker (`sandbox-python`, `sandbox-node`, `sandbox-java`, `sandbox-go`) |
 | **Linters & Qualité** | Ruff, ESLint, Checkstyle, Golangci-lint |
-| **Orchestration Multi-Agents**| LangGraph |
+| **Orchestration Multi-Agents**| Orchestrateur Python maison (`orchestrator/workflow.py`) |
 | **LLMs Supportés** | Ollama (`qwen2.5-coder`), OpenRouter (`claude-3.5-sonnet`) |
 | **Backend API** | FastAPI + Uvicorn |
-| **Frontend UI** | React 18 + Vite + Tailwind CSS v3 |
+| **Frontend UI** | React 19 + Vite + Tailwind CSS v3 |
 
 ---
 
@@ -271,6 +287,12 @@ pytest --ignore=tests/test_us06_pipeline.py   # idem sans Docker
 $env:RUN_LIVE_TESTS=1 ; pytest           # ajoute les scénarios live US01-US04 + E2E (vrais LLM, réseau)
 cd ..\frontend ; npm run build          # vérifie que le frontend compile
 ```
+
+### Utiliser les skills depuis un agent (MCP)
+
+Les 6 skills de `backend/skills/` (préflight, analyse statique, recherche RAG, cause racine, patch isolé, tests en sandbox)
+sont exposées comme outils MCP. Ouvrir un client MCP à la racine du projet : il lit `.mcp.json` et demande d'autoriser
+`code-repair-skills`. Le pipeline web appelle les mêmes composants directement, sans passer par les skills.
 
 ### Limites connues
 

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { errorMessage, startAnalysis } from '../api.js'
 import Icon from '../components/Icons.jsx'
 import { AGENTS } from '../status.js'
@@ -38,10 +38,12 @@ function Architecture() {
   )
 }
 
-export default function Home() {
+/** Lancement d'une analyse. L'accueil peut préremplir l'adresse : /analyser?url=... */
+export default function Analyse() {
   const navigate = useNavigate()
-  const [url, setUrl] = useState('')
-  const [maxDefects, setMaxDefects] = useState(10)
+  const [params] = useSearchParams()
+  const [url, setUrl] = useState(params.get('url') || '')
+  const [maxDefects, setMaxDefects] = useState(20)
   const [validate, setValidate] = useState(true)
   const [review, setReview] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -68,8 +70,7 @@ export default function Home() {
   return (
     <div className="space-y-8">
       <div className="max-w-3xl">
-        <p className="eyebrow">Réparation automatique de code Python</p>
-        <h1 className="mt-1 text-3xl font-semibold tracking-tight">Analyser un dépôt GitHub</h1>
+        <h1 className="page-title">Analyser un dépôt GitHub</h1>
         <p className="mt-2 leading-relaxed text-slate-600">
           Des agents spécialisés détectent les défauts, proposent un correctif et le valident dans une sandbox Docker.
           Une correction n'est déclarée prouvée que si elle passe le processus de validation.

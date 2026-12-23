@@ -3,6 +3,7 @@
   "file": "search.py",
   "bug_line": 8,
   "description": "Recherche censée être insensible à la casse",
+  "expected_type": "LOGIC_ERROR",
   "reference_fix": {
     "search_block": "    return [item for item in items if query in item]",
     "replace_block": "    return [item for item in items if query.lower() in item.lower()]"

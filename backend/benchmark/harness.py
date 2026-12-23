@@ -32,6 +32,7 @@ class Case:
     description: str
     search_block: str
     replace_block: str
+    expected_type: str = ""      # DefectType attendu (exactitude de classification)
 
     @property
     def repo(self) -> Path:
@@ -50,7 +51,7 @@ def load_cases(only: Optional[list[str]] = None, real: bool = False) -> list[Cas
             continue
         fix = d["reference_fix"]
         cases.append(Case(d["id"], meta.parent, d["file"], d["bug_line"], d["description"],
-                          fix["search_block"], fix["replace_block"]))
+                          fix["search_block"], fix["replace_block"], d.get("expected_type", "")))
     return cases
 
 
@@ -111,24 +112,36 @@ def _norm(path: str) -> str:
     return path.replace("\\", "/").lstrip("./")
 
 
-def judge(case: Case, outcomes: list, workdir: Path) -> dict:
+def _matches(case: Case, defect) -> bool:
+    return _norm(defect.file_path) == _norm(case.file) and abs(defect.line_start - case.bug_line) <= LINE_TOLERANCE
+
+
+def judge_detection(case: Case, detected: list) -> dict:
+    """Détection, localisation et classification, mesurées sur TOUS les défauts détectés (pas seulement les traités)."""
+    hits = [(rank, d) for rank, d in enumerate(detected, 1) if _matches(case, d)]
+    if not hits:
+        return {"detected": False, "detection_rank": None, "line_distance": None, "type_correct": None}
+    rank, first = hits[0]     # le mieux classé : c'est lui que le pipeline (ou l'humain) voit en premier
+    predicted = getattr(getattr(first, "defect_type", None), "value", None)
+    return {"detected": True, "detection_rank": rank, "line_distance": abs(first.line_start - case.bug_line),
+            "type_correct": predicted == case.expected_type if case.expected_type and predicted else None}
+
+
+def judge(case: Case, outcomes: list, workdir: Path, detected: Optional[list] = None) -> dict:
     """
     Compare le résultat du pipeline à la vérité terrain.
     Verdicts : PROVEN_FIX (prouvé ET oracle OK) | FALSE_PROOF (prouvé mais oracle KO) |
-               UNPROVEN_CORRECT / UNPROVEN_WRONG (non prouvé, oracle OK / KO) | NO_FIX | MISSED.
+               UNPROVEN_CORRECT / UNPROVEN_WRONG (non prouvé, oracle OK / KO) | NO_FIX |
+               NOT_TREATED (détecté mais classé trop bas pour être réparé) | MISSED (jamais détecté).
     """
-    target = None
-    for o in outcomes:
-        d = o.defect
-        if _norm(d.file_path) == _norm(case.file) and abs(d.line_start - case.bug_line) <= LINE_TOLERANCE:
-            target = o
-            break
+    found = judge_detection(case, [o.defect for o in outcomes] if detected is None else detected)
+    target = next((o for o in outcomes if _matches(case, o.defect)), None)
     if target is None:
-        return {"verdict": "MISSED", "detected": False, "status": None, "patch_correct": None,
-                "extra_defects": len(outcomes)}
+        return {**found, "verdict": "NOT_TREATED" if found["detected"] else "MISSED", "treated": False,
+                "status": None, "patch_correct": None, "extra_defects": len(outcomes)}
 
     from repair.isolated_patcher import IsolatedPatcher
-    result = {"detected": True, "status": target.status.value, "defect_id": target.defect.id,
+    result = {**found, "treated": True, "status": target.status.value, "defect_id": target.defect.id,
               "extra_defects": len(outcomes) - 1, "patch_correct": None, "reason": target.reason}
     patch = target.final_patch
     if patch is None:
@@ -160,7 +173,15 @@ def aggregate(rows: list[dict]) -> dict:
     precision = (tp / candidates) if candidates else None
     f1 = (2 * precision * recall / (precision + recall)) if precision and (precision + recall) else None
     patches = [r for r in rows if r.get("patch_correct") is not None]
+    ranks = [r["detection_rank"] for r in rows if r.get("detection_rank")]
+    distances = [r["line_distance"] for r in rows if r.get("line_distance") is not None]
+    typed = [r["type_correct"] for r in rows if r.get("type_correct") is not None]
     return {
+        "treated_rate": round(sum(1 for r in rows if r.get("treated")) / n, 3),
+        "mean_detection_rank": round(sum(ranks) / len(ranks), 1) if ranks else None,
+        "localization_exact_rate": round(distances.count(0) / len(distances), 3) if distances else None,
+        "mean_line_distance": round(sum(distances) / len(distances), 2) if distances else None,
+        "classification_accuracy": round(sum(typed) / len(typed), 3) if typed else None,
         "detection_precision_lower_bound": round(precision, 3) if precision is not None else None,
         "detection_f1": round(f1, 3) if f1 is not None else None,
         "patches_produced": len(patches),
@@ -175,6 +196,7 @@ def aggregate(rows: list[dict]) -> dict:
         "correct_patch_rate": round(sum(1 for r in rows if r.get("patch_correct")) / n, 3),
         "unproven_correct": count("UNPROVEN_CORRECT"),
         "missed": count("MISSED"),
+        "detected_not_treated": count("NOT_TREATED"),
         "avg_seconds": round(sum(r.get("seconds", 0) for r in rows) / n, 1),
         "avg_extra_defects": round(sum(r.get("extra_defects", 0) for r in rows) / n, 1),
     }

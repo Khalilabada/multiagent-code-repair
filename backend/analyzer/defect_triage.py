@@ -13,16 +13,17 @@ Deux étages :
 Le palier (triage_tier) ordonne ensuite la file de réparation : bugs confirmés d'abord, bruit en dernier.
 """
 
-import json
 import re
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from analyzer import detection_cache
 from analyzer.defect_filter import AUDIT_RULES, is_hygiene
 from core.config import settings
 from core.schemas import DefectCandidate
+from llm.json_reply import parse_json_object
 
 REAL, NOISE, UNSURE = "REAL", "NOISE", "UNSURE"
 VERDICTS = (REAL, NOISE, UNSURE)
@@ -72,6 +73,42 @@ def crosscheck_undefined_names(candidates: list[DefectCandidate],
     return out
 
 
+def crosscheck_class_members(repo_path: str, candidates: list[DefectCandidate]) -> list[DefectCandidate]:
+    """« self.px n'est pas défini » alors que px est une méthode de la classe, hors du morceau lu par l'IA : bruit.
+    Seuls les méthodes et attributs de classe comptent (toujours définis) ; un self.x affecté plus tard reste un doute."""
+    import ast
+    out = []
+    for c in candidates:
+        text = f"{c.description} {c.evidence}"
+        names = set(re.findall(r"\bself\.(\w+)", text))
+        source = getattr(c.detection_source, "value", c.detection_source)
+        if source == "llm" and names and re.search(r"AttributeError|défini|undefined|not defined", text, re.IGNORECASE):
+            try:
+                tree = ast.parse((Path(repo_path) / c.file_path).read_text(encoding="utf-8-sig", errors="ignore"))
+            except (OSError, SyntaxError, ValueError):
+                tree = ast.Module([], [])
+            members = {m for n in ast.walk(tree)
+                       if isinstance(n, ast.ClassDef) and n.lineno <= c.line_start <= (n.end_lineno or n.lineno)
+                       for m in _members(n)}
+            if names <= members:
+                c = c.model_copy(update={"triage_verdict": NOISE, "triage_reason":
+                                         f"{', '.join(sorted(names))} : bien défini dans la classe, hors du morceau lu par l'IA."})
+        out.append(c)
+    return out
+
+
+def _members(cls) -> list[str]:
+    """Méthodes et attributs déclarés dans le corps d'une classe."""
+    import ast
+    out = []
+    for n in cls.body:
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            out.append(n.name)
+        elif isinstance(n, (ast.Assign, ast.AnnAssign)):
+            out += [t.id for t in (n.targets if isinstance(n, ast.Assign) else [n.target]) if isinstance(t, ast.Name)]
+    return out
+
+
 def file_context(code: str, limit: int = 1500) -> str:
     """Imports et noms définis au niveau module (via ast), pour éclairer l'IA qui ne lit qu'un morceau du fichier."""
     import ast
@@ -79,7 +116,7 @@ def file_context(code: str, limit: int = 1500) -> str:
         tree = ast.parse(code)
     except (SyntaxError, ValueError):
         return ""
-    imported, defined = [], []
+    imported, defined, members = [], [], []
     for node in tree.body:
         if isinstance(node, ast.Import):
             imported += [(a.asname or a.name).split(".")[0] for a in node.names]
@@ -87,6 +124,8 @@ def file_context(code: str, limit: int = 1500) -> str:
             imported += [a.asname or a.name for a in node.names]
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             defined.append(node.name)
+            if isinstance(node, ast.ClassDef):
+                members.append(f"Membres de la classe {node.name} : {', '.join(_members(node))}\n")
         elif isinstance(node, ast.Assign):
             defined += [t.id for t in node.targets if isinstance(t, ast.Name)]
         elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
@@ -96,19 +135,21 @@ def file_context(code: str, limit: int = 1500) -> str:
         text += "Importés : " + ", ".join(dict.fromkeys(imported)) + "\n"
     if defined:
         text += "Définis au niveau du module : " + ", ".join(dict.fromkeys(defined)) + "\n"
-    return text[:limit]
+    return (text + "".join(members))[:limit]
 
 
 TRIAGE_PROMPT = """Tu es un relecteur de code Python senior. Pour chaque défaut CANDIDAT ci-dessous, décide s'il s'agit
 d'un VRAI BUG.
 
-- REAL   : le code produit un comportement incorrect observable (plantage, mauvais résultat, fuite de ressource,
+- REAL   : le code produit un comportement incorrect observable (plantage, mauvais résultat, message d'erreur faux, fuite de ressource,
            faille exploitable) dans un usage réaliste.
 - NOISE  : le code est correct, ou l'avertissement ne correspond à aucun bug (style, avertissement de sécurité
            générique, usage voulu, cas protégé ailleurs, hypothèse invraisemblable).
 - UNSURE : impossible de trancher avec cet extrait.
 
 Si un commentaire ou une docstring du code décrit le comportement signalé comme VOULU (ex. « pour des octets, rien ne se passe »), c'est NOISE.
+Une valeur à remplir par l'utilisateur (chemin vide « put your file path here », clé factice) ou un module réservé au système visé
+par le script (winsound dans un outil Windows), c'est NOISE.
 Sois PRUDENT : si tu n'es pas certain, réponds UNSURE. Ne réponds jamais REAL par défaut.
 Réponds UNIQUEMENT par un JSON, sans texte autour :
 {{"verdicts": [{{"id": "<id>", "verdict": "REAL|NOISE|UNSURE", "reason": "une phrase"}}]}}
@@ -128,13 +169,14 @@ class DefectTriager:
     def router(self):
         if self._router is None:
             from llm.llm_router import LLMRouter
-            self._router = LLMRouter(task="analysis")
+            self._router = LLMRouter(task="triage")   # même juge que la détection : un modèle faible ne doit pas l'annuler
         return self._router
 
     # ------------------------------------------------------------------
     def triage(self, repo_path: str, candidates: list[DefectCandidate]) -> list[DefectCandidate]:
         """Retourne la même liste (même ordre) avec triage_verdict / triage_reason renseignés quand le LLM a tranché."""
-        chosen = [c for c in candidates if triage_class(c) != "hygiene"]
+        # Un recoupement déterministe a déjà conclu au bruit : l'avis de l'IA l'écrasait
+        chosen = [c for c in candidates if triage_class(c) != "hygiene" and c.triage_verdict != NOISE]
         # Les bugs « de sens » trouvés par l'IA passent avant les avertissements de sécurité du linter (S603...) :
         # ce sont eux qui contiennent les vrais bugs, ils ne doivent pas être écartés par le plafond.
         chosen.sort(key=lambda c: triage_class(c) == "audit")
@@ -144,8 +186,14 @@ class DefectTriager:
         for i in range(0, len(chosen), self.batch_size):
             batch = chosen[i:i + self.batch_size]
             try:
-                raw, _ = self.router.chat(prompt=self._prompt(repo_path, batch))
-                verdicts.update(self._parse(raw, {c.id for c in batch}))
+                prompt = self._prompt(repo_path, batch)
+                raw, source = detection_cache.get(prompt), "cache"   # même code, même verdict d'une analyse à l'autre
+                if raw is None:
+                    raw, source = self.router.chat(prompt=prompt)
+                parsed = self._parse(raw, {c.id for c in batch})
+                if parsed:
+                    detection_cache.put(prompt, raw, source, empty=False)
+                verdicts.update(parsed)
             except Exception as exc:   # le tri est une aide : jamais bloquant
                 print(f"⚠️ Vérification IA des défauts impossible : {exc}")
         if not verdicts:
@@ -163,26 +211,31 @@ class DefectTriager:
         return TRIAGE_PROMPT.format(blocks="\n\n".join(blocks))
 
     @staticmethod
-    def _context(repo_path: str, c: DefectCandidate, radius: int = 6) -> str:
-        """Lignes numérotées autour du défaut ; repli sur l'extrait du candidat."""
+    def _context(repo_path: str, c: DefectCandidate, radius: int = 6, max_lines: int = 80) -> str:
+        """Lignes numérotées : la fonction entière qui contient le défaut (sa docstring est le contrat que le
+        détecteur a vérifié), sinon ±radius lignes ; repli sur l'extrait du candidat."""
+        import ast
         try:
-            lines = (Path(repo_path) / c.file_path).read_text(encoding="utf-8", errors="ignore").splitlines()
-            lo, hi = max(0, c.line_start - 1 - radius), min(len(lines), c.line_end + radius)
-            return "\n".join(f"{n + 1:>5}| {lines[n]}" for n in range(lo, hi))
+            text = (Path(repo_path) / c.file_path).read_text(encoding="utf-8-sig", errors="ignore")
         except OSError:
             return c.code_snippet
+        lines = text.splitlines()
+        lo, hi = max(0, c.line_start - 1 - radius), min(len(lines), c.line_end + radius)
+        try:
+            spans = [(n.lineno - 1, n.end_lineno) for n in ast.walk(ast.parse(text))
+                     if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                     and n.lineno <= c.line_start <= (n.end_lineno or n.lineno)]
+        except (SyntaxError, ValueError):
+            spans = []
+        if spans:
+            a, b = min(spans, key=lambda s: s[1] - s[0])   # la fonction la plus interne
+            if b - a <= max_lines:
+                lo, hi = min(lo, a), max(hi, b)
+        return "\n".join(f"{n + 1:>5}| {lines[n]}" for n in range(lo, hi))
 
     @staticmethod
     def _parse(raw: str | None, allowed: set[str]) -> dict[str, tuple[str, str]]:
-        if not raw:
-            return {}
-        m = re.search(r"\{.*\}", raw, re.DOTALL)
-        if not m:
-            return {}
-        try:
-            items = json.loads(m.group(0)).get("verdicts", [])
-        except (ValueError, AttributeError):
-            return {}
+        items = parse_json_object(raw).get("verdicts", [])
         out: dict[str, tuple[str, str]] = {}
         for it in items if isinstance(items, list) else []:
             if not isinstance(it, dict):

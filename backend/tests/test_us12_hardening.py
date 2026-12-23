@@ -163,6 +163,7 @@ def test_cache_dependances_reutilise_et_non_supprime(tmp_path):
         mode, image = "docker", "sandbox-python:3.11"
         def select_image_for(self, p): return "py3.11"
         def ensure_ready(self): pass
+        def deps_ready(self, deps): return True
         def prepare_dependencies(self, ws, deps, timeout=None):
             installs.append(deps)
             return InstallResult(success=True, deps_dir=deps, message="ok")
@@ -305,6 +306,22 @@ def test_installation_de_repli_gere_crlf_et_commentaires(tmp_path):
     assert out == ["[install -q --target /deps Flask]",
                    "[install -q --target /deps google-generativeai]",
                    "[install -q --target /deps python-dotenv]"]
+
+
+def test_installation_reessaie_sans_les_outils_de_style(tmp_path):
+    import shutil, subprocess
+    from validation.sandbox_runner import SandboxRunner
+
+    sh = shutil.which("sh")
+    if not sh:
+        import pytest; pytest.skip("sh indisponible")
+    (tmp_path / "requirements-dev.txt").write_bytes(b"pytest-flake8\nblack==20.8b1\nblacksheep\nclick==8.0.4")
+    (step,) = SandboxRunner()._install_steps(tmp_path)
+    # pip échoue tant que black figure dans le fichier, comme typed-ast sans gcc
+    script = ('pip() { for f; do :; done; grep -q "^black==" "$f" && return 1; cat "$f"; }\nFAIL=0\n'
+              + step + '\necho "FAIL=$FAIL"\n')
+    out = subprocess.run([sh, "-c", script], cwd=tmp_path, capture_output=True, text=True).stdout.split()
+    assert out == ["pytest-flake8", "blacksheep", "click==8.0.4", "FAIL=0"]
 
 
 def test_tri_vrais_bugs_avant_hygiene():
