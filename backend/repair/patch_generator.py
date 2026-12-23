@@ -387,6 +387,12 @@ Réponds UNIQUEMENT avec ce JSON valide :
     @staticmethod
     def _deterministic_fix(candidate: DefectCandidate, source_code: str) -> dict | None:
         """Nom courant de la stdlib non importé (F821) : correctif connu, sans LLM (rapide, reproductible)."""
+        if patch_guards.is_dependency(candidate):
+            from analyzer.dependency_audit import upgrade
+            line = upgrade(candidate)
+            return line and {"search_block": line[0], "replace_block": line[1], "strategy": "", "confidence": 0.95,
+                             "explanation": f"Version sans vulnérabilité connue ({candidate.fixed_version}), sans IA.",
+                             "engine": "Déterministe [OSV]"}
         if candidate.language.lower() != "python":
             return None
         if patch_guards.is_tool_only(candidate):

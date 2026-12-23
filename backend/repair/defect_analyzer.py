@@ -23,7 +23,7 @@ from core.schemas import (
 from rag.retriever import StaticRAGRetriever
 from llm.json_reply import parse_json_object
 from llm.llm_router import LLMRouter
-from repair.patch_guards import is_tool_only
+from repair.patch_guards import is_dependency, is_tool_only
 
 
 # =============================================================================
@@ -104,7 +104,12 @@ class DefectAnalyzer:
         rag_used = len(rag_docs) > 0
 
         # 2. Appel LLM pour RCA (retourne aussi la source réelle)
-        if is_tool_only(candidate):   # mise en forme : pas de cause à chercher, pas d'appel IA
+        if is_dependency(candidate):
+            llm_result, actual_model = {
+                "root_cause": candidate.description, "impact": candidate.evidence, "fix_complexity": "LOW",
+                "suggested_fix": f"Passer à la version {candidate.fixed_version}." if candidate.fixed_version
+                else "Remplacer la bibliothèque ou limiter son usage."}, "Déterministe [OSV]"
+        elif is_tool_only(candidate):   # mise en forme : pas de cause à chercher, pas d'appel IA
             llm_result, actual_model = {}, "Déterministe [Ruff]"
         else:
             llm_result, actual_model = self._call_llm_for_rca(candidate, rag_context, feedback)
@@ -222,6 +227,8 @@ Réponds UNIQUEMENT avec ce JSON (sans texte autour) :
     # ------------------------------------------------------------------
 
     def _compute_severity(self, candidate: DefectCandidate) -> Severity:
+        if candidate.severity:
+            return candidate.severity
         base = TYPE_TO_SEVERITY.get(candidate.defect_type, Severity.LOW)
         if candidate.confidence >= 0.90 and base == Severity.MEDIUM:
             return Severity.HIGH

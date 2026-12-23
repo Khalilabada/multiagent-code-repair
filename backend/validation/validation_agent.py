@@ -43,6 +43,7 @@ from validation.sandbox_runner import (
     SandboxRunner,
     SandboxUnavailableError,
     make_temp_dir,
+    python_root,
 )
 
 SUPPORTED_EXTENSIONS = {".py"}   # V1 du CdC : Python uniquement
@@ -267,7 +268,7 @@ class ValidationAgent:
         h = hashlib.sha256(self.runner.image.encode())
         found = False
         for name in sorted([*REQUIREMENT_FILES, "pyproject.toml", "setup.py", "setup.cfg"]):
-            f = Path(workspace) / name
+            f = python_root(Path(workspace)) / name
             if f.is_file():
                 h.update(name.encode())
                 h.update(f.read_bytes())
@@ -334,6 +335,8 @@ class ValidationAgent:
         if baseline.sandbox_error:
             return result(ValidationVerdict.AUDIT_ONLY,
                           f"Sandbox indisponible, validation impossible : {baseline.sandbox_error}")
+        if Path(patch.file_path).name in REQUIREMENT_FILES:
+            return self._validate_dependency(repo_path, patch, baseline, result)
         if Path(patch.file_path).suffix.lower() not in SUPPORTED_EXTENSIONS:
             return result(ValidationVerdict.AUDIT_ONLY,
                           "Validation pytest disponible pour Python uniquement (V1 du CdC).")
@@ -494,6 +497,42 @@ class ValidationAgent:
                            "Test de reproduction ROUGE -> VERT. Le dépôt n'a aucun test : régressions non vérifiables.") + flaky_note,
                           repro_before=False, repro_after=True, after=after, flaky=flaky)
         finally:
+            self.patcher.cleanup(iso)
+
+    def _validate_dependency(self, repo_path: str, patch: RepairPatch, baseline: TestBaseline, result) -> ValidationResult:
+        """Nouvelle version d'une bibliothèque : on l'installe vraiment, puis toute la suite doit passer comme avant."""
+        def complete(b: TestBaseline) -> bool:   # un cache « partiel » se présente comme une installation réussie
+            ok = Path(b.deps_dir or "") / ".ok"
+            return b.install_ok and not (ok.is_file() and ok.read_text(encoding="utf-8").startswith("partiel"))
+
+        iso, after = self.patcher.create_isolated_workspace(repo_path), None
+        try:
+            applied = self.patcher.apply_patch(iso, patch, write_repro_test=False)
+            if not applied.success:
+                return result(ValidationVerdict.REJECTED, f"Patch inapplicable : {applied.message}")
+            after = self.compute_baseline(iso)
+            run, before = after.test_run, baseline.test_run
+            if complete(baseline) and not complete(after):
+                return result(ValidationVerdict.REJECTED, "La nouvelle version ne s'installe pas avec les autres "
+                              f"dépendances du dépôt. {after.install_message}", after=run, trace=run.output)
+            if before.timed_out or run.timed_out:
+                return result(ValidationVerdict.AUDIT_ONLY, "Suite de tests trop longue : régressions non vérifiées.", after=run)
+            regressed = set(before.passed_tests) - set(run.passed_tests)
+            if regressed:   # seul un échec reproduit est une régression
+                run = self.runner.run_pytest(iso, after.deps_dir, timeout=self.suite_budget(before.duration_seconds))
+                regressed &= set(before.passed_tests) - set(run.passed_tests)
+            if regressed:
+                return result(ValidationVerdict.REGRESSION, f"La nouvelle version casse {len(regressed)} test(s) : "
+                              "le code doit être adapté.", after=run, regressed=sorted(regressed), trace=run.output)
+            if not complete(after):
+                note = "installation incomplète (déjà le cas avant) : mise à jour non vérifiée."
+            elif before.passed:
+                note = f"elle s'installe et les {before.passed} tests du dépôt passent toujours."
+            else:
+                note = "elle s'installe, mais aucun test ne passe dans ce dépôt : compatibilité non vérifiée."
+            return result(ValidationVerdict.AUDIT_ONLY, f"Version sans vulnérabilité connue ; {note}", after=run)
+        finally:
+            self.release(after)
             self.patcher.cleanup(iso)
 
     def validate_together(self, repo_path: str, patches: list[RepairPatch], baseline: TestBaseline) -> str | None:

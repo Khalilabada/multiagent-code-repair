@@ -80,7 +80,7 @@ export default function ReviewPanel({ jobId, candidates, timeoutSeconds, onDone 
             )}
             {c.triage_verdict === 'REAL' && (
               <span className="rounded bg-emerald-700 px-1.5 py-0.5 text-xs text-white" title={c.triage_reason || ''}>
-                bug confirmé par l'IA
+                {c.linter_rule?.startsWith('OSV:') ? 'vulnérabilité publiée' : "bug confirmé par l'IA"}
               </span>
             )}
             {c.triage_verdict === 'NOISE' && (
@@ -103,7 +103,7 @@ export default function ReviewPanel({ jobId, candidates, timeoutSeconds, onDone 
             )}
           </span>
 <span className="mt-1 block text-sm text-slate-700">{c.description}</span>
-          {c.triage_reason && <span className="mt-1 block text-xs text-slate-600">Avis de l&apos;IA : {c.triage_reason}</span>}
+          {c.triage_reason && <span className="mt-1 block text-xs text-slate-600">{c.linter_rule?.startsWith('OSV:') ? 'Source' : "Avis de l'IA"} : {c.triage_reason}</span>}
           {c.code_snippet && (
             <pre className="mt-2 overflow-x-auto rounded bg-ink-900 p-2 font-mono text-xs text-slate-100">{c.code_snippet}</pre>
           )}

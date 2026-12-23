@@ -14,6 +14,7 @@ from pathlib import Path
 # Ajouter backend au path pour importer core
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from core.config import settings
 from core.schemas import DefectCandidate, DefectType, DetectionSource
 
 
@@ -54,6 +55,7 @@ class StaticAnalyzer:
             # Python (Ruff / Flake8 / Bandit)
             "B006": DefectType.LOGIC_ERROR,      # Mutable default argument
             "B": DefectType.LOGIC_ERROR,         # Bugbear logic issues
+            "RUF024": DefectType.LOGIC_ERROR,    # dict.fromkeys(cles, []) : une seule liste partagée
             "F821": DefectType.RUNTIME_ERROR,    # Undefined name
             "F401": DefectType.STYLE_VIOLATION,  # Unused import
             "F841": DefectType.STYLE_VIOLATION,  # Unused local variable
@@ -86,8 +88,9 @@ class StaticAnalyzer:
         lang = language.lower()
 
         if lang == "python":
-            # Trois outils indépendants : lancés ensemble, on n'attend que le plus lent
-            passes = (self._analyze_python_ruff, self._analyze_python_mypy, self._analyze_python_semgrep)
+            # Outils indépendants : lancés ensemble, on n'attend que le plus lent
+            passes = (self._analyze_python_ruff, self._analyze_python_mypy, self._analyze_python_semgrep,
+                      self._audit_dependencies)
             with ThreadPoolExecutor(max_workers=len(passes)) as pool:
                 return [c for found in pool.map(lambda run: run(path), passes) for c in found]
         elif lang == "javascript":
@@ -99,6 +102,16 @@ class StaticAnalyzer:
         else:
             print(f"⚠️ Langage '{language}' non supporté par l'analyseur statique.")
             return []
+
+    dependency_note = ""   # une phrase pour le rapport : bibliothèques vérifiées ou non
+
+    def _audit_dependencies(self, path: Path) -> list[DefectCandidate]:
+        self.dependency_note = ""
+        if not settings.DEPS_AUDIT:
+            return []
+        from analyzer.dependency_audit import audit
+        found, self.dependency_note = audit(str(path))
+        return found
 
     # =========================================================================
     # LINTER PYTHON : RUFF
@@ -114,7 +127,7 @@ class StaticAnalyzer:
             *ruff_cmd, "check",
             "--output-format=json",
             "--isolated",   # une configuration Ruff du dépôt, invalide ou très permissive, masquait les défauts
-            "--select=E,F,B,SIM,S",
+            "--select=E,F,B,SIM,S,RUF024",   # Pylint, Pyright et tout Ruff mesurés : 0 vrai bug de plus sur 4, sauf RUF024 (quiz)
             str(path),
         ]
 

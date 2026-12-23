@@ -469,7 +469,13 @@ class RepairOrchestrator:
     def _detect(self, local_path: str, profile) -> list[DefectCandidate]:
         from analyzer.defect_filter import is_example_file, is_test_file
 
-        static = self.static_analyzer.analyze(local_path, language=profile.detected_language)
+        # L'historique Git se télécharge pendant l'analyse statique ; un chargeur de test peut ne pas le proposer
+        from concurrent.futures import ThreadPoolExecutor
+        line_dates = getattr(self.loader, "line_dates", None)
+        with ThreadPoolExecutor(max_workers=1) as history:
+            dating = history.submit(line_dates, local_path, list(profile.source_files)) if line_dates else None
+            static = self.static_analyzer.analyze(local_path, language=profile.detected_language)
+            dates = dating.result() if dating else {}
         if settings.EXCLUDE_EXAMPLES:
             static = [c for c in static if not is_example_file(c.file_path)]
         # Recoupement du tri : règles Ruff par fichier (utile seulement si Ruff a réellement tourné)
@@ -501,10 +507,10 @@ class RepairOrchestrator:
         except (TypeError, ValueError):
             takes_context = False
         # Python : morceaux alignés sur les fonctions ; ailleurs : par lignes. Le budget d'appels va aux morceaux
-        # les plus RISQUÉS de tout le dépôt (signalés par le linter, puis motifs de bornes/None/comparaisons),
+        # les plus RISQUÉS de tout le dépôt (motifs de bornes/None/comparaisons, et code modifié récemment),
         # pas aux premiers de chaque fichier : un bug ligne 4 000 d'un gros fichier n'est plus jamais ignoré d'office.
-        from analyzer.code_units import risk_score, split_units
-        ranked: list[tuple[tuple, int, tuple[str, int, str, list, str]]] = []
+        from analyzer.code_units import reading_order, risk_score, split_units
+        ranked: list[tuple[float, int, tuple[str, int, str, list, str]]] = []
         for rel in files:
             code = (root / rel).read_text(encoding="utf-8-sig", errors="ignore")
             file_signals = [c for c in static if c.file_path == rel]
@@ -518,13 +524,17 @@ class RepairOrchestrator:
             for offset, chunk in chunks:
                 signals_in_chunk = [c for c in file_signals
                                     if offset < c.line_start <= offset + chunk.count("\n") + 1]
-                priority = (-len(signals_in_chunk), -risk_score(chunk))
+                priority = -risk_score(chunk)
                 per_file.append((priority, len(ranked) + len(per_file), (rel, offset, chunk, signals_in_chunk, ctx)))
             per_file.sort(key=lambda x: x[0])
             if settings.LLM_MAX_CHUNKS_PER_FILE > 0:
                 per_file = per_file[: settings.LLM_MAX_CHUNKS_PER_FILE]
             ranked += per_file
         ranked.sort(key=lambda x: x[0])
+        if any(dates.values()):
+            newest = [max(dates.get(rel, [])[offset:offset + chunk.count("\n") + 1], default=0)
+                      for _, _, (rel, offset, chunk, _, _) in ranked]
+            ranked = [ranked[i] for i in reading_order([-item[0] for item in ranked], newest)]
         self._units_total = len(ranked)
         self.localization_used = False
         if settings.LLM_MAX_DETECT_CALLS > 0 and len(ranked) > settings.LLM_MAX_DETECT_CALLS:
@@ -559,7 +569,6 @@ class RepairOrchestrator:
 
         # Les appels LLM sont dominés par la latence réseau : on les parallélise (borné pour les quotas gratuits)
         # Les morceaux les plus risqués partent d'abord : si le temps manque, ce sont les moins suspects qui restent
-        from concurrent.futures import ThreadPoolExecutor
         workers = max(1, min(settings.LLM_DETECT_WORKERS, len(ranked) or 1))
         strong = self.strong_detector
         with ThreadPoolExecutor(max_workers=workers) as pool, ThreadPoolExecutor(max_workers=8) as strong_pool:
@@ -571,11 +580,13 @@ class RepairOrchestrator:
         llm = [c for _, found in in_repo_order for c in found]
 
         self.detection_coverage = self._coverage_note(len(ranked) - len(unread), self._units_total, sources,
-                                                      self.localization_used, late=len(unread))
+                                                      self.localization_used, late=len(unread),
+                                                      recent=any(dates.values()))
         if strong:
             read = sum(n for name, n in strong.sources.items() if name != "aucune réponse")
             self.detection_coverage += (f" Relecture par un modèle fort : {read} morceau(x), les plus risqués d'abord"
                                         f" ({', '.join(sorted(n for n in strong.sources if n != 'aucune réponse')) or 'aucune réponse'}).")
+        self.detection_coverage = f"{self.detection_coverage} {getattr(self.static_analyzer, 'dependency_note', '')}".strip()
         if skipped_files:
             self.detection_coverage += (f" Attention : {skipped_files} fichier(s) NON lus par l'IA "
                                         f"(réglage MAX_LLM_FILES={self.max_llm_files} ; 0 = tous).")
@@ -584,8 +595,7 @@ class RepairOrchestrator:
     def _rag_rerank(self, ranked: list) -> list:
         """
         RAG de localisation : budget insuffisant pour tout lire, on combine (par les RANGS, méthode de Borda)
-        le score de risque lexical et la similarité avec des motifs de bugs logiques. Les morceaux signalés
-        par le linter restent en tête. Échec (embeddings indisponibles) : ordre inchangé.
+        le score de risque lexical et la similarité avec des motifs de bugs logiques. Échec (embeddings indisponibles) : ordre inchangé.
         """
         try:
             from rag.localizer import similarity_scores
@@ -597,14 +607,15 @@ class RepairOrchestrator:
             # Rang « de compétition » : des valeurs égales partagent le même rang (sinon l'ordre du fichier départage)
             return [sum(1 for w in values if w > v) for v in values]
 
-        risk = ranks([-item[0][1] for item in ranked])      # item[0] = (-nb signaux, -risque)
+        risk = ranks([-item[0] for item in ranked])      # item[0] = -risque
         similarity = ranks(sem)
-        order = sorted(range(len(ranked)), key=lambda i: (ranked[i][0][0], risk[i] + similarity[i]))
+        order = sorted(range(len(ranked)), key=lambda i: risk[i] + similarity[i])
         self.localization_used = True
         return [ranked[i] for i in order]
 
     @staticmethod
-    def _coverage_note(asked: int, total: int, sources, localized: bool = False, late: int = 0) -> str:
+    def _coverage_note(asked: int, total: int, sources, localized: bool = False, late: int = 0,
+                       recent: bool = False) -> str:
         """Une ligne honnête pour le rapport : combien de morceaux de code l'IA a lus, et QUI a répondu."""
         if not total:
             return ""
@@ -612,7 +623,7 @@ class RepairOrchestrator:
         note = f"Détection IA : {max(0, asked - silent)} morceau(x) de code lu(s) sur {total}"
         capped = total - asked - late
         if capped > 0:
-            how = "risque + RAG de localisation" if localized else "risque"
+            how = "risque + RAG de localisation" if localized else "risque + code récent" if recent else "risque"
             note += (f" (budget LLM_MAX_DETECT_CALLS atteint : choix par {how}, "
                      f"les {capped} jugés les moins suspects n'ont pas été lus)")
         if late:
@@ -687,7 +698,7 @@ class RepairOrchestrator:
             outcome.status, outcome.reason = DefectStatus.SKIPPED, f"Fichier illisible : {exc}"
             return outcome
 
-        from repair.patch_guards import is_tool_only
+        from repair.patch_guards import is_dependency, is_tool_only
         started, style = time.time(), is_tool_only(candidate)
         # Mise en forme : aucun comportement à tester, Ruff répond toujours pareil -> ni test rouge ni 2e essai
         fixed_test, pre_analysis, red_output = ("", None, "") if style else self._prepare_red_test(
@@ -713,7 +724,8 @@ class RepairOrchestrator:
                                                 source_code=source, patch_index=idx, feedback=feedback, **extra)
                 if patch is None:
                     attempt.retryable, attempt.feedback = workflow.feedback_no_patch()
-                    attempt.outcome = ("Mise en forme que Ruff ne sait pas corriger seul : à faire à la main (aucun appel IA)."
+                    attempt.outcome = ("Aucune version corrigée utilisable : à traiter à la main." if is_dependency(candidate)
+                                       else "Mise en forme que Ruff ne sait pas corriger seul : à faire à la main (aucun appel IA)."
                                        if style else "Aucun patch exploitable généré.")
                 else:
                     patch = patch.model_copy(update={"patch_id": f"PATCH-{idx:03d}.{iteration}"})

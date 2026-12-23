@@ -226,8 +226,12 @@ def _flagged_lines(code: str, rule: str) -> list[tuple[int, str]] | None:
 _TOOL_ONLY = re.compile(r"(E[1-5]|W\d|F401$)")
 
 
+def is_dependency(candidate) -> bool:
+    return (candidate.linter_rule or "").startswith("OSV:")
+
+
 def is_tool_only(candidate) -> bool:
-    return (candidate.language.lower() == "python"
+    return is_dependency(candidate) or (candidate.language.lower() == "python"
             and _TOOL_ONLY.match((candidate.linter_rule or "").upper()) is not None)
 
 

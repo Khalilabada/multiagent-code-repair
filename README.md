@@ -294,10 +294,18 @@ Les 6 skills de `backend/skills/` (préflight, analyse statique, recherche RAG, 
 sont exposées comme outils MCP. Ouvrir un client MCP à la racine du projet : il lit `.mcp.json` et demande d'autoriser
 `code-repair-skills`. Le pipeline web appelle les mêmes composants directement, sans passer par les skills.
 
+### Bibliothèques vulnérables et dépôts mélangés
+
+- Les versions fixées (`nom==1.2.3`) des fichiers `requirements*.txt` sont comparées à la base publique OSV, sans IA. La version
+  corrigée est installée dans la sandbox et la suite de tests est relancée. Seuls le nom et la version de chaque bibliothèque
+  sont envoyés à osv.dev ; `DEPS_AUDIT=false` désactive ce contrôle.
+- Un dépôt mélangé (ex. `backend/` Python + `frontend/` JavaScript) est accepté : seule la partie Python est analysée, et le
+  rapport dit ce qui ne l'a pas été.
+
 ### Limites connues
 
-- La **preuve par tests** (sandbox Docker + pytest) n'existe que pour **Python** ; pour JavaScript, Java et Go les patchs restent « à revoir par un humain » (`AUDIT_ONLY`).
-- Les analyses sont conservées en mémoire (perdues au redémarrage de l'API) ; une seule analyse à la fois par défaut (`API_MAX_CONCURRENT_JOBS`).
+- La **preuve par tests** (sandbox Docker + pytest) n'existe que pour **Python** ; un dépôt sans aucun fichier Python est refusé dès le départ.
+- Les résultats sont conservés sur disque (`JOBS_DIR`), mais une analyse en cours est interrompue par un redémarrage de l'API ; une seule analyse à la fois par défaut (`API_MAX_CONCURRENT_JOBS`).
 - Définir `API_KEY` dans `.env` pour exiger l'en-tête `X-API-Key` sur `POST /analyze` (le navigateur n'envoie pas d'en-tête sur le flux SSE, qui reste ouvert).
 
 ## Évaluation scientifique (benchmark)

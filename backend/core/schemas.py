@@ -343,6 +343,8 @@ class DefectCandidate(BaseModel):
     confidence       : float = Field(ge=0.0, le=1.0, description="Score de confiance entre 0.0 et 1.0")
     detection_source : DetectionSource = Field(default=DetectionSource.LINTER, description="Origine du signal")
     rag_context      : str | None = Field(None, description="Connaissance RAG associée pour guider la réparation")
+    fixed_version    : str | None = Field(None, description="Bibliothèque vulnérable : version corrigée à installer")
+    severity         : Severity | None = Field(None, description="Gravité publiée (bibliothèque vulnérable) ; sinon déduite du type")
     triage_verdict   : str | None = Field(None, description="Vérification IA : REAL (bug confirmé) | NOISE (bruit) | UNSURE")
     triage_reason    : str | None = Field(None, description="Justification du verdict de la vérification IA")
 

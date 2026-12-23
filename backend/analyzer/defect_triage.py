@@ -175,8 +175,8 @@ class DefectTriager:
     # ------------------------------------------------------------------
     def triage(self, repo_path: str, candidates: list[DefectCandidate]) -> list[DefectCandidate]:
         """Retourne la même liste (même ordre) avec triage_verdict / triage_reason renseignés quand le LLM a tranché."""
-        # Un recoupement déterministe a déjà conclu au bruit : l'avis de l'IA l'écrasait
-        chosen = [c for c in candidates if triage_class(c) != "hygiene" and c.triage_verdict != NOISE]
+        # Un recoupement déterministe a déjà conclu (bruit, ou vulnérabilité publiée) : l'avis de l'IA l'écrasait
+        chosen = [c for c in candidates if triage_class(c) != "hygiene" and c.triage_verdict is None]
         # Les bugs « de sens » trouvés par l'IA passent avant les avertissements de sécurité du linter (S603...) :
         # ce sont eux qui contiennent les vrais bugs, ils ne doivent pas être écartés par le plafond.
         chosen.sort(key=lambda c: triage_class(c) == "audit")

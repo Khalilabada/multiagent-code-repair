@@ -128,6 +128,7 @@ class Settings(BaseSettings):
     ROUTER_ADAPTIVE         : bool = True   # essaie d'abord le fournisseur LLM le plus rapide et le plus fiable (mesuré)
     SEMGREP_ENABLED         : bool = True   # règles Semgrep locales (analyzer/semgrep_rules.yml)
     SEMGREP_TIMEOUT         : int  = 120
+    DEPS_AUDIT              : bool = True   # bibliothèques vulnérables : nom et version envoyés à osv.dev (false = rien n'est envoyé)
     TRIAGE_MAX_CANDIDATES   : int  = 40     # candidats vérifiés (les mieux classés hors hygiène)
     TRIAGE_BATCH            : int  = 8      # candidats par appel LLM
 

@@ -106,6 +106,9 @@ class LLMRouter:
             model = getattr(settings, f"{n}_MODEL", "").strip()
             if key and base and model:
                 self._add_cloud(f"{n}/{model}", f"{base}/chat/completions", key, model)
+                # Quota séparé par modèle : le 2e modèle Groq sait corriger, mais détecte mal (0 à 1 bug sur 4)
+                if task in ("analysis", "patch") and "api.groq.com" in base and settings.GROQ_MODEL2:
+                    self._add_cloud(f"{n}/{settings.GROQ_MODEL2}", f"{base}/chat/completions", key, settings.GROQ_MODEL2)
         if task == "strong_detection":
             google = [c for c in self.cloud if "generativelanguage.googleapis.com" in c.url]
             self.cloud = []
