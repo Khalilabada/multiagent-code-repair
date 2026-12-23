@@ -65,6 +65,9 @@ class AnalyzeRequest(BaseModel):
     validate_patches: bool = Field(True, description="Valider chaque patch dans la sandbox Docker")
     review_defects: bool = Field(False, description="Pause humaine après la détection : vous choisissez les défauts à réparer")
 
+    symptom: str = Field("", max_length=50_000,
+                         description="Test qui échoue, chemin d'un test du dépôt ou message d'erreur : seul ce défaut est cherché")
+
     @field_validator("repo_url")
     @classmethod
     def _check_url(cls, v: str) -> str:
@@ -191,7 +194,9 @@ def create_app(manager: JobManager | None = None) -> FastAPI:
     @app.post("/analyze", status_code=202)
     def analyze(req: AnalyzeRequest):
         options: dict[str, object] = {"validate": req.validate_patches}
-        if req.review_defects:
+        if req.symptom.strip():
+            options["symptom"] = req.symptom   # un seul défaut, déjà désigné : pas de pause pour choisir
+        elif req.review_defects:
             options["review"] = True
         if req.max_defects is not None:
             options["max_defects"] = req.max_defects

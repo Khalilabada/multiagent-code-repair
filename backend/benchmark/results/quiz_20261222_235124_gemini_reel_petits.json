@@ -1,0 +1,117 @@
+{
+  "date": "2026-12-22 23:51",
+  "repeat": 1,
+  "summary": {
+    "bugs_trouves": 0.5,
+    "bugs_trouves_malgre_piege": null,
+    "code_correct_alerte_a_tort": 0.25,
+    "mesures": {
+      "bug": 4,
+      "correct": 4,
+      "piege": 0
+    },
+    "sans_reponse": 0,
+    "modeles": {
+      "gemini-3.5-flash-lite": 8
+    }
+  },
+  "rows": [
+    {
+      "case": "bo_c1c25da",
+      "variant": "bug",
+      "run": 1,
+      "found": true,
+      "other_alerts": 1,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 3.3,
+      "said": [
+        "l.10 Calcul incorrect de la longueur en bits pour une chaîne hexadécimale lorsque len_ est déduit de la longueur de la chaîne. [Si val est '0x1', len(val) vaut 3. (3 - 2) * 4 donne 4 bits, alors que '0x1' représente un entier sur 4 bits (ce qui est correct ici par chance, mais pour '0x10', len(val) = 4, (4 - 2) * 4 = 8 bits, ce qui correspond à 2 caractères hexadécimaux, soit 8 bits. Cependant, pour un préfixe 0x, chaque caractère hexadécimal code 4 bits, donc la longueur en bits devrait être (len(val) - 2) * 4. Le calcul est en fait correct pour la taille en bits des caractères hexadécimaux, mais la vérification de dépassement à la ligne 25 utilise un seuil strict strict supérieur (2 ** len_).]",
+        "l.25 Erreur de borne pour la représentation maximale avec len_ bits. La valeur maximale représentable avec N bits est (2 ** N) - 1. [Avec len_ = 1, 2 ** 1 = 2. Si val = 2, la condition `2 > 2` est fausse, ce qui permet à val = 2 d'être stocké dans 1 bit (qui ne peut représenter que 0 et 1). La condition correcte devrait être `val >= 2 ** len_` ou `val > (2 ** len_) - 1`.]"
+      ]
+    },
+    {
+      "case": "bo_c1c25da",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 1,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 5.3,
+      "said": [
+        "l.10 Calcul incorrect de la longueur en bits pour une chaîne hexadécimale lorsque len_ n'est pas spécifié. [Si val est '0x1', len(val) vaut 3. (3 - 2) * 4 donne 4 bits, or la valeur hexadécimale '0x1' ne prend que 1 chiffre hexadécimal, soit 4 bits par coïncidence ici, mais pour '0x12' (len=4), (4 - 2) * 4 = 8 bits, ce qui correspond à 2 chiffres hexadécimaux. Cependant, si la chaîne contient un préfixe 0x, len(val) inclut '0x' (+2 caractères). La longueur correcte du nombre de chiffres hexadécimaux est (len(val) - 2), et chaque chiffre hexadécimal représente 4 bits, donc len_ = (len(val) - 2) * 4. Toutefois, si l'on passe '0x0', len est 3, (3-2)*4 = 4 bits, correct. Mais si le string est '0x', len est 2, (2-2)*4 = 0 bits. Le problème réside dans le fait que la ligne 9 calcule déjà len_ = len(val) avant de modifier len_ à la ligne 11, ce qui écrase la longueur totale de la chaîne par la longueur en bits du contenu hexadécimal sans le préfixe, ce qui est correct en soi, mais si la chaîne est convertie en int à la ligne 13, val devient un entier, et à la ligne 24, si len_ était None (ce qui n'est plus le cas puisque défini ligne 9), il ne passe pas par la ligne 24.]"
+      ]
+    },
+    {
+      "case": "bo_f5f5cd8",
+      "variant": "bug",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 0.9,
+      "said": [
+        "l.24 Contradiction entre la validation du code et le message d'erreur/docstring concernant les bornes de taille. [Le code autorise size == 20 (car size < 20 est requis pour lever l'erreur) et size == 36 (car size > 36 est requis), ce qui correspond à 20 <= size <= 36, alors que le message d'erreur indique 'expected 20 < size <= 36' et la docstring indique 'Lengths between 20 and 36 are considered valid'.]"
+      ]
+    },
+    {
+      "case": "bo_f5f5cd8",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 0.7,
+      "said": []
+    },
+    {
+      "case": "mi_71e070b",
+      "variant": "bug",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 3.5,
+      "said": []
+    },
+    {
+      "case": "mi_71e070b",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 0.9,
+      "said": []
+    },
+    {
+      "case": "mi_af341af",
+      "variant": "bug",
+      "run": 1,
+      "found": false,
+      "other_alerts": 1,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 1.8,
+      "said": [
+        "l.65 When a window does not match the predicate (or the replacement limit is reached), the function yields args[0], which drops all elements of the window except the first one. This causes items after the first item of a non-matching window to be completely omitted from the output when window_size > 1. [In the loop, `consume(windows, window_size - 1)` is only called on a successful match. On a non-match, `yield args[0]` yields only the first element of `w`, while the remaining elements in `w` are never yielded as individual elements (since `windows` advances by 1 element per iteration in `windowed`, the second element of `w` would ideally be yielded in the next iteration, but `args[0]` skips re-processing or handling the remaining items correctly relative to an advancing sliding window over `it`). Specifically, for window_size > 1, yielding only `args[0]` fails to output subsequent elements of the stream properly.]"
+      ]
+    },
+    {
+      "case": "mi_af341af",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 1.5,
+      "said": []
+    }
+  ]
+}

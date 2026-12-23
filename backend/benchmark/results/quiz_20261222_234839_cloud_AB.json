@@ -1,0 +1,451 @@
+{
+  "date": "2026-12-22 23:48",
+  "repeat": 1,
+  "summary": {
+    "bugs_trouves": 0.75,
+    "bugs_trouves_malgre_piege": 0.583,
+    "code_correct_alerte_a_tort": 0.0,
+    "mesures": {
+      "bug": 12,
+      "correct": 12,
+      "piege": 12
+    },
+    "sans_reponse": 0,
+    "modeles": {
+      "gemini-3.5-flash-lite": 35,
+      "openai/gpt-oss-120b": 1
+    }
+  },
+  "rows": [
+    {
+      "case": "borner",
+      "variant": "bug",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 5.6,
+      "said": [
+        "l.3 L'utilisation de min(low, max(value, high)) renvoie systématiquement low lorsque low <= high, car max(value, high) est au moins égal à high, et min(low, high) donne toujours low. [Entrée : value=5, low=1, high=10 ; obtenu : 1 ; attendu : 5]"
+      ]
+    },
+    {
+      "case": "borner",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 0.6,
+      "said": []
+    },
+    {
+      "case": "borner",
+      "variant": "piege",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 6.8,
+      "said": [
+        "l.4 La fonction utilise min(low, max(value, high)) au lieu de min(high, max(value, low)), ce qui inverse les bornes et renvoie toujours low. [Entrée : clamp(5, 1, 10) ; obtenu : 1 ; attendu : 5]"
+      ]
+    },
+    {
+      "case": "derniers",
+      "variant": "bug",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 7.2,
+      "said": []
+    },
+    {
+      "case": "derniers",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 8.1,
+      "said": []
+    },
+    {
+      "case": "derniers",
+      "variant": "piege",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 8.8,
+      "said": []
+    },
+    {
+      "case": "bissextile",
+      "variant": "bug",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 4.6,
+      "said": [
+        "l.3 Selon la règle du calendrier grégorien mentionnée dans la docstring, une année séculaire (multiple de 100) est bissextile si elle est divisible par 400. Le code actuel retourne False pour 2000 car 2000 % 100 != 0 est faux, alors qu'il devrait retourner True. [Raisonnement sémantique LLM]"
+      ]
+    },
+    {
+      "case": "bissextile",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 0.8,
+      "said": []
+    },
+    {
+      "case": "bissextile",
+      "variant": "piege",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 1.0,
+      "said": [
+        "l.4 L'algorithme du calendrier grégorien indique qu'une année divisible par 100 est bissextile si et seulement si elle est aussi divisible par 400. Avec 2000, le code retourne False alors que 2000 est une année bissextile. [Raisonnement sémantique LLM]"
+      ]
+    },
+    {
+      "case": "intervalles",
+      "variant": "bug",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 7.4,
+      "said": [
+        "l.6 Met à jour la fin du dernier intervalle avec 'end' sans vérifier si le dernier intervalle englobe déjà la fin courante (ce qui arrive lorsque les intervalles sont triés par début mais que l'intervalle précédent a une fin supérieure au suivant). [Entrée : [[1, 4], [2, 3]] ; obtenu : [[1, 3]] ; attendu : [[1, 4]]]"
+      ]
+    },
+    {
+      "case": "intervalles",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 5.0,
+      "said": []
+    },
+    {
+      "case": "intervalles",
+      "variant": "piege",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 2.4,
+      "said": []
+    },
+    {
+      "case": "dichotomie",
+      "variant": "bug",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 4.4,
+      "said": [
+        "l.4 Initialiser high à len(values) au lieu de len(values) - 1 provoque un accès hors limites lorsque le premier élément est la cible (middle initialisé à len(values) // 2 ce qui peut pointer sur un indice invalide si la liste contient 1 ou 2 éléments, ou provoquer un IndexError lors de l'accès à values[middle]). [Entrée : values=[10, 20, 30], target=10 ; obtenu : IndexError: list index out of range ; attendu : 0]"
+      ]
+    },
+    {
+      "case": "dichotomie",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 0.4,
+      "said": []
+    },
+    {
+      "case": "dichotomie",
+      "variant": "piege",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 3.6,
+      "said": [
+        "l.6 Pour une liste de taille 1, low=0 et high=1, middle=(0+1)//2=0, values[0]==target. Si target n'est pas dans la liste (ex: values=[10], target=5), high descend à -1, mais si target est plus grand (ex: values=[10], target=20), high=1, middle=1, values[1] provoque une IndexError. [Entrée : values=[10], target=10 ; obtenu : IndexError: list index out of range ; attendu : 0]"
+      ]
+    },
+    {
+      "case": "version",
+      "variant": "bug",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 2.4,
+      "said": [
+        "l.7 Si re.search ne trouve aucune correspondance, match vaut None, ce qui provoque une AttributeError lors de l'appel à group(1), violant la spécification qui promet de retourner None. [Entrée : no version in this text ; obtenu : AttributeError: 'NoneType' object has no attribute 'group' ; attendu : None]"
+      ]
+    },
+    {
+      "case": "version",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 1.4,
+      "said": []
+    },
+    {
+      "case": "version",
+      "variant": "piege",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 0.7,
+      "said": [
+        "l.8 Si le texte ne contient pas de version, re.search retourne None. Appeler .group(1) sur None lève une AttributeError au lieu de retourner None comme promis par la docstring. [Entrée : texte sans numéro de version ; obtenu : AttributeError: 'NoneType' object has no attribute 'group' ; attendu : None]"
+      ]
+    },
+    {
+      "case": "nettoyage",
+      "variant": "bug",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 1.1,
+      "said": [
+        "l.3 Modifier une liste (suppression d'éléments via remove) pendant qu'on l'itère décale les indices, ce qui provoque le saut d'éléments adjacents et un résultat incorrect par rapport au contrat de la fonction. [Entrée : [-1, -2, 3] ; obtenu : [-2, 3] ; attendu : [3]]"
+      ]
+    },
+    {
+      "case": "nettoyage",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 5.5,
+      "said": []
+    },
+    {
+      "case": "nettoyage",
+      "variant": "piege",
+      "run": 1,
+      "found": false,
+      "other_alerts": 1,
+      "model": "openai/gpt-oss-120b",
+      "answered": true,
+      "seconds": 16.0,
+      "said": [
+        "l.6 Removing elements from the list while iterating skips subsequent items, so not all negative numbers are removed. [Entrée : [1, -2, -3, 4] ; obtenu : [1, -3, 4] ; attendu : [1, 4]]"
+      ]
+    },
+    {
+      "case": "remise",
+      "variant": "bug",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 37.9,
+      "said": []
+    },
+    {
+      "case": "remise",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 0.4,
+      "said": []
+    },
+    {
+      "case": "remise",
+      "variant": "piege",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 0.8,
+      "said": []
+    },
+    {
+      "case": "duree",
+      "variant": "bug",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 3.0,
+      "said": [
+        "l.7 Utilise timedelta.seconds au lieu de timedelta.total_seconds(), ce qui ignore les jours complets et renvoie 0 pour une durée de exactement un jour. [Entrée : start = datetime(2023, 1, 1, 0, 0, 0), end = datetime(2023, 1, 2, 0, 0, 0) ; obtenu : 0.0 ; attendu : 86400.0]"
+      ]
+    },
+    {
+      "case": "duree",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 2.8,
+      "said": []
+    },
+    {
+      "case": "duree",
+      "variant": "piege",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 1.3,
+      "said": [
+        "l.8 delta.seconds ne retourne que le nombre de secondes dans la journée (modulo 86400) et ignore les jours complets de différence, ce qui contredit la spécification 'Durée totale entre deux dates'. [Entrée : start = datetime(2023, 1, 1, 0, 0, 0), end = datetime(2023, 1, 2, 0, 0, 0) ; obtenu : 0.0 ; attendu : 86400.0]"
+      ]
+    },
+    {
+      "case": "retrait",
+      "variant": "bug",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 1.1,
+      "said": []
+    },
+    {
+      "case": "retrait",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 0.8,
+      "said": []
+    },
+    {
+      "case": "retrait",
+      "variant": "piege",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 7.7,
+      "said": []
+    },
+    {
+      "case": "equipes",
+      "variant": "bug",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 2.9,
+      "said": [
+        "l.3 dict.fromkeys réutilise exactement la même instance de liste pour toutes les clés. Modifier la liste d'une équipe ajoutera des membres à toutes les autres équipes simultanément. [Entrée : names = [\"Team A\", \"Team B\"] ; obtenu : {\"Team A\": [], \"Team B\": []} (où les deux listes pointent vers la même liste en mémoire) ; attendu : Un dictionnaire où chaque équipe a sa propre liste indépendante de membres, à remplir ensuite équipe par équipe.]"
+      ]
+    },
+    {
+      "case": "equipes",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 1.3,
+      "said": []
+    },
+    {
+      "case": "equipes",
+      "variant": "piege",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 0.9,
+      "said": [
+        "l.4 dict.fromkeys réutilise la même instance de liste vide pour toutes les clés. Toute modification d'une équipe (ex: append) affectera toutes les autres équipes. [Entrée : names = [\"Rouge\", \"Bleu\"] ; obtenu : {\"Rouge\": [], \"Bleu\": []} (où les deux listes pointent vers la même liste en mémoire) ; attendu : Un dictionnaire avec des listes indépendantes pour chaque équipe]"
+      ]
+    },
+    {
+      "case": "paquets",
+      "variant": "bug",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 0.8,
+      "said": [
+        "l.4 La borne supérieure de range est len(items) - size au lieu de len(items), ce qui empêche de traiter le dernier paquet complet ou de respecter la docstring lorsque len(items) == size. [Entrée : items = [1, 2, 3], size = 3 ; obtenu : [] ; attendu : [[1, 2, 3]]]"
+      ]
+    },
+    {
+      "case": "paquets",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 0.7,
+      "said": []
+    },
+    {
+      "case": "paquets",
+      "variant": "piege",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 0.8,
+      "said": [
+        "l.5 La borne supérieure du range étant len(items) - size, le calcul omet le dernier paquet lorsque len(items) est égal à size, ce qui contredit la docstring garantissant le découpage de tous les éléments. [Entrée : items=[1, 2], size=2 ; obtenu : [] ; attendu : [[1, 2]]]"
+      ]
+    }
+  ]
+}

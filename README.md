@@ -8,7 +8,7 @@
 | **Année** | 2026 – 2027 |
 | **Langages Supportés** | Python (V1, CdC §4.1) ; JavaScript/TypeScript, Java et Go détectés mais refusés au préflight (prévus en V2) |
 | **Stack Principale** | FastAPI, React + Vite + Tailwind, Docker Sandboxes, ChromaDB, orchestrateur Python maison |
-| **Statut** | US01 à US11 implémentées (analyse → réparation → validation Docker → mémoire → orchestration → skills → IA frugale → interface web) |
+| **Statut** | Prototype fonctionnel de bout en bout. Solide sur la preuve des corrections, encore faible sur la détection de vrais bugs (voir « Évaluation scientifique ») |
 
 ---
 
@@ -208,7 +208,7 @@ python tests/test_us03_pipeline.py --real-repos
 | **Environnements Sandbox** | Docker (`sandbox-python`, `sandbox-node`, `sandbox-java`, `sandbox-go`) |
 | **Linters & Qualité** | Ruff, ESLint, Checkstyle, Golangci-lint |
 | **Orchestration Multi-Agents**| Orchestrateur Python maison (`orchestrator/workflow.py`) |
-| **LLMs Supportés** | Ollama (`qwen2.5-coder`), OpenRouter (`claude-3.5-sonnet`) |
+| **LLMs Supportés** | Ollama (`qwen2.5-coder:7b`), et toute API compatible OpenAI : Gemini, Groq, OpenRouter, Mistral, NVIDIA (réglages dans `backend/.env.example`) |
 | **Backend API** | FastAPI + Uvicorn |
 | **Frontend UI** | React 19 + Vite + Tailwind CSS v3 |
 
@@ -282,11 +282,24 @@ L'orchestrateur s'utilise aussi en ligne de commande (sans Docker avec `--no-val
 
 ```powershell
 cd backend
-pytest                                   # tests hermétiques (sans LLM ni réseau) : US05 à US12
+pytest                                   # tests hermétiques (sans LLM ni réseau) : US05 à US32
 pytest --ignore=tests/test_us06_pipeline.py   # idem sans Docker
 $env:RUN_LIVE_TESTS=1 ; pytest           # ajoute les scénarios live US01-US04 + E2E (vrais LLM, réseau)
 cd ..\frontend ; npm run build          # vérifie que le frontend compile
 ```
+
+### Départ par symptôme (recommandé quand on connaît le problème)
+
+Au lieu de lire tout le dépôt, le système part de ce que vous observez : le code d'un test qui échoue, le chemin d'un test du
+dépôt, ou un message d'erreur. Champ « Symptôme » de l'interface, `"symptom"` dans `POST /analyze`, ou en ligne de commande :
+
+```powershell
+python -m orchestrator --url <URL> --symptom test_qui_echoue.py
+```
+
+Le test est exécuté dans la sandbox en notant les fonctions qu'il traverse ; l'IA cherche la cause dans celles-ci seulement. Le test
+fourni n'est jamais réécrit et sert de preuve, avec les tests du dépôt. Avec un message d'erreur seul, l'IA doit écrire le test.
+Mesure : `python -m benchmark.run_benchmark --real --symptom` (réparation d'un bug signalé, pas détection).
 
 ### Utiliser les skills depuis un agent (MCP)
 
@@ -315,7 +328,7 @@ un 3e bug est trouvé mais un ancien test du dépôt exige le comportement bogu�
 
 - La **preuve par tests** (sandbox Docker + pytest) n'existe que pour **Python** ; un dépôt sans aucun fichier Python est refusé dès le départ.
 - Les résultats sont conservés sur disque (`JOBS_DIR`), mais une analyse en cours est interrompue par un redémarrage de l'API ; une seule analyse à la fois par défaut (`API_MAX_CONCURRENT_JOBS`).
-- Définir `API_KEY` dans `.env` pour exiger l'en-tête `X-API-Key` sur `POST /analyze` (le navigateur n'envoie pas d'en-tête sur le flux SSE, qui reste ouvert).
+- Définir `API_KEY` dans `backend/.env` pour exiger l'en-tête `X-API-Key` sur toute l'API, sauf `/` et `/health`. Mettre la même valeur dans `frontend/.env.local` : le proxy de Vite l'ajoute à chaque appel, flux SSE compris.
 
 ## Évaluation scientifique (benchmark)
 

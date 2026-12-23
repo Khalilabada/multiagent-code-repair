@@ -1,0 +1,117 @@
+{
+  "date": "2026-12-22 23:45",
+  "repeat": 1,
+  "summary": {
+    "bugs_trouves": 0.5,
+    "bugs_trouves_malgre_piege": null,
+    "code_correct_alerte_a_tort": 0.25,
+    "mesures": {
+      "bug": 4,
+      "correct": 4,
+      "piege": 0
+    },
+    "sans_reponse": 0,
+    "modeles": {
+      "gemini-3.5-flash-lite": 8
+    }
+  },
+  "rows": [
+    {
+      "case": "bo_c1c25da",
+      "variant": "bug",
+      "run": 1,
+      "found": true,
+      "other_alerts": 1,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 9.9,
+      "said": [
+        "l.25 Erreur de borne (off-by-one) pour la validation de la valeur maximale représentable par un nombre de bits donné. [Avec len_=1, 2 ** 1 vaut 2. La condition `val > 2 ** 1` autorise val=2 (qui s'écrit '10' en binaire, nécessitant 2 bits et non 1). La limite supérieure exclusive pour `len_` bits est `2 ** len_ - 1` (ou `val >= 2 ** len_`).]",
+        "l.10 Calcul incorrect de la longueur en bits lors de l'initialisation avec une chaîne hexadécimale sans len_ explicite. [Si val est '0x1', len(val) est 3. (3 - 2) * 4 donne 4 bits, alors que '0x1' ne représente que 4 bits (ce qui est correct ici), mais pour '0x12', len(val) est 4, donc (4 - 2) * 4 = 8 bits, ce qui correspond à 2 caractères hexadécimaux. Cependant, si la chaîne a un nombre impair de caractères après '0x' ou si le préfixe est compté de manière rigide sans tenir compte de la représentation réelle des nibbles, le calcul peut omettre des bits significatifs ou surévaluer. Plus précisément, chaque chiffre hexadécimal représente 4 bits, donc la longueur en bits devrait être `(len(val) - 2) * 4`, ce qui est correct, mais si `len_` est fourni explicitement, la logique saute cette étape.]"
+      ]
+    },
+    {
+      "case": "bo_c1c25da",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 3,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 7.4,
+      "said": [
+        "l.8 Calcul incorrect de la longueur en bits pour une chaîne hexadécimale préfixée par '0x' lorsque len_ n'est pas spécifié. [Pour val = '0x1', len(val) est 3. Le calcul (3 - 2) * 4 donne 4 bits, mais '0x1' représente la valeur 1 qui nécessite logiquement 1 bit ou au moins s'appuie sur la valeur entière. De plus, len(val) compte le préfixe '0x' dans la longueur initiale avant de soustraire 2, ce qui fausse le nombre de bits pour les représentations hexadécimales non padnées.]",
+        "l.57 Opération de décalage à gauche non vérifiée sur le type de 'other' et manipulation incorrecte si 'other' n'est pas un entier, ou absence de gestion de la taille résultante. [Si 'other' n'est pas un entier ou si son type déclenche une exception lors de l'addition avec self.len (ex: TypeError), le code plantera. De plus, un décalage à gauche augmente la valeur par des zéros à droite, augmentant la longueur, mais la sémantique des bits peut nécessiter un masquage ou une validation stricte.]",
+        "l.60 Un décalage à droite réduit la valeur mais soustraire 'other' de self.len peut conduire à une longueur négative si self.len - other < 0, ce qui provoquera une erreur de validation dans le constructeur de Bits. [Si self.len est 4 et qu'on fait un décalage de 5 (self >> 5), self.len - other devient -1, ce qui déclenchera une exception ValueError dans __init__ (car len_ < 0 ou non géré correctement pour la représentation).]"
+      ]
+    },
+    {
+      "case": "bo_f5f5cd8",
+      "variant": "bug",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 4.2,
+      "said": [
+        "l.24 Le message d'erreur contredit la condition et la documentation pour la borne inférieure. [La docstring (ligne 15) indique 'Lengths between 20 and 36 are considered valid' (inclusif). La condition size < 20 autorise size = 20, ce qui est correct par rapport à la docstring, mais le message d'erreur indique '20 < size', ce qui exclut 20 par erreur.]"
+      ]
+    },
+    {
+      "case": "bo_f5f5cd8",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 0.4,
+      "said": []
+    },
+    {
+      "case": "mi_71e070b",
+      "variant": "bug",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 4.9,
+      "said": []
+    },
+    {
+      "case": "mi_71e070b",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 2.5,
+      "said": []
+    },
+    {
+      "case": "mi_af341af",
+      "variant": "bug",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 1.4,
+      "said": []
+    },
+    {
+      "case": "mi_af341af",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "gemini-3.5-flash-lite",
+      "answered": true,
+      "seconds": 1.3,
+      "said": []
+    }
+  ]
+}

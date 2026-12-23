@@ -164,3 +164,21 @@ def test_propriete_reconnue_malgre_une_fonction_du_meme_nom(tmp_path):
                                    "def idle():\n    return s.idle\n", encoding="utf-8")
     claim = cand(11).model_copy(update={"code_snippet": "return s.idle", "description": "`idle` : bound method renvoyée, non appelée"})
     assert crosscheck_properties(str(tmp_path), [claim])[0].triage_verdict == NOISE
+
+
+def test_lecture_rapide_raisonne_par_ecrit_avant_de_conclure():
+    """Mesuré : en réponse directe, le modèle rapide disait « [] » en 1 s et comprenait 3 vrais bugs sur 39, contre 6."""
+    from types import SimpleNamespace
+
+    from analyzer.llm_detector import LLMDetector
+
+    asked = {}
+
+    def chat(prompt, system_prompt=""):
+        asked.update(prompt=prompt, system=system_prompt)
+        return ('RAISONNEMENT\nf(0) : obtenu [1], attendu []\nJSON\n[{"line_start": 2, "code_snippet": "return x", '
+                '"defect_type": "LOGIC_ERROR", "description": "borne"}]'), "gemini-3.5-flash-lite [Cloud]"
+    router = SimpleNamespace(task="detection", use_cloud=True, cloud_model="m", ollama_model="", chat=chat)
+    found = LLMDetector(retriever=object(), router=router).detect_in_code("m.py", "def f(x):\n    return x\n")
+    assert [d.description for d in found] == ["borne"]
+    assert "RAISONNEMENT" in asked["prompt"] and "JSON" not in asked["system"]

@@ -45,12 +45,13 @@ def run_case(case, workdir: Path, args, memory=None) -> dict:
         max_defects=args.max_defects, max_iterations=args.iterations, validate=not args.no_validate,
         generator=PatchGenerator(memory=memory, use_dynamic_rag=memory is not None),
         pipeline_timeout=args.timeout, workspace_dir=str(workdir / "pipeline_ws"),
+        symptom=case.oracle.read_text(encoding="utf-8") if args.symptom else "",
         on_event=(lambda stage, msg, pct: print(f"   [{pct:>3}%] {msg}")) if args.verbose else (lambda *a: None),
     )
     t0 = time.time()
     report = orch.run(str(repo))
     seconds = round(time.time() - t0, 1)
-    row = judge(case, report.outcomes, workdir / "judge", detected=orch.detected)
+    row = judge(case, report.outcomes, workdir / "judge", detected=orch.detected, any_line=args.symptom)
     if report.status.value in ("REJECTED", "FAILED"):   # pas un « bug manqué » : le pipeline n'a pas tourné
         row["verdict"] = f"PIPELINE_{report.status.value}"
         row["reason"] = report.message
@@ -139,6 +140,7 @@ def main() -> int:
     ap.add_argument("--label", default="")
     ap.add_argument("--repeat", type=int, default=1, help="nombre de passages complets (mesure de la variance)")
     ap.add_argument("--real", action="store_true", help="cas réels extraits de dépôts publics (cases_real/)")
+    ap.add_argument("--symptom", action="store_true", help="départ par symptôme : le test de l'auteur est donné au système (mesure la réparation, pas la détection)")
     ap.add_argument("--single-agent", action="store_true", help="référence : un seul appel IA au lieu du pipeline")
     args = ap.parse_args()
 
@@ -176,7 +178,7 @@ def main() -> int:
         summary["proven_fix_rate_std"] = round(statistics.pstdev(per_run), 3)
     meta = {"date": datetime.now().strftime("%Y-%m-%d %H:%M"), "tdd_first": settings.TDD_FIRST, "rag": args.rag,
             "validate": not args.no_validate, "max_defects": args.max_defects, "iterations": args.iterations,
-            "repeat": args.repeat, "agent": "unique" if args.single_agent else "multi"}
+            "repeat": args.repeat, "agent": "unique" if args.single_agent else "multi, test fourni" if args.symptom else "multi"}
     RESULTS_DIR.mkdir(exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S") + (f"_{args.label}" if args.label else "")
     (RESULTS_DIR / f"benchmark_{stamp}.json").write_text(

@@ -148,6 +148,21 @@ class ValidationAgent:
             if deps_dir and cache_dir is None:
                 self.runner.remove_deps(deps_dir)
 
+    def trace_symptom(self, repo_path: str, test_code: str, baseline: TestBaseline) -> tuple[TestRunResult, list[tuple[str, int]]]:
+        """Exécute le test du symptôme sur le code d'origine : (résultat, fonctions traversées par ses échecs)."""
+        from analyzer.symptom import TRACE_FILE, TRACER, read_trace
+        if baseline.sandbox_image and self.runner.mode == "docker":
+            self.runner.image = baseline.sandbox_image
+        iso = self.patcher.create_isolated_workspace(repo_path)
+        try:
+            trace = Path(iso) / TRACE_FILE
+            trace.unlink(missing_ok=True)   # un fichier du dépôt ne doit pas passer pour notre trace
+            target = self._write_test_file(iso, "tests/test_repro_symptome.py", test_code + TRACER)
+            run = self.runner.run_pytest(iso, baseline.deps_dir, [target], timeout=settings.SCOPED_TIMEOUT)
+            return run, read_trace(trace, {t.split("::")[-1].split("[")[0] for t in run.failed_tests})
+        finally:
+            self.patcher.cleanup(iso)
+
     def _install_deps(self, iso: str):
         """(installation, dossier des dépendances, dossier de cache ou None, déjà en cache)."""
         # Cache : mêmes fichiers de dépendances + même image = mêmes paquets. On évite ainsi de

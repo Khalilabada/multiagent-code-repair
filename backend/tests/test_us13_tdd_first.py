@@ -188,3 +188,27 @@ def test_erreur_deplacee_dans_le_test_accuse_le_test():
     assert after("tests/test_repro___init__.py:14: TypeError\n1 failed")
     assert not after("schedule/__init__.py:210: TypeError\n1 failed")              # le patch est en cause
     assert not after("tests/test_repro___init__.py:14: AssertionError\n1 failed")
+
+
+def test_echec_identique_avant_et_apres_accuse_le_test():
+    """Cas réels (schedule fd58070c) : Job(0) ne lance pas la boucle ; un job sans unité s'arrête sur une autre erreur."""
+    from types import SimpleNamespace
+
+    from orchestrator.workflow import test_at_fault as at_fault
+
+    def trace(error, place="tests/test_repro___init__.py:12: Failed"):
+        return f">       ligne\nE       {error}\n\n{place}\n1 failed"
+
+    def fault(red, after, verdict=ValidationVerdict.REJECTED, earlier=None):
+        result = SimpleNamespace(verdict=verdict, error_output=after)
+        return at_fault(red, result, [SimpleNamespace(verdict=ValidationVerdict.REJECTED, error_output=after)]
+                        if earlier is None else earlier)
+    same = trace("Failed: DID NOT RAISE ValueError")
+    assert fault(same, same)
+    assert not fault(same, same, earlier=[])       # un seul patch sans effet : le patch est peut-être faux, pas le test
+    assert not fault(same, same, earlier=[SimpleNamespace(verdict=ValidationVerdict.REGRESSION, error_output="")])
+    assert fault(trace("assert <Job at 0x7f1> is None"), trace("assert <Job at 0x9c2> is None"))
+    assert not fault(same, same, ValidationVerdict.REGRESSION)
+    assert not fault(trace("assert 3 == 5"), trace("assert 4 == 5"))                      # le patch a changé le résultat
+    in_repo = trace("TypeError: x", "schedule/__init__.py:206: TypeError")
+    assert not fault(in_repo, in_repo)                                                    # le défaut est toujours là

@@ -150,6 +150,7 @@ class RepairOrchestrator:
         on_event: EventCallback | None = None,
         select_defects: Callable | None = None,
         triager=None,
+        symptom: str = "",
     ):
         self.workspace_dir = workspace_dir or settings.WORKSPACE_DIR
         self.validate_patches = validate
@@ -164,6 +165,9 @@ class RepairOrchestrator:
         self.static_analyzer, self.detector, self.defect_filter = static_analyzer, detector, defect_filter
         self.analyzer, self.generator, self.reviewer = analyzer, generator, reviewer
         self.validator, self.memory = validator, memory
+        self.symptom = symptom.strip()   # test qui échoue ou message d'erreur : le défaut est cherché à partir de lui
+        self.symptom_router = None       # IA qui le localise ; injectable (tests)
+        self._given_test = ""            # test du symptôme, vérifié ROUGE : imposé à chaque patch, jamais réécrit
         self.triager = triager   # vérification « vrai bug ? » ; créé à la demande pour une vraie exécution
 
         # Point de contrôle humain : select_defects(candidats, présélection) -> {id: indication} ou None
@@ -285,6 +289,9 @@ class RepairOrchestrator:
             if self.validate_patches:
                 baseline_job = _BaselineJob(self.validator, local_path)
 
+            if self.symptom:
+                return self._run_symptom(report, local_path, profile, baseline_job, repo_url)
+
             # --- DETECTION (US03) ---
             stage = report.stage_reached = workflow.next_stage(stage)
             self._emit(stage, "Analyse statique + détection LLM (baseline Docker en parallèle)", 10)
@@ -383,6 +390,77 @@ class RepairOrchestrator:
             if local_path and self.loader is not None:
                 self._safe(report, "nettoyage clone", self.loader.cleanup, local_path)
             self._finalize(report, started)
+
+    def _run_symptom(self, report: PipelineReport, local_path: str, profile, baseline_job, repo_url: str) -> PipelineReport:
+        """Départ par symptôme : ni lecture de tout le dépôt ni tri. Le test fourni sert de preuve."""
+        from analyzer import symptom as sy
+        stage = report.stage_reached = PipelineStage.BASELINE
+        self._emit(stage, "Baseline Docker : dépendances et suite de tests d'origine", 10)
+        baseline = self._abandonable(baseline_job.wait) if baseline_job else None
+        if baseline is not None:
+            report.python_info = baseline.python_info or ""
+            self._report_baseline_health(report, baseline, stage)
+            if baseline.sandbox_error:
+                report.errors.append(f"Sandbox : {baseline.sandbox_error}")
+            else:
+                report.baseline_passed = baseline.test_run.passed
+                report.baseline_failed = baseline.test_run.failed + baseline.test_run.errors
+
+        stage = report.stage_reached = PipelineStage.DETECTION
+        files = [f for f in profile.source_files if f.endswith(".py")]
+        test, text = sy.read_test(self.symptom, local_path), self.symptom
+        if test and (baseline is None or baseline.sandbox_error):
+            report.status, report.message = PipelineStatus.PARTIAL, "Le test fourni ne peut pas être exécuté : sandbox Docker indisponible."
+            return report
+        if test:
+            self._emit(stage, "Exécution du test fourni sur le code d'origine", 30)
+            run, places = self._abandonable(self.validator.trace_symptom, local_path, test, baseline)
+            if run.all_passed:
+                report.message = "Le test fourni PASSE déjà : il ne montre aucun défaut. Rien n'a été modifié."
+                return report
+            if not run.failed or run.timed_out:
+                report.status = PipelineStatus.PARTIAL
+                report.message = f"Le test fourni ne s'exécute pas (import, dépendance ou délai) :\n{(run.output or '')[-600:]}"
+                return report
+            failed = {t.split("::")[-1].split("[")[0] for t in run.failed_tests}
+            self._given_test = sy.only_failing(test, failed)
+            if run.passed:
+                report.diagnostics.append(f"Fichier de test fourni : {run.passed} test(s) déjà réussi(s) mis de côté, {run.failed} en échec gardé(s).")
+            text = f"Test qui échoue :\n{self._given_test[-3500:]}\n\nRésultat :\n{(run.output or '')[-2400:]}"
+        else:
+            places = sy.places_in_text(self.symptom, local_path, files)
+        code = sy.sources(local_path, places, files)
+        if not code:
+            report.message = "Aucune fonction du dépôt n'est liée à ce symptôme : donnez un test qui échoue ou la trace complète de l'erreur."
+            return report
+        self._emit(stage, "Recherche de la cause dans les fonctions exécutées", 40)
+        if self.symptom_router is None:
+            from llm.llm_router import LLMRouter
+            self.symptom_router = LLMRouter(task="patch")
+        self.symptom_router.should_stop = lambda: self._cancelled
+        with self._timed(report, stage):
+            self.detected = self._abandonable(sy.locate, self.symptom_router, text, code, files, local_path)
+        report.defects_detected = len(self.detected)
+        if not self.detected:
+            report.status, report.message = PipelineStatus.PARTIAL, "L'IA n'a proposé aucune cause (modèles indisponibles ou quota épuisé)."
+            return report
+
+        stage = report.stage_reached = PipelineStage.REPAIR
+        with self._timed(report, stage):
+            # Hypothèses d'UN même défaut, l'une après l'autre : on s'arrête à la première correction prouvée
+            for i, candidate in enumerate(self.detected, 1):
+                if self._time_left() <= 0:
+                    break
+                self._emit(stage, f"Hypothèse {i}/{len(self.detected)} : {candidate.file_path}:{candidate.line_start}", 40 + 15 * i)
+                outcome = self._abandonable(self._repair_defect, i, candidate, local_path, baseline, repo_url, stage, 40 + 15 * i)
+                if outcome.status == DefectStatus.FIXED:
+                    if report.outcomes:
+                        report.diagnostics.append(f"{len(report.outcomes)} hypothèse(s) écartée(s) avant la bonne.")
+                    report.outcomes = [outcome]
+                    break
+                report.outcomes.append(outcome)
+        report.stage_reached = PipelineStage.REPORT
+        return report
 
     def _check_together(self, report: PipelineReport, local_path: str, baseline, stage: PipelineStage) -> None:
         """Chaque correction a été prouvée SEULE : on vérifie aussi qu'elles tiennent toutes ensemble."""
@@ -724,8 +802,11 @@ class RepairOrchestrator:
         from repair.patch_guards import is_dependency, is_tool_only
         started, style = time.time(), is_tool_only(candidate)
         # Mise en forme : aucun comportement à tester, Ruff répond toujours pareil -> ni test rouge ni 2e essai
-        fixed_test, pre_analysis, red_output = ("", None, "") if style else self._prepare_red_test(
-            candidate, source, local_path, baseline, stage, progress)
+        if self._given_test:
+            fixed_test, pre_analysis, red_output = self._given_test, None, candidate.evidence
+        else:
+            fixed_test, pre_analysis, red_output = ("", None, "") if style else self._prepare_red_test(
+                candidate, source, local_path, baseline, stage, progress)
 
         # Doute choisi automatiquement : un seul essai. Mesuré sur 28 doutes réparés : 1 seul corrigé
         doubtful = candidate.triage_verdict == "UNSURE" and self.select_defects is None
@@ -772,7 +853,7 @@ class RepairOrchestrator:
                         self._emit(stage, f"   itération {iteration} : validation de {patch.patch_id}", progress)
                         validation = self.validator.validate(local_path, patch, baseline, iteration=iteration)
                         forced = (forced_situation(patch.repro_test_code)
-                                  if validation.verdict == ValidationVerdict.ACCEPTED else "")
+                                  if validation.verdict == ValidationVerdict.ACCEPTED and not self._given_test else "")
                         if forced:   # ni « prouvé » ni mémorisé : la situation testée n'existe peut-être jamais
                             validation = validation.model_copy(update={"verdict": ValidationVerdict.AUDIT_ONLY, "reason": (
                                 f"Protection, pas un bug prouvé : le test passe de rouge à vert, mais il {forced}. "
@@ -797,16 +878,20 @@ class RepairOrchestrator:
                             attempt.retryable, attempt.feedback = fixed_test is None, self._ask_public_api(forced)
                         attempt.outcome = f"{validation.verdict.value} : {validation.reason}"
                         new_test = ""
-                        if fixed_test and iteration < max_iterations and workflow.test_at_fault(red_output, validation):
+                        others = [v for p, v in tried[:-1] if p.replace_block != patch.replace_block]
+                        if fixed_test and not self._given_test and iteration < max_iterations and workflow.test_at_fault(red_output, validation, others):
                             # Le nouveau test est lui aussi vérifié ROUGE sur le code d'origine : la preuve reste entière
                             new_test, _, new_red = self._prepare_red_test(
                                 candidate, source, local_path, baseline, stage, progress, analysis=analysis,
-                                feedback=("Ton test est défectueux : une fois le défaut corrigé, il plante sur une AUTRE erreur. "
-                                          "Initialise complètement les objets, de préférence par l'API publique.\n"
+                                feedback=("Ton test est défectueux : après une correction, il échoue comme avant ou sur une AUTRE erreur. "
+                                          f"Il n'atteint sans doute pas la ligne {candidate.line_start}. Suis le chemin d'un utilisateur, "
+                                          "par les fonctions publiques, jusqu'à cette ligne, avec des objets complets.\n"
                                           f"Trace :\n{(validation.error_output or '')[-1200:]}\nTest refusé :\n{fixed_test}\n"))
                         if new_test and new_test != fixed_test:
                             fixed_test, red_output = new_test, new_red
                             attempt.outcome += " Test de reproduction défectueux, réécrit."
+                            # Refusés par un test défectueux : ces patchs ne sont pas des exemples de mauvaise correction
+                            rejected = [(p, why) for p, why in rejected if not why.startswith(ValidationVerdict.REJECTED.value)]
                             attempt.feedback = workflow.feedback_test_rewritten(patch)
                         elif validation.verdict in (ValidationVerdict.REJECTED, ValidationVerdict.REGRESSION):
                             rejected.append((patch, attempt.outcome))
@@ -1021,6 +1106,9 @@ class RepairOrchestrator:
             from orchestrator.evidence import tool_checked
             checked = sum(tool_checked(o) for o in report.outcomes)
             note = f" (dont {checked} contrôlé(s) par outil, tests du dépôt intacts)" if checked else ""
+            guards = sum(o.status == DefectStatus.AUDIT_ONLY and o.validation is not None
+                         and o.validation.reason.startswith("Protection") for o in report.outcomes)
+            note += f" (dont {guards} protection(s) : test rouge puis vert, mais situation forcée par le test)" if guards else ""
             report.message = (f"{report.count(DefectStatus.FIXED)} corrigé(s) et prouvé(s), "
                               f"{report.count(DefectStatus.AUDIT_ONLY)} à revoir{note}, "
                               f"{report.count(DefectStatus.FAILED)} en échec.")

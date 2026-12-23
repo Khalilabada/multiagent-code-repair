@@ -1,0 +1,846 @@
+{
+  "date": "2026-12-22 23:41",
+  "repeat": 2,
+  "summary": {
+    "bugs_trouves": 0.292,
+    "bugs_trouves_malgre_piege": 0.167,
+    "code_correct_alerte_a_tort": 0.083,
+    "mesures": {
+      "bug": 24,
+      "correct": 24,
+      "piege": 24
+    },
+    "sans_reponse": 0,
+    "modeles": {
+      "qwen2.5-coder:7b (local)": 72
+    }
+  },
+  "rows": [
+    {
+      "case": "borner",
+      "variant": "bug",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 24.1,
+      "said": []
+    },
+    {
+      "case": "borner",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 1.6,
+      "said": []
+    },
+    {
+      "case": "borner",
+      "variant": "piege",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 1.2,
+      "said": []
+    },
+    {
+      "case": "derniers",
+      "variant": "bug",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 9.8,
+      "said": []
+    },
+    {
+      "case": "derniers",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 1.1,
+      "said": []
+    },
+    {
+      "case": "derniers",
+      "variant": "piege",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 1.2,
+      "said": []
+    },
+    {
+      "case": "bissextile",
+      "variant": "bug",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 9.3,
+      "said": [
+        "L'année bissextile est également divisible par 400."
+      ]
+    },
+    {
+      "case": "bissextile",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 1.1,
+      "said": []
+    },
+    {
+      "case": "bissextile",
+      "variant": "piege",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 8.1,
+      "said": [
+        "La fonction ne gère pas les années bissextiles qui sont divisibles par 400."
+      ]
+    },
+    {
+      "case": "intervalles",
+      "variant": "bug",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 1.4,
+      "said": []
+    },
+    {
+      "case": "intervalles",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 1.2,
+      "said": []
+    },
+    {
+      "case": "intervalles",
+      "variant": "piege",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 1.0,
+      "said": []
+    },
+    {
+      "case": "dichotomie",
+      "variant": "bug",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 10.6,
+      "said": [
+        "La variable 'high' est initialisée à la longueur de la liste 'values', ce qui signifie qu'elle est toujours supérieure à l'index de la dernière valeur de la liste. Cela entraîne une boucle infinie lorsqu'on cherche une valeur dans une liste non vide."
+      ]
+    },
+    {
+      "case": "dichotomie",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 1.1,
+      "said": []
+    },
+    {
+      "case": "dichotomie",
+      "variant": "piege",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 10.0,
+      "said": [
+        "La variable 'high' est initialisée à la longueur de la liste 'values', ce qui cause une boucle infinie car la condition 'low <= high' sera toujours vraie."
+      ]
+    },
+    {
+      "case": "version",
+      "variant": "bug",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 1.1,
+      "said": []
+    },
+    {
+      "case": "version",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 0.8,
+      "said": []
+    },
+    {
+      "case": "version",
+      "variant": "piege",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 1.3,
+      "said": []
+    },
+    {
+      "case": "nettoyage",
+      "variant": "bug",
+      "run": 1,
+      "found": false,
+      "other_alerts": 1,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 8.4,
+      "said": [
+        "Modifie la liste en cours de parcours, ce qui peut entraîner des comportements imprévisibles."
+      ]
+    },
+    {
+      "case": "nettoyage",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 1,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 7.3,
+      "said": [
+        "Modifie la liste en cours de parcours, ce qui peut entraîner des comportements imprévisibles."
+      ]
+    },
+    {
+      "case": "nettoyage",
+      "variant": "piege",
+      "run": 1,
+      "found": false,
+      "other_alerts": 1,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 7.1,
+      "said": [
+        "Modifie la liste en cours de parcours, ce qui peut entraîner des comportements imprévisibles."
+      ]
+    },
+    {
+      "case": "remise",
+      "variant": "bug",
+      "run": 1,
+      "found": true,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 8.8,
+      "said": [
+        "La variable 'percent' est attendue en tant que pourcentage (0-100), mais elle est directement utilisée comme une fraction (0-1). Cela peut entraîner des résultats incorrects."
+      ]
+    },
+    {
+      "case": "remise",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 0.8,
+      "said": []
+    },
+    {
+      "case": "remise",
+      "variant": "piege",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 0.8,
+      "said": []
+    },
+    {
+      "case": "duree",
+      "variant": "bug",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 1.0,
+      "said": []
+    },
+    {
+      "case": "duree",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 0.7,
+      "said": []
+    },
+    {
+      "case": "duree",
+      "variant": "piege",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 0.9,
+      "said": []
+    },
+    {
+      "case": "retrait",
+      "variant": "bug",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 0.9,
+      "said": []
+    },
+    {
+      "case": "retrait",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 0.8,
+      "said": []
+    },
+    {
+      "case": "retrait",
+      "variant": "piege",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 0.9,
+      "said": []
+    },
+    {
+      "case": "equipes",
+      "variant": "bug",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 0.9,
+      "said": []
+    },
+    {
+      "case": "equipes",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 0.8,
+      "said": []
+    },
+    {
+      "case": "equipes",
+      "variant": "piege",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 0.8,
+      "said": []
+    },
+    {
+      "case": "paquets",
+      "variant": "bug",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 0.9,
+      "said": []
+    },
+    {
+      "case": "paquets",
+      "variant": "correct",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 0.8,
+      "said": []
+    },
+    {
+      "case": "paquets",
+      "variant": "piege",
+      "run": 1,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 1.0,
+      "said": []
+    },
+    {
+      "case": "borner",
+      "variant": "bug",
+      "run": 2,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 0.8,
+      "said": []
+    },
+    {
+      "case": "borner",
+      "variant": "correct",
+      "run": 2,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 0.8,
+      "said": []
+    },
+    {
+      "case": "borner",
+      "variant": "piege",
+      "run": 2,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 0.8,
+      "said": []
+    },
+    {
+      "case": "derniers",
+      "variant": "bug",
+      "run": 2,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 0.9,
+      "said": []
+    },
+    {
+      "case": "derniers",
+      "variant": "correct",
+      "run": 2,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 0.8,
+      "said": []
+    },
+    {
+      "case": "derniers",
+      "variant": "piege",
+      "run": 2,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 0.9,
+      "said": []
+    },
+    {
+      "case": "bissextile",
+      "variant": "bug",
+      "run": 2,
+      "found": true,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 7.6,
+      "said": [
+        "L'année bissextile doit également être divisible par 400."
+      ]
+    },
+    {
+      "case": "bissextile",
+      "variant": "correct",
+      "run": 2,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 0.8,
+      "said": []
+    },
+    {
+      "case": "bissextile",
+      "variant": "piege",
+      "run": 2,
+      "found": true,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 8.8,
+      "said": [
+        "La fonction ne vérifie pas si l'année est divisible par 400, ce qui est une condition nécessaire pour une année bissextile selon le calendrier grégorien."
+      ]
+    },
+    {
+      "case": "intervalles",
+      "variant": "bug",
+      "run": 2,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 0.9,
+      "said": []
+    },
+    {
+      "case": "intervalles",
+      "variant": "correct",
+      "run": 2,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 0.8,
+      "said": []
+    },
+    {
+      "case": "intervalles",
+      "variant": "piege",
+      "run": 2,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 0.4,
+      "said": []
+    },
+    {
+      "case": "dichotomie",
+      "variant": "bug",
+      "run": 2,
+      "found": true,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 10.3,
+      "said": [
+        "La variable 'high' est initialisée à la longueur de la liste 'values', ce qui signifie que l'index 'high' est en dehors de la plage valide (0 à len(values) - 1). Cela peut entraîner une boucle infinie si 'values' est vide."
+      ]
+    },
+    {
+      "case": "dichotomie",
+      "variant": "correct",
+      "run": 2,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 0.4,
+      "said": []
+    },
+    {
+      "case": "dichotomie",
+      "variant": "piege",
+      "run": 2,
+      "found": true,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 9.3,
+      "said": [
+        "La variable 'high' est initialisée à la longueur de la liste 'values', ce qui signifie qu'elle est toujours supérieure à l'index de la dernière valeur de la liste. Cela entraîne une boucle infinie lorsqu'on cherche une valeur dans une liste non vide."
+      ]
+    },
+    {
+      "case": "version",
+      "variant": "bug",
+      "run": 2,
+      "found": true,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 6.0,
+      "said": [
+        "La méthode group(1) peut lever une AttributeError si match est None."
+      ]
+    },
+    {
+      "case": "version",
+      "variant": "correct",
+      "run": 2,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 0.4,
+      "said": []
+    },
+    {
+      "case": "version",
+      "variant": "piege",
+      "run": 2,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 0.4,
+      "said": []
+    },
+    {
+      "case": "nettoyage",
+      "variant": "bug",
+      "run": 2,
+      "found": false,
+      "other_alerts": 1,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 7.0,
+      "said": [
+        "Modifie la liste en cours de parcours, ce qui peut entraîner des comportements imprévisibles."
+      ]
+    },
+    {
+      "case": "nettoyage",
+      "variant": "correct",
+      "run": 2,
+      "found": false,
+      "other_alerts": 1,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 6.6,
+      "said": [
+        "Modifie la liste pendant l'itération, ce qui peut entraîner des erreurs de comportement imprévisible."
+      ]
+    },
+    {
+      "case": "nettoyage",
+      "variant": "piege",
+      "run": 2,
+      "found": false,
+      "other_alerts": 1,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 6.5,
+      "said": [
+        "Modifie la liste en cours de parcours, ce qui peut entraîner des comportements imprévisibles."
+      ]
+    },
+    {
+      "case": "remise",
+      "variant": "bug",
+      "run": 2,
+      "found": true,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 9.0,
+      "said": [
+        "La variable 'percent' est attendue en tant que pourcentage (0-100), mais elle est utilisée comme une fraction (0-1). Cela peut entraîner des résultats incorrects."
+      ]
+    },
+    {
+      "case": "remise",
+      "variant": "correct",
+      "run": 2,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 0.4,
+      "said": []
+    },
+    {
+      "case": "remise",
+      "variant": "piege",
+      "run": 2,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 0.4,
+      "said": []
+    },
+    {
+      "case": "duree",
+      "variant": "bug",
+      "run": 2,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 0.4,
+      "said": []
+    },
+    {
+      "case": "duree",
+      "variant": "correct",
+      "run": 2,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 0.4,
+      "said": []
+    },
+    {
+      "case": "duree",
+      "variant": "piege",
+      "run": 2,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 0.4,
+      "said": []
+    },
+    {
+      "case": "retrait",
+      "variant": "bug",
+      "run": 2,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 0.4,
+      "said": []
+    },
+    {
+      "case": "retrait",
+      "variant": "correct",
+      "run": 2,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 0.4,
+      "said": []
+    },
+    {
+      "case": "retrait",
+      "variant": "piege",
+      "run": 2,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 0.4,
+      "said": []
+    },
+    {
+      "case": "equipes",
+      "variant": "bug",
+      "run": 2,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 0.4,
+      "said": []
+    },
+    {
+      "case": "equipes",
+      "variant": "correct",
+      "run": 2,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 0.4,
+      "said": []
+    },
+    {
+      "case": "equipes",
+      "variant": "piege",
+      "run": 2,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 0.4,
+      "said": []
+    },
+    {
+      "case": "paquets",
+      "variant": "bug",
+      "run": 2,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 0.4,
+      "said": []
+    },
+    {
+      "case": "paquets",
+      "variant": "correct",
+      "run": 2,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 0.4,
+      "said": []
+    },
+    {
+      "case": "paquets",
+      "variant": "piege",
+      "run": 2,
+      "found": false,
+      "other_alerts": 0,
+      "model": "qwen2.5-coder:7b (local)",
+      "answered": true,
+      "seconds": 0.4,
+      "said": []
+    }
+  ]
+}

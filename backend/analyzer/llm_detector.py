@@ -32,7 +32,7 @@ class LLMDetector:
     Détecteur de défauts intelligent exploitant LLMRouter
     (Cloud en priorité avec failover automatique sur Ollama local).
     """
-    cache_tag = ""   # non vide = modèle fort : raisonnement écrit et cache séparé
+    cache_tag = ""   # non vide = modèle fort : cache séparé
 
     def __init__(
         self,
@@ -142,9 +142,8 @@ class LLMDetector:
                          f"{rag_context}\n\n")
         numbered = "\n".join(f"{i:>4} | {line}" for i, line in enumerate(code.splitlines(), start=1))
 
-        # Les modèles forts raisonnent par écrit avant de conclure ; les rapides répondent directement
-        steps = TRACE_STEPS if self.cache_tag else "Réponds UNIQUEMENT avec un tableau JSON valide (sans aucun texte d'accompagnement) :"
-        nothing = "S'il n'y a aucun écart, le tableau est []." if self.cache_tag else "Si aucun défaut avéré n'est présent, réponds : []."
+        # Raisonnement écrit avant de conclure. Mesuré avec gemini flash-lite sur 39 vrais bugs jamais vus : 6 compris contre 3
+        # en réponse directe (il disait « [] » en 1 s), et 16 morceaux corrects sur 39 avec une alerte contre 14
         return f"""Tu es un expert mondial en ingénierie logicielle et détection de défauts (APR).
 Analyse le code suivant pour identifier les anomalies logiques, de sécurité ou d'exécution.
 
@@ -171,7 +170,7 @@ Ne signale que des défauts AVÉRÉS, avec le numéro de ligne exact indiqué à
 "code_snippet" = la ligne fautive SANS son numéro.
 
 INSTRUCTIONS :
-{steps}
+{TRACE_STEPS}
 [
   {{
     "line_start": <int>,
@@ -184,15 +183,14 @@ INSTRUCTIONS :
   }}
 ]
 
-{nothing}
+S'il n'y a aucun écart, le tableau est [].
 """
 
     def _call_llm_with_source(self, prompt: str) -> tuple[str | None, str]:
         """Comme _call_llm, avec le nom du modèle qui a répondu (utile au cache)."""
         # La consigne système par défaut (« uniquement du JSON ») interdirait le raisonnement demandé
-        extra = {"system_prompt": "Tu es un relecteur de code rigoureux."} if self.cache_tag else {}
         try:
-            raw, source = self.router.chat(prompt=prompt, **extra)
+            raw, source = self.router.chat(prompt=prompt, system_prompt="Tu es un relecteur de code rigoureux.")
         except (TypeError, ValueError):   # routeur de test qui ne renvoie que le texte
             return self._call_llm(prompt), ""
         return raw, source or ""

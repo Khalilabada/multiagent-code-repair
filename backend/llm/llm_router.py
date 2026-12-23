@@ -122,6 +122,9 @@ class LLMRouter:
                     self._add_cloud(model, c.url, c.api_key, model)
             for c in self.cloud:
                 c.timeout, c.max_attempts = 60.0, 1   # lecture en plus : jamais trois attentes de suite pour le même appel
+        if task == "detection":   # raisonnement écrit : 5 à 13 s mesurées, contre 1 s pour une réponse directe
+            for c in self.cloud:
+                c.timeout = 45.0
         self.deadline = float("inf")   # horodatage monotone après lequel plus aucun appel cloud ne part
         self.cooldown = getattr(settings, "CLOUD_COOLDOWN", 60)
         self.use_cloud = bool(self.cloud) and self.policy != "local_only"
