@@ -25,7 +25,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from api import insights
 from api.github_pr import GitHubError, GitHubPR, build_body
@@ -67,6 +67,14 @@ class AnalyzeRequest(BaseModel):
 
     symptom: str = Field("", max_length=50_000,
                          description="Test qui échoue, chemin d'un test du dépôt ou message d'erreur : seul ce défaut est cherché")
+
+    modernize: bool = Field(False, description="Moderniser le code ancien (règles Ruff, sans IA) au lieu de chercher des bugs")
+
+    @model_validator(mode="after")
+    def _one_mode(self):
+        if self.modernize and self.symptom.strip():
+            raise ValueError("Choisissez : moderniser le code, ou réparer un symptôme")
+        return self
 
     @field_validator("repo_url")
     @classmethod
@@ -194,7 +202,9 @@ def create_app(manager: JobManager | None = None) -> FastAPI:
     @app.post("/analyze", status_code=202)
     def analyze(req: AnalyzeRequest):
         options: dict[str, object] = {"validate": req.validate_patches}
-        if req.symptom.strip():
+        if req.modernize:
+            options["modernize"] = True
+        elif req.symptom.strip():
             options["symptom"] = req.symptom   # un seul défaut, déjà désigné : pas de pause pour choisir
         elif req.review_defects:
             options["review"] = True

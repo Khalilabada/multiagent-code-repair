@@ -611,6 +611,44 @@ class ValidationAgent:
         finally:
             self.patcher.cleanup(iso)
 
+    def keep_intact(self, repo_path: str, patches: list[RepairPatch], baseline: TestBaseline,
+                    time_left=lambda: 1.0) -> tuple[list[RepairPatch], TestRunResult | None, set[str]]:
+        """Plus grand groupe de modifications trouvé qui laisse passer tous les tests d'origine, avec sa dernière exécution
+        et les tests cassés par les autres. Un groupe qui casse un test est coupé en deux, jusqu'au fichier fautif."""
+        if baseline.sandbox_image and self.runner.mode == "docker":
+            self.runner.image = baseline.sandbox_image
+        base, last, culprits = set(baseline.test_run.passed_tests), None, set()
+
+        def intact(group: list[RepairPatch]) -> bool:
+            nonlocal last
+            if time_left() <= 0:
+                return False
+            iso = self.patcher.create_isolated_workspace(repo_path)
+            try:
+                if not all(self.patcher.apply_patch(iso, p, write_repro_test=False).success for p in group):
+                    return False
+                broken = base
+                for _ in range(2):   # seul un échec reproduit compte (tests instables)
+                    run = self.runner.run_pytest(iso, baseline.deps_dir, timeout=self.suite_budget(baseline.test_run.duration_seconds))
+                    broken = broken - set(run.passed_tests)
+                    if not broken:
+                        last = run
+                        return True
+                culprits.update(broken)
+                return False
+            finally:
+                self.patcher.cleanup(iso)
+
+        def keep(group: list[RepairPatch]) -> list[RepairPatch]:
+            if not group or intact(group):
+                return group
+            if len(group) == 1:
+                return []
+            left, right = keep(group[:len(group) // 2]), keep(group[len(group) // 2:])
+            return left + right if not left or not right or intact(left + right) else left
+
+        return keep(patches), last, culprits
+
     # ------------------------------------------------------------------
     # Utilitaires
     # ------------------------------------------------------------------

@@ -76,6 +76,7 @@ def to_specifier_sets(raw: str) -> list[SpecifierSet]:
     sets: list[SpecifierSet] = []
     for alternative in raw.split("||"):
         parts = []
+        alternative = re.sub(r"([<>=!~^])\s+", r"\1", alternative)   # cas réel (schedule) : « >= 3.7 » était ignoré
         for token in re.split(r"[,\s]+(?=[<>=!~^\d*])", alternative.strip()):
             token = token.strip().rstrip(",")  # noqa: S105 - fragment de version, pas un mot de passe
             if not token or token == "*":

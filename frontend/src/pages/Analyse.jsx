@@ -38,6 +38,11 @@ function Architecture() {
   )
 }
 
+const MODES = [
+  { modernize: false, title: 'Trouver et réparer des bugs', text: 'Agents IA, puis preuve par un test.' },
+  { modernize: true, title: 'Moderniser le code', text: 'Règles fixes, sans IA ni quota. Les tests du dépôt vérifient que rien ne casse.' },
+]
+
 /** Lancement d'une analyse. L'accueil peut préremplir l'adresse : /analyser?url=... */
 export default function Analyse() {
   const navigate = useNavigate()
@@ -45,6 +50,7 @@ export default function Analyse() {
   const [url, setUrl] = useState(params.get('url') || '')
   const [maxDefects, setMaxDefects] = useState(20)
   const [symptom, setSymptom] = useState('')
+  const [modernize, setModernize] = useState(false)
   const [validate, setValidate] = useState(true)
   const [review, setReview] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -60,7 +66,8 @@ export default function Analyse() {
         max_defects: Number(maxDefects),
         validate_patches: validate,
         review_defects: review,
-        symptom: symptom.trim(),
+        symptom: modernize ? '' : symptom.trim(),
+        modernize,
       })
       navigate(`/jobs/${job_id}`)
     } catch (err) {
@@ -109,7 +116,28 @@ export default function Analyse() {
             </div>
           </div>
 
-          <div>
+          <fieldset>
+            <legend className="text-sm font-medium text-slate-800">Que voulez-vous faire ?</legend>
+            <div className="mt-2 grid gap-3 sm:grid-cols-2">
+              {MODES.map((m) => (
+                <label key={m.title} className="flex items-start gap-3 rounded-md border border-slate-200 p-3 text-sm text-slate-700">
+                  <input
+                    type="radio"
+                    name="mode"
+                    checked={modernize === m.modernize}
+                    onChange={() => setModernize(m.modernize)}
+                    className="mt-0.5 h-4 w-4 border-slate-300 text-brand-600"
+                  />
+                  <span>
+                    <strong className="text-slate-900">{m.title}</strong>
+                    <span className="block text-xs leading-5 text-slate-500">{m.text}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+
+          {!modernize && <div>
             <label htmlFor="symptom" className="block text-sm font-medium text-slate-800">
               Symptôme (facultatif, recommandé)
             </label>
@@ -127,10 +155,10 @@ export default function Analyse() {
               Un test qui échoue, le chemin d&apos;un test du dépôt ou un message d&apos;erreur. Le système cherche alors
               seulement ce défaut, sans pause pour choisir. Vide : il cherche dans tout le dépôt.
             </p>
-          </div>
+          </div>}
 
           <div className="grid gap-5 sm:grid-cols-2">
-            <div>
+            {!modernize && <div>
               <label htmlFor="max" className="block text-sm font-medium text-slate-800">
                 Défauts à traiter
               </label>
@@ -144,7 +172,7 @@ export default function Analyse() {
                 className="input mt-1.5"
               />
               <p className="mt-1 text-xs text-slate-500">0 = tous.</p>
-            </div>
+            </div>}
             <label className="flex items-start gap-3 pt-7 text-sm text-slate-700">
               <input
                 type="checkbox"
@@ -156,7 +184,7 @@ export default function Analyse() {
             </label>
           </div>
 
-          <label className="flex items-start gap-3 rounded-md border border-brand-100 bg-brand-50/60 p-3 text-sm text-slate-700">
+          {!modernize && <label className="flex items-start gap-3 rounded-md border border-brand-100 bg-brand-50/60 p-3 text-sm text-slate-700">
             <input
               type="checkbox"
               checked={review}
@@ -168,7 +196,7 @@ export default function Analyse() {
               choisissez lesquels traiter et pouvez guider le système. Vous acceptez ou refusez ensuite chaque
               correctif.
             </span>
-          </label>
+          </label>}
 
           {error && (
             <p role="alert" className="alert-error">
