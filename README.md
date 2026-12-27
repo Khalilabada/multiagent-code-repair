@@ -301,6 +301,19 @@ Le test est exécuté dans la sandbox en notant les fonctions qu'il traverse ; l
 fourni n'est jamais réécrit et sert de preuve, avec les tests du dépôt. Avec un message d'erreur seul, l'IA doit écrire le test.
 Mesure : `python -m benchmark.run_benchmark --real --symptom` (réparation d'un bug signalé, pas détection).
 
+### Moderniser le code (sans IA)
+
+Choix « Moderniser le code » de la page Analyse, `"modernize": true` dans `POST /analyze`, ou :
+
+```powershell
+python -m orchestrator --url <URL> --modernize
+```
+
+Les corrections sûres de Ruff (syntaxe ancienne) sont appliquées sur une copie, pour la plus ancienne version de
+Python que le dépôt accepte (dépôt compatible Python 2 : refusé). Les tests du dépôt sont ensuite relancés ; si l'un d'eux casse, le
+fichier fautif est cherché et écarté. Chaque fichier devient une carte « À revoir » : vous acceptez, puis Pull Request.
+Ce ne sont **pas** des bugs corrigés, et un code que les tests n'exécutent pas n'est pas vérifié. Sans tests : « NON testé ».
+
 ### Utiliser les skills depuis un agent (MCP)
 
 Les 7 skills de `backend/skills/` (préflight, analyse statique, recherche RAG, cause racine, patch isolé, tests en sandbox,
