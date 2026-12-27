@@ -32,6 +32,7 @@ from api.github_pr import GitHubError, GitHubPR, build_body
 from api.jobs import JobManager
 from core.config import settings
 from orchestrator.evidence import evidence_level
+from orchestrator.plan import action_plan
 from orchestrator.report import render_markdown
 
 SCP_LIKE = re.compile(r"^[\w.-]+@[\w.-]+:")
@@ -297,6 +298,7 @@ def create_app(manager: JobManager | None = None) -> FastAPI:
         for raw, outcome in zip(data["outcomes"], report.outcomes):
             raw["evidence"] = evidence_level(outcome)                       # échelle de preuve L0..L3
             raw["decision"] = job.decisions.get(outcome.defect.id)          # décision humaine éventuelle
+        data["plan"] = action_plan(report)
         return JSONResponse(data)
 
     def accepted_patches(job):

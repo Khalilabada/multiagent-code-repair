@@ -97,6 +97,28 @@ export default function Dashboard({ jobId, report }) {
         <Stat label="Durée" value={`${Math.round(report.duration_seconds)} s`} />
       </section>
 
+      {report.plan?.length > 0 && (
+        <section className="card p-5">
+          <h2 className="text-lg font-semibold">Plan d'action</h2>
+          <p className="mt-1 text-sm text-slate-600">Ce que nous conseillons de faire, dans l'ordre.</p>
+          <ol className="mt-4 space-y-4 text-sm leading-6 text-slate-600">
+            {report.plan.map((step, i) => (
+              <li key={step.title}>
+                <p className="font-semibold text-slate-900">
+                  {i + 1}. {step.title}
+                </p>
+                <p>{step.why}</p>
+                <ul className="mt-1 list-inside list-disc break-words">
+                  {step.items.map((item, j) => (
+                    <li key={j}>{item}</li>
+                  ))}
+                </ul>
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
+
       <section className="card p-4 text-sm leading-6 text-slate-600">
         <p>
           <span className="font-medium text-slate-800">Dépôt :</span> {report.repo_url}

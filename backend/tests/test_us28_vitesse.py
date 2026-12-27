@@ -141,7 +141,7 @@ def test_routeur_fort_reprend_les_cles_gemini_et_ne_se_replie_pas(monkeypatch):
     monkeypatch.setattr(settings, "CLOUD3_API_KEY", "cle-2")
     monkeypatch.setattr(settings, "CLOUD3_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai")
     monkeypatch.setattr(settings, "CLOUD3_MODEL", "gemini-3.5-flash-lite")
-    for other in ("CLOUD4_API_KEY", "CLOUD5_API_KEY", "CLOUD6_API_KEY", "CLOUD2_API_KEY"):
+    for other in [f"CLOUD{n}_API_KEY" for n in (2, 4, 5, 6, 7, 8, 9)]:
         monkeypatch.setattr(settings, other, "")
     monkeypatch.setattr(settings, "DETECT_STRONG_MODELS", "fort-a,fort-b")
     router = LLMRouter(task="strong_detection")

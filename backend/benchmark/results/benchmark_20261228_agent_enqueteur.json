@@ -1,0 +1,1955 @@
+{
+ "direct_gemini": [
+  {
+   "case": "addict_302c8ae",
+   "attendu": "Fix implementation of copy and corresponding test",
+   "rouge": true,
+   "vert": false,
+   "trouve": false,
+   "appels": 1,
+   "s": 8,
+   "etapes": [],
+   "dit": "",
+   "test": "from addict.addict import Dict\nimport pytest\n\ndef test_setattr_reserved_name():\n    d = Dict()\n    # 'copy' est un attribut de la classe Dict, mais devrait être assignable comme clé/attribut dans un objet Dict.\n    d.copy = \"not_a_method\"\n    assert d.copy == \"not_a_method\"\n"
+  },
+  {
+   "case": "cachet_57d2e48",
+   "attendu": "Fix #387: Handle obj=None case for inspection in _DescriptorBase.",
+   "rouge": false,
+   "vert": null,
+   "trouve": false,
+   "appels": 1,
+   "s": 7,
+   "etapes": [],
+   "dit": "",
+   "test": "import pytest\nfrom cachetools import cachedmethod, LRUCache\nfrom cachetools._cachedmethod import _DescriptorBase\n\nclass DummySlotsClass:\n    __slots__ = ('__dict__',) # Attention, si __dict__ est dans __slots__, l'attribut existe. \n                             # Testons sans __dict__ dans les slots :\n                             \nclass StrictSlotsClass:\n    __slots__ = ('cache',)\n\n    def __init__(self):\n        self.cache = LRUCache(maxsize=10)\n\n    @cachedmethod(lambda self: self.cache)\n    def compute(self, x):\n        return x * 2\n\ndef test_cachedmethod_with_slots():\n    obj = StrictSlotsClass()\n    # Un objet avec __slots__ sans __dict__ lève un TypeError inattendu à l'accès\n    assert obj.compute(5) == 10\n"
+  },
+  {
+   "case": "cachet_aa73a19",
+   "attendu": "Fix #435: Restore class access to cached instance methods (#436)",
+   "rouge": true,
+   "vert": false,
+   "trouve": false,
+   "appels": 1,
+   "s": 10,
+   "etapes": [],
+   "dit": "",
+   "test": "import pytest\nfrom cachetools._cachedmethod import _DescriptorBase\n\n\nclass DummyDescriptor(_DescriptorBase):\n    class Wrapper:\n        def __init__(self, obj):\n            if obj is None:\n                raise ValueError(\"obj cannot be None\")\n            self.obj = obj\n\n\ndef test_descriptor_class_access():\n    # Selon le commentaire (lignes 86-90), accéder au descripteur via la classe (obj is None)\n    # doit retourner le wrapper sans modification, sans nécessiter d'instance valide.\n    desc = DummyDescriptor()\n    desc.__set_name__(object, \"meth\")\n    \n    # L'accès via la classe (premier argument None) devrait réussir selon le contrat de support de l'introspection.\n    # Le code actuel appelle self.Wrapper(None) à la ligne 85, ce qui lève ValueError.\n    wrapper = desc.__get__(None, object)\n    assert wrapper is not None\n"
+  },
+  {
+   "case": "dateut_d23ff76",
+   "attendu": "Fix yearday=366 resolving to Dec 30 in leap years",
+   "rouge": false,
+   "vert": null,
+   "trouve": false,
+   "appels": 1,
+   "s": 8,
+   "etapes": [],
+   "dit": "",
+   "test": "import datetime\nfrom dateutil.relativedelta import relativedelta\n\ndef test_relativedelta_datetime_date_diff():\n    dt1 = datetime.datetime(2023, 1, 1, 12, 0, 0)\n    dt2 = datetime.date(2023, 1, 1)\n    rd = relativedelta(dt1, dt2)\n    assert rd.hours == 12\n"
+  },
+  {
+   "case": "funcy_6cfcd4e",
+   "attendu": "fix: include all arguments in once_per_args",
+   "rouge": false,
+   "vert": null,
+   "trouve": false,
+   "appels": 1,
+   "s": 8,
+   "etapes": [],
+   "dit": "",
+   "test": "import pytest\nfrom funcy.decorators import arggetter\n\ndef test_arggetter_posonly():\n    def func(a, /, b):\n        pass\n\n    get_arg = arggetter(func)\n    # 'a' est positionnel seulement, il doit pouvoir être récupéré via args[0]\n    assert get_arg('a', (10, 20), {}) == 10\n    # 'b' peut être passé par mot-clé\n    assert get_arg('b', (10,), {'b': 20}) == 20\n"
+  },
+  {
+   "case": "lark_46bbc82",
+   "attendu": "Fix lexer_callbacks silently dropped for keyword terminals",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 1,
+   "s": 9,
+   "etapes": [],
+   "dit": "",
+   "test": "if not (set(conf.ignore) <= {t.name for t in terminals}):\n    raise LexError(\"Ignore terminals are not defined: %s\" % (set(conf.ignore) - {t.name for t in terminals}))\n"
+  },
+  {
+   "case": "lark_7398ba0",
+   "attendu": "Fix Template.search() dropping zero-variable matches",
+   "rouge": true,
+   "vert": false,
+   "trouve": false,
+   "appels": 1,
+   "s": 12,
+   "etapes": [],
+   "dit": "",
+   "test": "from lark import Tree\nfrom lark.tree_templates import Template, translate\n\ndef test_translate_bug():\n    # Définition d'un template simple : on cherche la variable $X sous un nœud \"start\" ou \"wrapper\"\n    # Supposons un template t1 avec une variable, et un t2 qui la remplace par un autre arbre.\n    t1 = Template(\"node($X)\")\n    t2 = Template(\"resolved($X)\")\n\n    # Arbre initial valide contenant deux occurrences de \"node(a)\" et \"node(b)\"\n    tree = Tree(\"root\", [Tree(\"node\", [Tree(\"a\", [])]), Tree(\"node\", [Tree(\"b\", [])])])\n\n    # Le contrat de translate est de remplacer chaque occurrence de t1 par t2 avec les variables correspondantes.\n    # Ici, l'arbre attendu devrait avoir les deux \"node\" remplacés par \"resolved\".\n    result = translate(t1, t2, tree)\n\n    # Vérifions que les deux sous-arbres ont été correctement traduits\n    assert len(result.children) == 2\n    assert result.children[0].data == \"resolved\"\n    assert result.children[1].data == \"resolved\"\n"
+  },
+  {
+   "case": "lark_da118c3",
+   "attendu": "Fix Symbol.__eq__ (fixes #1476)",
+   "rouge": true,
+   "vert": false,
+   "trouve": false,
+   "appels": 1,
+   "s": 11,
+   "etapes": [],
+   "dit": "",
+   "test": "from lark.grammar import RuleOptions\n\ndef test_rule_options_repr_contains_all_fields():\n    # Création d'options avec un `empty_indices` spécifique\n    options = RuleOptions(\n        keep_all_tokens=True,\n        expand1=False,\n        priority=10,\n        template_source=\"src\",\n        empty_indices=(True, False)\n    )\n    \n    r = repr(options)\n    \n    # Le __repr__ actuel omet empty_indices, donc cette assertion échouará\n    assert \"True\" in r  # keep_all_tokens\n    assert \"10\" in r    # priority\n    assert \"src\" in r   # template_source\n    # Ce champ est présent dans les champs de l'objet mais absent du __repr__\n    assert \"(True, False)\" in r\n"
+  },
+  {
+   "case": "parse_2c69194",
+   "attendu": "fix: bound the ts day group so absurd input cannot reach datetime()",
+   "rouge": false,
+   "vert": null,
+   "trouve": false,
+   "appels": 1,
+   "s": 6,
+   "etapes": [],
+   "dit": "",
+   "test": "import parse\n\ndef test_tc_date_parsing_bug():\n    # Le format 'tc' correspond par exemple au format asctime : \"Sun Nov 6 08:49:37 1994\"\n    # D'après le contrat de parse, un format avec {:tc} doit parser correctement une date valide.\n    format_string = \"{mydate:tc}\"\n    input_string = \"Sun Nov  6 08:49:37 1994\"\n    \n    result = parse.parse(format_string, input_string)\n    assert result is not None\n    assert result[\"mydate\"].year == 1994\n"
+  },
+  {
+   "case": "parse_484c7ee",
+   "attendu": "fix %z pattern to match only offsets strptime accepts",
+   "rouge": false,
+   "vert": null,
+   "trouve": false,
+   "appels": 1,
+   "s": 7,
+   "etapes": [],
+   "dit": "",
+   "test": "import pytest\nfrom datetime import time\nfrom parse import strf_date_convert\n\ndef test_strf_date_convert_time_without_tz():\n    # Parser une heure valide sans fuseau horaire ne devrait pas échouer\n    result = strf_date_convert(\"12:30\", None, \"%H:%M\")\n    assert result == time(12, 30)\n"
+  },
+  {
+   "case": "parse_52bf0b3",
+   "attendu": "Fix the tt type matching an empty string",
+   "rouge": false,
+   "vert": null,
+   "trouve": false,
+   "appels": 1,
+   "s": 5,
+   "etapes": [],
+   "dit": "",
+   "test": "import parse\n\ndef test_tc_date_parsing():\n    # Format ctime-like (type tc)\n    # Exemple : \"Sun Nov  6 08:49:37 1994\"\n    format_string = \"{date:tc}\"\n    input_string = \"Sun Nov  6 08:49:37 1994\"\n    \n    result = parse.parse(format_string, input_string)\n    assert result is not None\n    dt = result[\"date\"]\n    # Vérification que la date est correctement parsée (ex: année 1994, mois 11, jour 6)\n    assert dt.year == 1994\n    assert dt.month == 11\n    assert dt.day == 6\n"
+  },
+  {
+   "case": "pypars_d067348",
+   "attendu": "fix issue #633",
+   "rouge": false,
+   "vert": null,
+   "trouve": false,
+   "appels": 1,
+   "s": 8,
+   "etapes": [],
+   "dit": "",
+   "test": "import pytest\nfrom pyparsing import Word, nums\nfrom pyparsing.helpers import match_previous_expr\n\ndef test_match_previous_expr_bug():\n    first = Word(nums, exact=1)\n    second = match_previous_expr(first)\n    # Contrat : match_expr = first + \"-\" + second\n    # \"1-1\" doit matcher. \"2-2\" doit matcher.\n    # Testons une séquence où plusieurs match_previous_expr sont utilisés ou évalués.\n    match_expr = first + \"-\" + second + \",\" + first + \"-\" + second\n    \n    # \"1-1,2-2\" devrait être valide car le premier \"second\" doit correspondre au premier \"first\" (\"1\")\n    # et le second \"second\" doit correspondre au second \"first\" (\"2\").\n    # À cause de l'écrasement de set_parse_action sur le Forward partagé `rep`, cela échoue.\n    result = match_expr.parse_string(\"1-1,2-2\")\n    assert result.as_list() == ['1', '-', '1', ',', '2', '-', '2']\n"
+  },
+  {
+   "case": "tomlki_759ca3f",
+   "attendu": "fix(parser): reject non-TOML whitespace after numbers (#744)",
+   "rouge": true,
+   "vert": false,
+   "trouve": false,
+   "appels": 1,
+   "s": 10,
+   "etapes": [],
+   "dit": "",
+   "test": "from tomlkit.parser import Parser\nfrom tomlkit.items import Trivia\n\ndef test_parse_number_valid_float_with_leading_zero():\n    parser = Parser(\"01.5\")\n    trivia = Trivia()\n    # Selon le contrat TOML, 01.5 est un nombre flottant valide (équivalent à 1.5).\n    result = parser._parse_number(\"01.5\", trivia)\n    assert result is not None\n    assert float(result) == 1.5\n"
+  },
+  {
+   "case": "tomlki_cb9cb4c",
+   "attendu": "fix: write the underlying characters of str subclasses in dumps() (#726)",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 1,
+   "s": 10,
+   "etapes": [],
+   "dit": "",
+   "test": "def merge_dicts(d1: dict[str, Any], d2: dict[str, Any]) -> None:\n    for k, v in d2.items():\n        if k in d1 and isinstance(d1[k], dict) and isinstance(v, Mapping):\n            merge_dicts(d1[k], dict(v))\n        elif k in d1 and type(d1[k]) is list and type(v) is list:\n            d1[k].extend(v)\n        else:\n            d1[k] = d2[k]\n"
+  },
+  {
+   "case": "tomlki_d41d237",
+   "attendu": "Fix array-of-tables slice assignment serialization (#631)",
+   "rouge": true,
+   "vert": false,
+   "trouve": false,
+   "appels": 1,
+   "s": 8,
+   "etapes": [],
+   "dit": "",
+   "test": "from tomlkit.items import AoT, Table\n\ndef test_aot_value_should_match_unwrap():\n    table = Table()\n    table.add(\"key\", \"value\")\n    aot = AoT([table])\n    \n    # Le contrat de .value pour une structure conteneur est de retourner \n    # la représentation de valeur brute, cohérente avec unwrap()\n    assert aot.value == aot.unwrap()\n"
+  }
+ ],
+ "agent_gemini": [
+  {
+   "case": "addict_302c8ae",
+   "attendu": "Fix implementation of copy and corresponding test",
+   "rouge": true,
+   "vert": false,
+   "trouve": false,
+   "appels": 9,
+   "s": 77,
+   "etapes": [
+    "Teste : 2 réussi(s), 0 en échec",
+    "Teste : 2 réussi(s), 0 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Teste : 0 réussi(s), 1 en échec",
+    "Conclut : 0 réussi(s), 1 en échec",
+    "Conclut : 0 réussi(s), 1 en échec",
+    "Conclut : 0 réussi(s), 1 en échec",
+    "Conclut : 0 réussi(s), 1 en échec",
+    "Conclut : 0 réussi(s), 1 en échec"
+   ],
+   "dit": "La condition `if p is not None and key:` évalue `key` en booléen, ce qui échoue lorsque la clé est la chaîne vide `\"\"` (une clé valide mais évaluée à False). Le code devrait tester explicitement `key is not None`.",
+   "test": "from addict.addict import Dict\n\ndef test_empty_string_key_propagation_bug():\n    d = Dict()\n    d[\"\"][\"val\"] = 42\n    assert \"\" in d\n"
+  },
+  {
+   "case": "cachet_57d2e48",
+   "attendu": "Fix #387: Handle obj=None case for inspection in _DescriptorBase.",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 7,
+   "s": 30,
+   "etapes": [
+    "Lit src/cachetools/_cachedmethod.py:1",
+    "Lit src/cachetools/_cachedmethod.py:121",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Lit src/cachetools/_cachedmethod.py:221",
+    "Lit src/cachetools/_cachedmethod.py:341",
+    "Réponse illisible",
+    "Abandon : aucun bug prouvé"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "cachet_aa73a19",
+   "attendu": "Fix #435: Restore class access to cached instance methods (#436)",
+   "rouge": true,
+   "vert": false,
+   "trouve": false,
+   "appels": 10,
+   "s": 41,
+   "etapes": [
+    "Lit src/cachetools/_cachedmethod.py:1",
+    "Lit src/cachetools/_cachedmethod.py:120",
+    "Cherche « cachedmethod »",
+    "Lit src/cachetools/_cachedmethod.py:240",
+    "Lit src/cachetools/_cachedmethod.py:355",
+    "Lit src/cachetools/_cachedmethod.py:395",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Teste : 0 réussi(s), 1 en échec",
+    "Lit src/cachetools/_cachedmethod.py:160",
+    "Conclut : 0 réussi(s), 1 en échec"
+   ],
+   "dit": "cache_info retourne un objet CacheInfo ou le résultat de la fonction info passée en paramètre selon la docstring ou le comportement standard",
+   "test": "import pytest\nfrom cachetools import cachedmethod, LRUCache\n\nclass MyClass:\n    def __init__(self, cache):\n        self.cache = cache\n\n    @cachedmethod(lambda self: self.cache, info=lambda cache, hits, misses: (hits, misses))\n    def compute(self, x):\n        return x * 2\n\ndef test_cachedmethod_info_returns_custom_info():\n    cache = LRUCache(maxsize=100)\n    obj = MyClass(cache)\n    assert obj.compute(5) == 10\n    assert obj.compute(5) == 10\n    assert obj.compute.cache_info() == (1, 1)\n"
+  },
+  {
+   "case": "dateut_d23ff76",
+   "attendu": "Fix yearday=366 resolving to Dec 30 in leap years",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 9,
+   "s": 37,
+   "etapes": [
+    "Teste : 1 réussi(s), 0 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Cherche « _fix »",
+    "Lit src/dateutil/relativedelta.py:225",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Abandon : aucun bug prouvé"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "funcy_6cfcd4e",
+   "attendu": "fix: include all arguments in once_per_args",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 9,
+   "s": 34,
+   "etapes": [
+    "Lit funcy/decorators.py:80",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Lit funcy/decorators.py:1",
+    "Abandon : aucun bug prouvé"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "lark_46bbc82",
+   "attendu": "Fix lexer_callbacks silently dropped for keyword terminals",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 10,
+   "s": 53,
+   "etapes": [
+    "Cherche « _create_unless »",
+    "Lit lark/lexer.py:300",
+    "Teste : 0 réussi(s), 0 en échec",
+    "Cherche « class Lexer »",
+    "Cherche « LexerConf »",
+    "Cherche « class MultipleLexer »",
+    "Teste : 0 réussi(s), 1 en échec",
+    "Abandon : aucun bug prouvé"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "lark_7398ba0",
+   "attendu": "Fix Template.search() dropping zero-variable matches",
+   "rouge": true,
+   "vert": true,
+   "trouve": true,
+   "appels": 3,
+   "s": 21,
+   "etapes": [
+    "Lit lark/tree_templates.py:1",
+    "Teste : 0 réussi(s), 1 en échec",
+    "Conclut : 0 réussi(s), 1 en échec"
+   ],
+   "dit": "translate iterates over subtrees using search() and modifies them in-place, which can fail to match or translate the root of the tree or cause unexpected behavior when modifying the tree structure during iteration.",
+   "test": "from lark import Tree\nfrom lark.tree_templates import Template, translate\n\ndef test_translate_exact_match():\n    t1 = Template(Tree('a', [Tree('b', [])]))\n    t2 = Template(Tree('c', []))\n    tree = Tree('a', [Tree('b', [])])\n    res = translate(t1, t2, tree)\n    assert res == Tree('c', [])\n"
+  },
+  {
+   "case": "lark_da118c3",
+   "attendu": "Fix Symbol.__eq__ (fixes #1476)",
+   "rouge": true,
+   "vert": true,
+   "trouve": true,
+   "appels": 5,
+   "s": 49,
+   "etapes": [
+    "Réponse illisible",
+    "Teste : 0 réussi(s), 1 en échec",
+    "Conclut : 0 réussi(s), 1 en échec"
+   ],
+   "dit": "Symbol.__eq__ lève un AssertionError au lieu de retourner NotImplemented lorsqu'il est comparé à un objet qui n'est pas une instance de Symbol, ce qui empêche les comparaisons sécurisées (comme s == 'a') prévues par le protocole d'égalité de Python.",
+   "test": "from lark.grammar import Symbol\n\ndef test_symbol_eq_with_non_symbol():\n    s = Symbol(\"a\")\n    assert s != \"a\"\n"
+  },
+  {
+   "case": "parse_2c69194",
+   "attendu": "fix: bound the ts day group so absurd input cannot reach datetime()",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 9,
+   "s": 26,
+   "etapes": [
+    "Lit parse/__init__.py:800",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Cherche « MONTHS_PAT »",
+    "Lit parse/__init__.py:140",
+    "Lit parse/__init__.py:810",
+    "Conclut : 1 réussi(s), 0 en échec",
+    "Abandon : aucun bug prouvé"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "parse_484c7ee",
+   "attendu": "fix %z pattern to match only offsets strptime accepts",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 5,
+   "s": 14,
+   "etapes": [
+    "Lit parse/__init__.py:260",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Lit parse/__init__.py:278",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Abandon : aucun bug prouvé"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "parse_52bf0b3",
+   "attendu": "Fix the tt type matching an empty string",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 10,
+   "s": 31,
+   "etapes": [
+    "Lit parse/__init__.py:780",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Réponse illisible",
+    "Conclut : 1 réussi(s), 0 en échec",
+    "Lit parse/__init__.py:809",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Budget d'actions épuisé"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "pypars_d067348",
+   "attendu": "fix issue #633",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 4,
+   "s": 20,
+   "etapes": [
+    "Teste : 1 réussi(s), 0 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Abandon : aucun bug prouvé"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "tomlki_759ca3f",
+   "attendu": "fix(parser): reject non-TOML whitespace after numbers (#744)",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 8,
+   "s": 26,
+   "etapes": [
+    "Teste : 1 réussi(s), 0 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Test refusé : budget épuisé",
+    "Abandon : aucun bug prouvé"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "tomlki_cb9cb4c",
+   "attendu": "fix: write the underlying characters of str subclasses in dumps() (#726)",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 11,
+   "s": 53,
+   "etapes": [
+    "Teste : 1 réussi(s), 0 en échec",
+    "Teste : 1 réussi(s), 1 en échec",
+    "Cherche « _escape_match »",
+    "Lit tomlkit/_utils.py:130",
+    "Teste : 0 réussi(s), 1 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Conclut : 1 réussi(s), 0 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Abandon : aucun bug prouvé"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "tomlki_d41d237",
+   "attendu": "Fix array-of-tables slice assignment serialization (#631)",
+   "rouge": true,
+   "vert": false,
+   "trouve": false,
+   "appels": 9,
+   "s": 53,
+   "etapes": [
+    "Lit tomlkit/items.py:2380",
+    "Réponse illisible",
+    "Teste : 0 réussi(s), 1 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Réponse illisible",
+    "Réponse illisible",
+    "Conclut : 0 réussi(s), 0 en échec",
+    "Conclut : 0 réussi(s), 1 en échec"
+   ],
+   "dit": "Dans AoT.insert, le calcul de next_table utilise self._body[index + 1] avant l'insertion, ce qui rate l'élément déplacé en position index + 1 (notamment lorsque length == 1 et index == 0), empêchant la mise à jour correcte de l'indentation de next_table.",
+   "test": "import pytest\nfrom tomlkit.items import AoT, Table, Trivia\n\ndef test_aot_insert_next_table_indent_bug():\n    t1 = Table(Trivia(), False, False)\n    aot = AoT([t1], parsed=False)\n    \n    t2 = Table(Trivia(), False, False)\n    aot.insert(0, t2)\n    \n    assert \"\\n\" in t1.trivia.indent\n"
+  }
+ ],
+ "agent_gemini_8_cas": [
+  {
+   "case": "addict_302c8ae",
+   "attendu": "Fix implementation of copy and corresponding test",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 10,
+   "s": 59,
+   "etapes": [
+    "Teste : 8 réussi(s), 0 en échec",
+    "Teste : 8 réussi(s), 0 en échec",
+    "Teste : 7 réussi(s), 0 en échec",
+    "Teste : 4 réussi(s), 4 en échec",
+    "Conclut : 0 réussi(s), 1 en échec",
+    "Conclut : 0 réussi(s), 1 en échec",
+    "Teste : 8 réussi(s), 0 en échec",
+    "Conclut : 0 réussi(s), 1 en échec",
+    "Teste : 8 réussi(s), 0 en échec",
+    "Conclut : 1 réussi(s), 0 en échec",
+    "Budget d'actions épuisé"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "cachet_57d2e48",
+   "attendu": "Fix #387: Handle obj=None case for inspection in _DescriptorBase.",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 3,
+   "s": 11,
+   "etapes": [
+    "Lit src/cachetools/_cachedmethod.py:1",
+    "Teste : 4 réussi(s), 4 en échec",
+    "Abandon : aucun bug prouvé"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "cachet_aa73a19",
+   "attendu": "Fix #435: Restore class access to cached instance methods (#436)",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 4,
+   "s": 17,
+   "etapes": [
+    "Lit src/cachetools/_cachedmethod.py:1",
+    "Teste : 7 réussi(s), 1 en échec",
+    "Lit src/cachetools/_cachedmethod.py:121",
+    "Abandon : aucun bug prouvé"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "dateut_d23ff76",
+   "attendu": "Fix yearday=366 resolving to Dec 30 in leap years",
+   "rouge": true,
+   "vert": false,
+   "trouve": false,
+   "appels": 8,
+   "s": 56,
+   "etapes": [
+    "Teste : 1 réussi(s), 0 en échec",
+    "Teste : 7 réussi(s), 1 en échec",
+    "Conclut : 1 réussi(s), 0 en échec",
+    "Teste : 8 réussi(s), 0 en échec",
+    "Teste : 6 réussi(s), 2 en échec",
+    "Réponse illisible",
+    "Teste : 8 réussi(s), 0 en échec",
+    "Conclut : 0 réussi(s), 1 en échec"
+   ],
+   "dit": "When yearday=60 is passed for a leap year, setting self.leapdays = -1 incorrectly shifts the day index mapping, resulting in March 1st instead of February 29th.",
+   "test": "import pytest\nfrom dateutil.relativedelta import relativedelta\n\ndef test_yearday_60_leap_year_feb_29():\n    rd = relativedelta(yearday=60)\n    assert rd.month == 2 and rd.day == 29\n"
+  },
+  {
+   "case": "funcy_6cfcd4e",
+   "attendu": "fix: include all arguments in once_per_args",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 8,
+   "s": 36,
+   "etapes": [
+    "Lit funcy/decorators.py:50",
+    "Teste : 8 réussi(s), 0 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Teste : 8 réussi(s), 0 en échec",
+    "Teste : 8 réussi(s), 0 en échec",
+    "Teste : 8 réussi(s), 0 en échec",
+    "Teste : 8 réussi(s), 0 en échec",
+    "Abandon : aucun bug prouvé"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "lark_46bbc82",
+   "attendu": "Fix lexer_callbacks silently dropped for keyword terminals",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 10,
+   "s": 14,
+   "etapes": [
+    "Teste : 0 réussi(s), 0 en échec",
+    "Cherche « class LexerConf »",
+    "Cherche « LexerConf »",
+    "Cherche « class LexerConf  »",
+    "Cherche « LexerConf( »",
+    "Cherche « LexerConf =  »",
+    "Cherche « from .config import »",
+    "Cherche « class TerminalDef »",
+    "Cherche « TerminalDef »",
+    "Cherche « TerminalDef( »",
+    "Budget d'actions épuisé"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "lark_7398ba0",
+   "attendu": "Fix Template.search() dropping zero-variable matches",
+   "rouge": true,
+   "vert": false,
+   "trouve": false,
+   "appels": 11,
+   "s": 88,
+   "etapes": [
+    "Lit lark/tree_templates.py:1",
+    "Teste : 7 réussi(s), 1 en échec",
+    "Teste : 8 réussi(s), 0 en échec",
+    "Cherche « _get_template_name »",
+    "Lit lark/tree_templates.py:160",
+    "Teste : 7 réussi(s), 1 en échec",
+    "Conclut : 0 réussi(s), 1 en échec"
+   ],
+   "dit": "Template matching allows the same variable to appear multiple times (e.g. add($x, $x)), but when matching against trees with different subtrees (e.g. add(a, b)), it overwrites the variable binding instead of checking equality or failing the match.",
+   "test": "import pytest\nfrom lark import Tree\nfrom lark.tree_templates import Template\n\ndef test_repeated_variable_mismatch():\n    # A template with the same variable twice: add($x, $x)\n    t = Template(Tree('add', [Tree('var', ['$x']), Tree('var', ['$x'])]))\n    # Matching against add(a, b) where a != b should fail (return None)\n    res = t.match(Tree('add', [Tree('a', []), Tree('b', [])]))\n    assert res is None\n"
+  },
+  {
+   "case": "lark_da118c3",
+   "attendu": "Fix Symbol.__eq__ (fixes #1476)",
+   "rouge": true,
+   "vert": false,
+   "trouve": false,
+   "appels": 4,
+   "s": 21,
+   "etapes": [
+    "Lit lark/grammar.py:80",
+    "Réponse illisible",
+    "Réponse illisible",
+    "Conclut : 0 réussi(s), 1 en échec"
+   ],
+   "dit": "RuleOptions.__repr__ omits the 'empty_indices' field completely, despite it being part of the initialization and serialize fields.",
+   "test": "import pytest\nfrom lark.grammar import RuleOptions\n\ndef test_rule_options_repr_contains_empty_indices():\n    opts = RuleOptions(empty_indices=(True, False))\n    r = repr(opts)\n    assert \"(True, False)\" in r\n"
+  },
+  {
+   "case": "parse_2c69194",
+   "attendu": "fix: bound the ts day group so absurd input cannot reach datetime()",
+   "rouge": true,
+   "vert": false,
+   "trouve": false,
+   "appels": 12,
+   "s": 76,
+   "etapes": [
+    "Cherche « test »",
+    "Lit parse/__init__.py:1",
+    "Lit parse/__init__.py:300",
+    "Lit parse/__init__.py:800",
+    "Teste : 6 réussi(s), 2 en échec",
+    "Lit parse/__init__.py:750",
+    "Teste : 8 réussi(s), 0 en échec",
+    "Teste : 0 réussi(s), 1 en échec",
+    "Conclut : 0 réussi(s), 1 en échec"
+   ],
+   "dit": "La ligne 813 effectue un formatage de chaîne avec un nombre incorrect d'arguments par rapport aux spécificateurs %s présents dans le motif regex pour le type 'th', ce qui lève une exception TypeError lors de la compilation du format.",
+   "test": "import parse\n\ndef test_th_format_bug():\n    # Ce test échoue avec TypeError à cause d'un mauvais nombre d'arguments pour le formatage de la chaîne regex à la ligne 813.\n    result = parse.parse(\"{:th}\", \"01/Jan/2020:12:00:00\")\n    assert result is not None\n"
+  },
+  {
+   "case": "parse_484c7ee",
+   "attendu": "fix %z pattern to match only offsets strptime accepts",
+   "rouge": true,
+   "vert": false,
+   "trouve": false,
+   "appels": 8,
+   "s": 67,
+   "etapes": [
+    "Teste : 8 réussi(s), 0 en échec",
+    "Conclut : 1 réussi(s), 0 en échec",
+    "Teste : 8 réussi(s), 0 en échec",
+    "Teste : 8 réussi(s), 0 en échec",
+    "Conclut : 0 réussi(s), 1 en échec"
+   ],
+   "dit": "strf_date_convert ajoute l'année courante à un format de temps pur (ex: '%H:%M:%S') qui ne contient ni '%y' ni '%Y', modifiant le format en '%H:%M:%S %Y' et provoquant une erreur de conversion dans datetime.strptime.",
+   "test": "from parse import strf_date_convert\nimport pytest\n\ndef test_time_only_no_year_injection_bug():\n    # Un format temporel pur comme \"%H:%M:%S\" ne devrait pas voir l'année courante injectée,\n    # car cela provoque une erreur dans strptime (attente d'une année après l'heure).\n    with pytest.raises(ValueError):\n        strf_date_convert(\"14:30:00\", None, \"%H:%M:%S\")\n"
+  },
+  {
+   "case": "parse_52bf0b3",
+   "attendu": "Fix the tt type matching an empty string",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 10,
+   "s": 27,
+   "etapes": [
+    "Lit parse/__init__.py:770",
+    "Cherche « def date_convert »",
+    "Lit parse/__init__.py:175",
+    "Cherche « DAYS_PAT =  »",
+    "Teste : 9 réussi(s), 0 en échec",
+    "Teste : 9 réussi(s), 0 en échec",
+    "Conclut : 1 réussi(s), 0 en échec",
+    "Conclut : 1 réussi(s), 0 en échec",
+    "Teste : 9 réussi(s), 0 en échec",
+    "Abandon : aucun bug prouvé"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "pypars_d067348",
+   "attendu": "fix issue #633",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 10,
+   "s": 42,
+   "etapes": [
+    "Teste : 3 réussi(s), 5 en échec",
+    "Conclut : 1 réussi(s), 0 en échec",
+    "Conclut : 1 réussi(s), 0 en échec",
+    "Cherche « match_previous_literal »",
+    "Lit pyparsing/helpers.py:100",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Teste : 8 réussi(s), 0 en échec",
+    "Teste : 0 réussi(s), 8 en échec",
+    "Conclut : 1 réussi(s), 0 en échec",
+    "Abandon : aucun bug prouvé"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "tomlki_759ca3f",
+   "attendu": "fix(parser): reject non-TOML whitespace after numbers (#744)",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 5,
+   "s": 15,
+   "etapes": [
+    "Lit tomlkit/parser.py:720",
+    "Teste : 8 réussi(s), 0 en échec",
+    "Lit tomlkit/parser.py:760",
+    "Lit tomlkit/parser.py:780",
+    "Abandon : aucun bug prouvé"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "tomlki_cb9cb4c",
+   "attendu": "fix: write the underlying characters of str subclasses in dumps() (#726)",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 9,
+   "s": 37,
+   "etapes": [
+    "Lit tomlkit/_utils.py:1",
+    "Teste : 8 réussi(s), 0 en échec",
+    "Teste : 4 réussi(s), 4 en échec",
+    "Teste : 7 réussi(s), 1 en échec",
+    "Conclut : 1 réussi(s), 0 en échec",
+    "Teste : 2 réussi(s), 0 en échec",
+    "Teste : 8 réussi(s), 0 en échec",
+    "Teste : 7 réussi(s), 1 en échec",
+    "Abandon : aucun bug prouvé"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "tomlki_d41d237",
+   "attendu": "Fix array-of-tables slice assignment serialization (#631)",
+   "rouge": true,
+   "vert": false,
+   "trouve": false,
+   "appels": 8,
+   "s": 21,
+   "etapes": [
+    "Lit tomlkit/items.py:2380",
+    "Cherche « class _CustomList »",
+    "Cherche « class _CustomList »",
+    "Cherche « _CustomList »",
+    "Lit tomlkit/items.py:1820",
+    "Cherche « class _CustomList »",
+    "Réponse illisible",
+    "Conclut : 0 réussi(s), 1 en échec"
+   ],
+   "dit": "__setitem__ only updates self._body and fails to update the underlying list base class, causing desynchronization between AoT as a list and its internal body.",
+   "test": "import pytest\nfrom tomlkit.items import AoT, Table, Trivia\n\ndef test_aot_setitem_desynchronization():\n    t1 = Table(Trivia(), False, False)\n    t2 = Table(Trivia(), False, False)\n    aot = AoT([t1])\n    aot[0] = t2\n    assert list(aot)[0] is t2\n"
+  }
+ ],
+ "agent_gemini_hypothesis": [
+  {
+   "case": "addict_302c8ae",
+   "attendu": "Fix implementation of copy and corresponding test",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 10,
+   "s": 75,
+   "etapes": [
+    "Cherche « Dict »",
+    "Teste : 0 réussi(s), 1 en échec",
+    "Conclut : 0 réussi(s), 1 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Conclut : 1 réussi(s), 0 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Abandon : aucun bug prouvé"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "cachet_57d2e48",
+   "attendu": "Fix #387: Handle obj=None case for inspection in _DescriptorBase.",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 8,
+   "s": 38,
+   "etapes": [
+    "Lit src/cachetools/_cachedmethod.py:1",
+    "Lit src/cachetools/_cachedmethod.py:112",
+    "Lit src/cachetools/_cachedmethod.py:181",
+    "Lit src/cachetools/_cachedmethod.py:261",
+    "Teste : 2 réussi(s), 1 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Abandon : aucun bug prouvé"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "cachet_aa73a19",
+   "attendu": "Fix #435: Restore class access to cached instance methods (#436)",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 6,
+   "s": 26,
+   "etapes": [
+    "Lit src/cachetools/_cachedmethod.py:1",
+    "Lit src/cachetools/_cachedmethod.py:125",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Lit src/cachetools/_cachedmethod.py:201",
+    "Abandon : aucun bug prouvé"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "dateut_d23ff76",
+   "attendu": "Fix yearday=366 resolving to Dec 30 in leap years",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 10,
+   "s": 65,
+   "etapes": [
+    "Teste : 1 réussi(s), 0 en échec",
+    "Teste : 0 réussi(s), 1 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Teste : 0 réussi(s), 1 en échec",
+    "Lit src/dateutil/relativedelta.py:1",
+    "Lit src/dateutil/relativedelta.py:220",
+    "Teste : 0 réussi(s), 0 en échec",
+    "Conclut : 1 réussi(s), 0 en échec",
+    "Teste : 0 réussi(s), 1 en échec",
+    "Abandon : aucun bug prouvé"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "funcy_6cfcd4e",
+   "attendu": "fix: include all arguments in once_per_args",
+   "rouge": true,
+   "vert": false,
+   "trouve": false,
+   "appels": 4,
+   "s": 40,
+   "etapes": [
+    "Teste : 3 réussi(s), 0 en échec",
+    "Teste : 2 réussi(s), 0 en échec",
+    "Teste : 0 réussi(s), 1 en échec",
+    "Conclut : 0 réussi(s), 1 en échec"
+   ],
+   "dit": "arggetter renvoie une liste au lieu d'un tuple pour les arguments varargs (*args)",
+   "test": "from funcy.decorators import arggetter\n\ndef test_arggetter_varargs_tuple():\n    def f(a, *args):\n        return args\n    getter = arggetter(f)\n    assert getter('args', [0], {}) == ()\n"
+  },
+  {
+   "case": "lark_46bbc82",
+   "attendu": "Fix lexer_callbacks silently dropped for keyword terminals",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 10,
+   "s": 58,
+   "etapes": [
+    "Lit lark/lexer.py:450",
+    "Lit lark/lexer.py:350",
+    "Lit lark/lexer.py:610",
+    "Teste : 0 réussi(s), 1 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Lit lark/lexer.py:1",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Abandon : aucun bug prouvé"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "lark_7398ba0",
+   "attendu": "Fix Template.search() dropping zero-variable matches",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 10,
+   "s": 43,
+   "etapes": [
+    "Cherche « translate »",
+    "Lit lark/tree_templates.py:1",
+    "Réponse illisible",
+    "Réponse illisible",
+    "Réponse illisible",
+    "Réponse illisible",
+    "Cherche « iter_subtrees »",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Teste : 0 réussi(s), 1 en échec",
+    "Budget d'actions épuisé"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "lark_da118c3",
+   "attendu": "Fix Symbol.__eq__ (fixes #1476)",
+   "rouge": true,
+   "vert": false,
+   "trouve": false,
+   "appels": 4,
+   "s": 39,
+   "etapes": [
+    "Teste : 1 réussi(s), 0 en échec",
+    "Teste : 0 réussi(s), 1 en échec",
+    "Conclut : 1 réussi(s), 0 en échec",
+    "Conclut : 0 réussi(s), 1 en échec"
+   ],
+   "dit": "RuleOptions.__repr__ omet l'attribut empty_indices dans sa représentation textuelle par rapport à __serialize_fields__",
+   "test": "from lark.grammar import RuleOptions\n\ndef test_rule_options_repr_omits_empty_indices():\n    opt = RuleOptions(keep_all_tokens=False, expand1=False, priority=None, template_source=None, empty_indices=(False,))\n    r = repr(opt)\n    # Le repr devrait inclure empty_indices car il fait partie de __serialize_fields__\n    assert '(False,)' in r\n"
+  },
+  {
+   "case": "parse_2c69194",
+   "attendu": "fix: bound the ts day group so absurd input cannot reach datetime()",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 8,
+   "s": 15,
+   "etapes": [
+    "Lit parse/__init__.py:780",
+    "Conclut : 1 réussi(s), 0 en échec",
+    "Cherche « def date_convert »",
+    "Lit parse/__init__.py:180",
+    "Lit parse/__init__.py:230",
+    "Réponse illisible",
+    "Conclut : 1 réussi(s), 0 en échec",
+    "Abandon : aucun bug prouvé"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "parse_484c7ee",
+   "attendu": "fix %z pattern to match only offsets strptime accepts",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 7,
+   "s": 26,
+   "etapes": [
+    "Lit parse/__init__.py:250",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Cherche « strf_date_convert »",
+    "Lit parse/__init__.py:170",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Abandon : aucun bug prouvé"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "parse_52bf0b3",
+   "attendu": "Fix the tt type matching an empty string",
+   "rouge": true,
+   "vert": false,
+   "trouve": false,
+   "appels": 9,
+   "s": 87,
+   "etapes": [
+    "Lit parse/__init__.py:780",
+    "Teste : 1 réussi(s), 3 en échec",
+    "Conclut : 1 réussi(s), 0 en échec",
+    "Lit parse/__init__.py:803",
+    "Teste : 0 réussi(s), 0 en échec",
+    "Teste : 2 réussi(s), 1 en échec",
+    "Conclut : 0 réussi(s), 1 en échec"
+   ],
+   "dit": "La fonction parse ne parvient pas à parser un pourcentage littéral en utilisant le motif '%%' sur la chaîne '%', ce qui contredit le comportement standard d'échappement des formats de chaînes.",
+   "test": "import parse\n\ndef test_literal_percent_bug():\n    res = parse.parse(\"%%\", \"%\")\n    assert res is not None\n"
+  },
+  {
+   "case": "pypars_d067348",
+   "attendu": "fix issue #633",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 10,
+   "s": 45,
+   "etapes": [
+    "Réponse illisible",
+    "Réponse illisible",
+    "Réponse illisible",
+    "Réponse illisible",
+    "Teste : 0 réussi(s), 1 en échec",
+    "Conclut : 1 réussi(s), 0 en échec",
+    "Teste : 0 réussi(s), 1 en échec",
+    "Teste : 0 réussi(s), 1 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Abandon : aucun bug prouvé"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "tomlki_759ca3f",
+   "attendu": "fix(parser): reject non-TOML whitespace after numbers (#744)",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 11,
+   "s": 59,
+   "etapes": [
+    "Cherche « _parse_number »",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Cherche « def _parse_ »",
+    "Cherche « class Parser »",
+    "Abandon : aucun bug prouvé"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "tomlki_cb9cb4c",
+   "attendu": "fix: write the underlying characters of str subclasses in dumps() (#726)",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 8,
+   "s": 62,
+   "etapes": [
+    "Teste : 2 réussi(s), 0 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Lit tomlkit/_utils.py:1",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Conclut : 1 réussi(s), 0 en échec",
+    "Teste : 1 réussi(s), 0 en échec",
+    "Abandon : aucun bug prouvé"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "tomlki_d41d237",
+   "attendu": "Fix array-of-tables slice assignment serialization (#631)",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 10,
+   "s": 20,
+   "etapes": [
+    "Lit tomlkit/items.py:2370",
+    "Teste : 0 réussi(s), 1 en échec",
+    "Réponse illisible",
+    "Réponse illisible",
+    "Réponse illisible",
+    "Réponse illisible",
+    "Réponse illisible",
+    "Réponse illisible",
+    "Réponse illisible",
+    "Réponse illisible",
+    "Budget d'actions épuisé"
+   ],
+   "dit": "",
+   "test": ""
+  }
+ ],
+ "direct_gpt_oss": [
+  {
+   "case": "addict_302c8ae",
+   "attendu": "Fix implementation of copy and corresponding test",
+   "rouge": true,
+   "vert": false,
+   "trouve": false,
+   "appels": 1,
+   "s": 14,
+   "etapes": [],
+   "dit": "",
+   "test": "import pytest\nfrom addict.addict import Dict\n\ndef test_addition_fusionne_deux_dicts():\n    d1 = Dict(a=1, b=2)\n    d2 = Dict(c=3, d=4)\n\n    # L'opération + devrait retourner un nouveau Dict contenant toutes les clés.\n    result = d1 + d2\n\n    # Le résultat doit être une instance de Dict et contenir la fusion des deux.\n    assert isinstance(result, Dict)\n    assert result == Dict(a=1, b=2, c=3, d=4)\n"
+  },
+  {
+   "case": "cachet_57d2e48",
+   "attendu": "Fix #387: Handle obj=None case for inspection in _DescriptorBase.",
+   "rouge": false,
+   "vert": null,
+   "trouve": false,
+   "appels": 1,
+   "s": 26,
+   "etapes": [],
+   "dit": "",
+   "test": "import pytest\nfrom cachetools._cachedmethod import cachedmethod\n\ndef test_cachedmethod_class_access_returns_descriptor():\n    \"\"\"Accessing a cachedmethod via the class should return the descriptor itself.\"\"\"\n    class C:\n        @cachedmethod(cache={})\n        def method(self):\n            \"\"\"Simple method to be cached.\"\"\"\n            return 42\n\n    # Le descriptor est stocké dans le __dict__ de la classe sous le même nom.\n    descriptor = C.__dict__['method']\n\n    # L’accès via la classe doit renvoyer exactement ce descriptor.\n    assert C.method is descriptor, \"Access via class should return the descriptor, not a wrapper\"\n"
+  },
+  {
+   "case": "cachet_aa73a19",
+   "attendu": "Fix #435: Restore class access to cached instance methods (#436)",
+   "rouge": true,
+   "vert": false,
+   "trouve": false,
+   "appels": 1,
+   "s": 16,
+   "etapes": [],
+   "dit": "",
+   "test": "import pytest\nfrom cachetools._cachedmethod import _DescriptorBase\n\nclass DummyDescriptor(_DescriptorBase):\n    \"\"\"Simple descriptor whose Wrapper just returns the stored obj when called.\"\"\"\n    class Wrapper:\n        def __init__(self, obj):\n            self.obj = obj\n\n        def __call__(self, *args, **kwargs):\n            # Return the object that was bound at wrapper creation\n            return self.obj\n\n# The descriptor is used as a class attribute\nclass MyClass:\n    method = DummyDescriptor()\n\ndef test_cachedmethod_class_access_returns_wrapper_waiting_for_instance():\n    \"\"\"\n    When accessing the cached method via the class, the returned wrapper must\n    *not* be bound to None. Calling the wrapper with an instance should return\n    that instance. The current implementation binds the wrapper to None,\n    causing the call to return None.\n    \"\"\"\n    instance = MyClass()\n    # Access via the class – should get a wrapper that expects an instance\n    wrapper = MyClass.method\n    # The wrapper should return the instance we pass to it\n    assert wrapper(instance) is instance  # <-- this assertion fails with the buggy code\n"
+  },
+  {
+   "case": "dateut_d23ff76",
+   "attendu": "Fix yearday=366 resolving to Dec 30 in leap years",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 1,
+   "s": 3,
+   "etapes": [],
+   "dit": "",
+   "test": "if any(x is not None and x != int(x) for x in (years, months)):\n    raise ValueError(...)\n"
+  },
+  {
+   "case": "funcy_6cfcd4e",
+   "attendu": "fix: include all arguments in once_per_args",
+   "rouge": true,
+   "vert": false,
+   "trouve": false,
+   "appels": 1,
+   "s": 10,
+   "etapes": [],
+   "dit": "",
+   "test": "import pytest\nfrom funcy.decorators import has_1pos_and_kwonly\n\ndef test_has_1pos_and_kwonly_rejects_var_keyword():\n    # Fonction valide selon le contrat : un seul argument positionnel, aucun **kwargs\n    def good(a):\n        pass\n\n    # Fonction qui viole le contrat : possède **kwargs en plus du seul argument positionnel\n    def bad(a, **kw):\n        pass\n\n    assert has_1pos_and_kwonly(good)  # doit être True\n    assert not has_1pos_and_kwonly(bad)  # doit être False, mais échoue actuellement\n"
+  },
+  {
+   "case": "lark_46bbc82",
+   "attendu": "Fix lexer_callbacks silently dropped for keyword terminals",
+   "rouge": true,
+   "vert": false,
+   "trouve": false,
+   "appels": 1,
+   "s": 11,
+   "etapes": [],
+   "dit": "",
+   "test": "import pytest\n\ndef test_lexer_initialization_does_not_raise_name_error():\n    \"\"\"\n    Creating a Lark parser (which constructs a Lexer) must not raise a NameError.\n    The bug is that `has_interegular` is referenced without being defined when the\n    optional interegular package is not installed.\n    \"\"\"\n    from lark import Lark\n\n    # A trivial grammar that forces the lexer to be built.\n    grammar = \"start: \\\"a\\\"\"\n\n    # The construction should succeed without raising any exception.\n    try:\n        Lark(grammar, parser=\"lalr\", lexer=\"standard\")\n    except NameError as exc:\n        pytest.fail(f\"Lexer raised NameError due to missing 'has_interegular': {exc}\")\n"
+  },
+  {
+   "case": "lark_7398ba0",
+   "attendu": "Fix Template.search() dropping zero-variable matches",
+   "rouge": false,
+   "vert": null,
+   "trouve": false,
+   "appels": 1,
+   "s": 8,
+   "etapes": [],
+   "dit": "",
+   "test": "import pytest\nfrom lark import Tree\nfrom lark.tree_templates import Template, TemplateConf\n\n\nclass SimpleConf(TemplateConf):\n    \"\"\"Configuration minimale pour les tests.\"\"\"\n    def test_var(self, tree: Tree) -> str | None:\n        # Une variable est un nœud dont le nom commence par '$'\n        return tree.data[1:] if isinstance(tree.data, str) and tree.data.startswith(\"$\") else None\n\n    def _get_tree(self, tree):\n        # Pas de parsing supplémentaire : on renvoie le tree tel quel\n        return tree\n\n\ndef test_apply_vars_mutates_template():\n    # Template contenant une variable $X\n    tmpl_tree = Tree(\"$X\", [])\n    tmpl = Template(tmpl_tree, conf=SimpleConf())\n\n    # Première substitution : $X → a\n    result1 = tmpl.apply_vars({\"X\": Tree(\"a\", [])})\n    assert result1.data == \"a\"\n\n    # Le template interne ne doit pas avoir été modifié\n    assert tmpl.tree.data == \"$X\"\n\n    # Deuxième substitution : $X → b (devrait donner b, pas a)\n    result2 = tmpl.apply_vars({\"X\": Tree(\"b\", [])})\n    assert result2.data == \"b\"          # <-- échoue tant que le bug persiste\n"
+  },
+  {
+   "case": "lark_da118c3",
+   "attendu": "Fix Symbol.__eq__ (fixes #1476)",
+   "rouge": true,
+   "vert": true,
+   "trouve": true,
+   "appels": 2,
+   "s": 47,
+   "etapes": [],
+   "dit": "",
+   "test": "import pytest\nfrom lark.grammar import Symbol\n\ndef test_symbol_equality_with_non_symbol_returns_false():\n    # Le contrat d'égalité attend que la comparaison avec un autre type\n    # renvoie False (et ne lève pas d'exception).\n    s = Symbol(\"a\")\n    assert (s == None) is False   # devrait être False, pas lever AssertionError\n"
+  },
+  {
+   "case": "parse_2c69194",
+   "attendu": "fix: bound the ts day group so absurd input cannot reach datetime()",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 2,
+   "s": 42,
+   "etapes": [],
+   "dit": "",
+   "test": "self._group_index += 9\n"
+  },
+  {
+   "case": "parse_484c7ee",
+   "attendu": "fix %z pattern to match only offsets strptime accepts",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 1,
+   "s": 17,
+   "etapes": [],
+   "dit": "",
+   "test": "is_date = any(\"%\" + x in type for x in \"aAwdbBmyYjUW\")\nis_time = any(\"%\" + x in type for x in \"HIpMSfz\")\n"
+  },
+  {
+   "case": "parse_52bf0b3",
+   "attendu": "Fix the tt type matching an empty string",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 1,
+   "s": 2,
+   "etapes": [],
+   "dit": "",
+   "test": "s = r\"%s?%s?%s?\" % (TIME_PAT, AM_PAT, TZ_PAT)\n"
+  },
+  {
+   "case": "pypars_d067348",
+   "attendu": "fix issue #633",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 2,
+   "s": 58,
+   "etapes": [],
+   "dit": "",
+   "test": "rep << And(Literal(tt) for tt in tflat)\n"
+  },
+  {
+   "case": "tomlki_759ca3f",
+   "attendu": "fix(parser): reject non-TOML whitespace after numbers (#744)",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 3,
+   "s": 61,
+   "etapes": [],
+   "dit": "",
+   "test": "if raw.startswith((\"0o\", \"0x\", \"0b\")) and sign:\n    return None\n"
+  },
+  {
+   "case": "tomlki_cb9cb4c",
+   "attendu": "fix: write the underlying characters of str subclasses in dumps() (#726)",
+   "rouge": true,
+   "vert": false,
+   "trouve": false,
+   "appels": 2,
+   "s": 37,
+   "etapes": [],
+   "dit": "",
+   "test": "import pytest\nfrom tomlkit._utils import merge_dicts\n\nclass MyList(list):\n    \"\"\"A simple subclass of list used to test merge_dicts behavior.\"\"\"\n    pass\n\ndef test_merge_dicts_preserves_and_extends_list_subclass():\n    # d1 contains a MyList instance (subclass of list)\n    d1 = {\"numbers\": MyList([1, 2])}\n    # d2 provides additional items for the same key\n    d2 = {\"numbers\": [3, 4]}\n\n    merge_dicts(d1, d2)\n\n    # After merging, the original MyList instance must be kept (not replaced)\n    assert isinstance(d1[\"numbers\"], MyList), \"The list subclass should be preserved\"\n    # And it must contain the concatenated elements\n    assert d1[\"numbers\"] == MyList([1, 2, 3, 4]), \"Elements from d2 should be appended\"\n"
+  },
+  {
+   "case": "tomlki_d41d237",
+   "attendu": "Fix array-of-tables slice assignment serialization (#631)",
+   "rouge": true,
+   "vert": false,
+   "trouve": false,
+   "appels": 1,
+   "s": 10,
+   "etapes": [],
+   "dit": "",
+   "test": "import pytest\n\ndef test_array_of_tables_delitem():\n    import tomlkit\n    from tomlkit.items import ArrayOfTables\n\n    # Crée un ArrayOfTables contenant une seule table valide\n    aot = ArrayOfTables([tomlkit.table()], name=\"test\")\n\n    # Suppression valide de l'élément à l'index 0\n    del aot[0]\n\n    # Après la suppression, la collection doit être vide\n    assert len(aot) == 0\n"
+  }
+ ],
+ "agent_gpt_oss_8_cas": [
+  {
+   "case": "addict_302c8ae",
+   "attendu": "Fix implementation of copy and corresponding test",
+   "rouge": true,
+   "vert": false,
+   "trouve": false,
+   "appels": 10,
+   "s": 177,
+   "etapes": [
+    "Réponse illisible",
+    "Teste : 7 réussi(s), 2 en échec",
+    "Conclut : 0 réussi(s), 1 en échec",
+    "Conclut : 0 réussi(s), 1 en échec",
+    "Conclut : 0 réussi(s), 1 en échec"
+   ],
+   "dit": "Dans __setitem__, la condition `if p is not None and key:` ignore les clés falsy (0, '', False). Le parent n’est donc pas mis à jour, ce qui empêche les affectations imbriquées avec de telles clés de fonctionner correctement.",
+   "test": "# test_falsy_key_propagation.py\nimport pytest\nfrom addict import Dict\n\ndef test_falsy_key_item_assignment_not_propagated():\n    \"\"\"\n    Après une affectation imbriquée sur une clé falsy (0) via l’accès par indice,\n    la clé doit être présente dans le dictionnaire parent et la valeur doit être récupérable.\n    Le test échoue tant que le bug n’est pas corrigé.\n    \"\"\"\n    d = Dict()\n    # affectation imbriquée sur la clé falsy 0\n    d[0]['a'] = 1\n\n    # la clé 0 doit avoir été propagée dans le dictionnaire parent\n    assert 0 in d, \"La clé falsy 0 n’a pas été stockée dans le dictionnaire parent\"\n\n    # la valeur assignée doit être récupérable via le même accès\n    assert d[0]['a'] == 1, \"La valeur assignée n’est pas récupérable pour la clé falsy 0\"\n"
+  },
+  {
+   "case": "cachet_57d2e48",
+   "attendu": "Fix #387: Handle obj=None case for inspection in _DescriptorBase.",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 7,
+   "s": 109,
+   "etapes": [
+    "Réponse illisible",
+    "IA indisponible : enquête arrêtée"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "cachet_aa73a19",
+   "attendu": "Fix #435: Restore class access to cached instance methods (#436)",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 10,
+   "s": 148,
+   "etapes": [
+    "Réponse illisible",
+    "Réponse illisible",
+    "IA indisponible : enquête arrêtée"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "dateut_d23ff76",
+   "attendu": "Fix yearday=366 resolving to Dec 30 in leap years",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 6,
+   "s": 73,
+   "etapes": [
+    "IA indisponible : enquête arrêtée"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "funcy_6cfcd4e",
+   "attendu": "fix: include all arguments in once_per_args",
+   "rouge": true,
+   "vert": true,
+   "trouve": true,
+   "appels": 9,
+   "s": 153,
+   "etapes": [
+    "Teste : 11 réussi(s), 2 en échec",
+    "Conclut : 0 réussi(s), 1 en échec"
+   ],
+   "dit": "get_argnames ne retourne que les arguments positionnels et omet les arguments keyword‑only ; elle devrait renvoyer tous les noms d'arguments dans l'ordre de définition.",
+   "test": "# test_get_argnames_includes_kwonly.py\nimport pytest\nfrom funcy.decorators import get_argnames\n\ndef func(a, b, *, c, d=4):\n    \"\"\"Function with positional and keyword‑only arguments.\"\"\"\n    pass\n\ndef test_get_argnames_includes_kwonly():\n    # Expected to include both positional and keyword‑only arguments\n    assert get_argnames(func) == ('a', 'b', 'c', 'd')\n"
+  },
+  {
+   "case": "lark_46bbc82",
+   "attendu": "Fix lexer_callbacks silently dropped for keyword terminals",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 19,
+   "s": 326,
+   "etapes": [
+    "Réponse illisible",
+    "Cherche « class LexerConf »",
+    "Lit lark/lexer_conf.py:1",
+    "Cherche « class LexerConf »",
+    "Cherche « class TerminalDef »",
+    "IA indisponible : enquête arrêtée"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "lark_7398ba0",
+   "attendu": "Fix Template.search() dropping zero-variable matches",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 6,
+   "s": 139,
+   "etapes": [
+    "IA indisponible : enquête arrêtée"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "lark_da118c3",
+   "attendu": "Fix Symbol.__eq__ (fixes #1476)",
+   "rouge": true,
+   "vert": true,
+   "trouve": true,
+   "appels": 2,
+   "s": 22,
+   "etapes": [
+    "Teste : 7 réussi(s), 1 en échec",
+    "Conclut : 0 réussi(s), 1 en échec"
+   ],
+   "dit": "Symbol.__eq__ (ligne 18‑20) utilise `assert isinstance(other, Symbol)` et lève une AssertionError pour les comparaisons avec des objets non‑Symbol. Cela fait échouer `Symbol.__ne__` (ligne 22) qui s’appuie sur `self == other`. Le contrat d'égalité Python exige que __eq__ retourne NotImplemented pour les types incompatibles, permettant à `!=` de renvoyer True sans exception.",
+   "test": "# test_bug_symbol_ne.py\nimport pytest\nfrom lark.grammar import Symbol\n\ndef test_symbol_ne_with_int_raises():\n    s = Symbol(\"a\")\n    # L'opérateur != doit renvoyer True, pas lever d'exception\n    assert s != 1\n"
+  },
+  {
+   "case": "parse_2c69194",
+   "attendu": "fix: bound the ts day group so absurd input cannot reach datetime()",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 8,
+   "s": 197,
+   "etapes": [
+    "Lit parse/__init__.py:750",
+    "IA indisponible : enquête arrêtée"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "parse_484c7ee",
+   "attendu": "fix %z pattern to match only offsets strptime accepts",
+   "rouge": true,
+   "vert": false,
+   "trouve": false,
+   "appels": 5,
+   "s": 78,
+   "etapes": [
+    "Teste : 8 réussi(s), 2 en échec",
+    "Conclut : 0 réussi(s), 1 en échec"
+   ],
+   "dit": "get_regex_for_datetime_format does not escape literal characters (e.g., '.'), causing the generated regex to treat them as regex metacharacters. The function should escape any character that is not a recognised datetime format token, so that the resulting pattern matches the literal format string exactly.",
+   "test": "import re\nimport pytest\nimport parse\n\ndef test_regex_does_not_escape_literal_dot():\n    # The format uses literal dots; the generated regex should treat '.' as a literal dot.\n    pattern = parse.get_regex_for_datetime_format(\"%Y.%m.%d\")\n    # With the current buggy implementation this matches, which is wrong.\n    assert not re.fullmatch(pattern, \"2023-12-31\")  # should be False, but is True → test fails\n"
+  },
+  {
+   "case": "parse_52bf0b3",
+   "attendu": "Fix the tt type matching an empty string",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 6,
+   "s": 84,
+   "etapes": [
+    "IA indisponible : enquête arrêtée"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "pypars_d067348",
+   "attendu": "fix issue #633",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 6,
+   "s": 72,
+   "etapes": [
+    "IA indisponible : enquête arrêtée"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "tomlki_759ca3f",
+   "attendu": "fix(parser): reject non-TOML whitespace after numbers (#744)",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 6,
+   "s": 72,
+   "etapes": [
+    "IA indisponible : enquête arrêtée"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "tomlki_cb9cb4c",
+   "attendu": "fix: write the underlying characters of str subclasses in dumps() (#726)",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 6,
+   "s": 72,
+   "etapes": [
+    "IA indisponible : enquête arrêtée"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "tomlki_d41d237",
+   "attendu": "Fix array-of-tables slice assignment serialization (#631)",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 6,
+   "s": 77,
+   "etapes": [
+    "IA indisponible : enquête arrêtée"
+   ],
+   "dit": "",
+   "test": ""
+  }
+ ],
+ "agent_gpt_oss_hypothesis_1": [
+  {
+   "case": "addict_302c8ae",
+   "attendu": "Fix implementation of copy and corresponding test",
+   "rouge": true,
+   "vert": false,
+   "trouve": false,
+   "appels": 2,
+   "s": 11,
+   "etapes": [
+    "Réponse illisible",
+    "Conclut : 0 réussi(s), 1 en échec"
+   ],
+   "dit": "Dans __setitem__, la mise à jour du parent ne s'exécute que si la clé est truthy. Pour une clé falsy (e.g., 0, '', False) le parent n'est pas mis à jour, donc l'affectation d'une sous‑structure ne persiste pas. Le comportement attendu est que d[k][s] = v crée/actualise la sous‑structure même si k est falsy.",
+   "test": "# test_bug_fix.py\nimport pytest\nfrom addict import Dict\n\ndef test_falsy_key_propagation():\n    d = Dict()\n    d[0][1] = \"value\"\n    assert d[0][1] == \"value\"  # échoue tant que le bug persiste\n"
+  },
+  {
+   "case": "cachet_57d2e48",
+   "attendu": "Fix #387: Handle obj=None case for inspection in _DescriptorBase.",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 12,
+   "s": 149,
+   "etapes": [
+    "Réponse illisible",
+    "Teste : 3 réussi(s), 0 en échec",
+    "IA indisponible : enquête arrêtée"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "cachet_aa73a19",
+   "attendu": "Fix #435: Restore class access to cached instance methods (#436)",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 6,
+   "s": 98,
+   "etapes": [
+    "IA indisponible : enquête arrêtée"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "dateut_d23ff76",
+   "attendu": "Fix yearday=366 resolving to Dec 30 in leap years",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 6,
+   "s": 94,
+   "etapes": [
+    "IA indisponible : enquête arrêtée"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "funcy_6cfcd4e",
+   "attendu": "fix: include all arguments in once_per_args",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 6,
+   "s": 72,
+   "etapes": [
+    "IA indisponible : enquête arrêtée"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "lark_46bbc82",
+   "attendu": "Fix lexer_callbacks silently dropped for keyword terminals",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 6,
+   "s": 72,
+   "etapes": [
+    "IA indisponible : enquête arrêtée"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "lark_7398ba0",
+   "attendu": "Fix Template.search() dropping zero-variable matches",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 6,
+   "s": 73,
+   "etapes": [
+    "IA indisponible : enquête arrêtée"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "lark_da118c3",
+   "attendu": "Fix Symbol.__eq__ (fixes #1476)",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 6,
+   "s": 72,
+   "etapes": [
+    "IA indisponible : enquête arrêtée"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "parse_2c69194",
+   "attendu": "fix: bound the ts day group so absurd input cannot reach datetime()",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 6,
+   "s": 72,
+   "etapes": [
+    "IA indisponible : enquête arrêtée"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "parse_484c7ee",
+   "attendu": "fix %z pattern to match only offsets strptime accepts",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 6,
+   "s": 72,
+   "etapes": [
+    "IA indisponible : enquête arrêtée"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "parse_52bf0b3",
+   "attendu": "Fix the tt type matching an empty string",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 6,
+   "s": 72,
+   "etapes": [
+    "IA indisponible : enquête arrêtée"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "pypars_d067348",
+   "attendu": "fix issue #633",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 6,
+   "s": 73,
+   "etapes": [
+    "IA indisponible : enquête arrêtée"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "tomlki_759ca3f",
+   "attendu": "fix(parser): reject non-TOML whitespace after numbers (#744)",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 14,
+   "s": 185,
+   "etapes": [
+    "Teste : 0 réussi(s), 1 en échec",
+    "Réponse illisible",
+    "IA indisponible : enquête arrêtée"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "tomlki_cb9cb4c",
+   "attendu": "fix: write the underlying characters of str subclasses in dumps() (#726)",
+   "rouge": true,
+   "vert": false,
+   "trouve": false,
+   "appels": 8,
+   "s": 95,
+   "etapes": [
+    "Teste : 0 réussi(s), 1 en échec",
+    "Conclut : 0 réussi(s), 1 en échec"
+   ],
+   "dit": "merge_dicts étend les listes existantes au lieu de les remplacer, contrairement à la documentation (commentaire) qui indique que les listes doivent être remplacées par la valeur du second dictionnaire.",
+   "test": "# test_merge_dicts_replace.py\nimport pytest\nimport tomlkit._utils as utils\n\ndef test_merge_dicts_replaces_list():\n    d1 = {\"key\": [1, 2, 3]}\n    d2 = {\"key\": [4, 5]}\n    utils.merge_dicts(d1, d2)\n    # Le comportement attendu est que la liste soit remplacée, pas étendue.\n    assert d1[\"key\"] == [4, 5]   # Cette assertion échoue avec l'implémentation actuelle.\n"
+  },
+  {
+   "case": "tomlki_d41d237",
+   "attendu": "Fix array-of-tables slice assignment serialization (#631)",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 11,
+   "s": 154,
+   "etapes": [
+    "Teste : 0 réussi(s), 1 en échec",
+    "IA indisponible : enquête arrêtée"
+   ],
+   "dit": "",
+   "test": ""
+  }
+ ],
+ "agent_gpt_oss_hypothesis_reprise": [
+  {
+   "case": "cachet_57d2e48",
+   "attendu": "Fix #387: Handle obj=None case for inspection in _DescriptorBase.",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 21,
+   "s": 304,
+   "etapes": [
+    "Cherche « class .*Wrapper »",
+    "IA indisponible : enquête arrêtée"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "cachet_aa73a19",
+   "attendu": "Fix #435: Restore class access to cached instance methods (#436)",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 20,
+   "s": 304,
+   "etapes": [
+    "IA indisponible : enquête arrêtée"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "dateut_d23ff76",
+   "attendu": "Fix yearday=366 resolving to Dec 30 in leap years",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 20,
+   "s": 301,
+   "etapes": [
+    "IA indisponible : enquête arrêtée"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "funcy_6cfcd4e",
+   "attendu": "fix: include all arguments in once_per_args",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 20,
+   "s": 301,
+   "etapes": [
+    "IA indisponible : enquête arrêtée"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "lark_46bbc82",
+   "attendu": "Fix lexer_callbacks silently dropped for keyword terminals",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 24,
+   "s": 403,
+   "etapes": [
+    "Cherche « has_interegular »",
+    "Lit lark/lexer.py:640",
+    "Cherche « has_interegular = »",
+    "Teste : 0 réussi(s), 1 en échec",
+    "Lit lark/lexer.py:1",
+    "Conclut : 0 réussi(s), 0 en échec",
+    "Cherche « def Lexer »",
+    "Lit lark/lexer.py:430",
+    "Teste : 0 réussi(s), 0 en échec",
+    "Teste : 0 réussi(s), 1 en échec",
+    "Budget d'actions épuisé"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "lark_7398ba0",
+   "attendu": "Fix Template.search() dropping zero-variable matches",
+   "rouge": true,
+   "vert": false,
+   "trouve": false,
+   "appels": 14,
+   "s": 227,
+   "etapes": [
+    "Teste : 1 réussi(s), 0 en échec",
+    "Teste : 0 réussi(s), 1 en échec",
+    "Conclut : 0 réussi(s), 1 en échec"
+   ],
+   "dit": "Template.search (and thus translate) incorrectly filters out matches that have an empty variable mapping. `Template.match` returns an empty dict `{}` for a successful match without variables, but the code checks `if res:` which treats `{}` as falsy, so the match is ignored. This prevents `translate` from replacing subtrees when the template contains no variables.",
+   "test": "# test_translate_fails_without_variables.py\nimport copy\nimport pytest\nfrom lark import Tree\nfrom lark.tree_templates import Template, TemplateConf, translate\n\ndef build_tree():\n    # Simple tree: a(b)\n    return Tree(\"a\", [Tree(\"b\", [])])\n\ndef test_translate_does_not_replace_when_template_has_no_variables():\n    \"\"\"\n    A template without variables should still match identical subtrees.\n    `translate` must replace those subtrees. The current implementation\n    returns the original tree unchanged because `Template.search` drops\n    matches that yield an empty dict.\n    \"\"\"\n    original = build_tree()\n    original_copy = copy.deepcopy(original)\n\n    # Template that matches the leaf \"b\" (no variables)\n    t1 = Template(Tree(\"b\", []), conf=TemplateConf())\n    # Replacement template: leaf \"c\"\n    t2 = Template(Tree(\"c\", []), conf=TemplateConf())\n\n    result = translate(t1, t2, original)\n\n    # Expected tree after translation: a(c)\n    expected = Tree(\"a\", [Tree(\"c\", [])])\n\n    # The result should be the expected tree\n    assert result == expected, \"translate did not replace the matching subtree\"\n\n    # The original tree must remain unchanged (translate works on a copy)\n    # (this part is optional; the main bug is the missing replacement)\n    assert original == original_copy, \"translate mutated the input tree\"\n"
+  },
+  {
+   "case": "lark_da118c3",
+   "attendu": "Fix Symbol.__eq__ (fixes #1476)",
+   "rouge": true,
+   "vert": true,
+   "trouve": true,
+   "appels": 4,
+   "s": 61,
+   "etapes": [
+    "Teste : 0 réussi(s), 1 en échec",
+    "Conclut : 0 réussi(s), 1 en échec"
+   ],
+   "dit": "Symbol.__eq__ lève AssertionError pour les objets qui ne sont pas des Symbol. Le contrat attendu est de retourner False (ou NotImplemented) sans lever d'exception. Exemple de cas qui échoue : Symbol('') == None.",
+   "test": "# test_symbol_eq_none.py\nimport pytest\nfrom lark.grammar import Symbol\n\ndef test_symbol_eq_none_raises():\n    s = Symbol('')\n    # L'égalité avec un type non‑Symbol doit renvoyer False, pas lever d'exception.\n    # Actuellement cela lève AssertionError → le test échoue.\n    assert (s == None) is False\n"
+  },
+  {
+   "case": "parse_2c69194",
+   "attendu": "fix: bound the ts day group so absurd input cannot reach datetime()",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 20,
+   "s": 319,
+   "etapes": [
+    "IA indisponible : enquête arrêtée"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "parse_484c7ee",
+   "attendu": "fix %z pattern to match only offsets strptime accepts",
+   "rouge": true,
+   "vert": false,
+   "trouve": false,
+   "appels": 19,
+   "s": 292,
+   "etapes": [
+    "Réponse illisible",
+    "Teste : 0 réussi(s), 1 en échec",
+    "Teste : 0 réussi(s), 0 en échec",
+    "Teste : 0 réussi(s), 1 en échec",
+    "Conclut : 0 réussi(s), 1 en échec"
+   ],
+   "dit": "get_regex_for_datetime_format returns a regex that does not escape literal regex metacharacters (e.g., '.'), so the resulting pattern matches strings that do not follow the given datetime format. The contract is that the regex should match *exactly* the format, but literals are interpreted as regex operators.",
+   "test": "# test_get_regex_for_datetime_format_literal_dot.py\nimport re\nimport pytest\nfrom parse import get_regex_for_datetime_format\n\ndef test_regex_literal_dot_is_not_escaped():\n    \"\"\"\n    The regex generated for a format containing a literal dot must treat the dot\n    as a literal character. The string with a dash should NOT match.\n    \"\"\"\n    fmt = \"%Y.%m.%d\"\n    pattern = get_regex_for_datetime_format(fmt)\n\n    # Correct representation must match\n    assert re.fullmatch(pattern, \"2023.01.02\") is not None\n\n    # Wrong separator must NOT match – this assertion currently fails\n    assert re.fullmatch(pattern, \"2023-01-02\") is None\n"
+  },
+  {
+   "case": "parse_52bf0b3",
+   "attendu": "Fix the tt type matching an empty string",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 20,
+   "s": 304,
+   "etapes": [
+    "IA indisponible : enquête arrêtée"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "pypars_d067348",
+   "attendu": "fix issue #633",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 20,
+   "s": 302,
+   "etapes": [
+    "IA indisponible : enquête arrêtée"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "tomlki_759ca3f",
+   "attendu": "fix(parser): reject non-TOML whitespace after numbers (#744)",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 22,
+   "s": 311,
+   "etapes": [
+    "Réponse illisible",
+    "Teste : 0 réussi(s), 1 en échec",
+    "IA indisponible : enquête arrêtée"
+   ],
+   "dit": "",
+   "test": ""
+  },
+  {
+   "case": "tomlki_d41d237",
+   "attendu": "Fix array-of-tables slice assignment serialization (#631)",
+   "rouge": null,
+   "vert": null,
+   "trouve": false,
+   "appels": 20,
+   "s": 303,
+   "etapes": [
+    "IA indisponible : enquête arrêtée"
+   ],
+   "dit": "",
+   "test": ""
+  }
+ ]
+}

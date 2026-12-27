@@ -306,7 +306,7 @@ class ValidationAgent:
         None si le dépôt n'a aucun fichier de dépendances ou en mode local (rien à installer)."""
         if self.runner.mode != "docker":
             return None
-        h = hashlib.sha256(self.runner.image.encode())
+        h = hashlib.sha256(self.runner.image.encode() + b"/bin")   # à changer si _install_steps change : réinstalle les dépôts en cache
         found = False
         for name in sorted([*REQUIREMENT_FILES, "pyproject.toml", "setup.py", "setup.cfg"]):
             f = python_root(Path(workspace)) / name
