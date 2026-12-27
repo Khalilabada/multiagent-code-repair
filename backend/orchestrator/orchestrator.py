@@ -151,6 +151,7 @@ class RepairOrchestrator:
         select_defects: Callable | None = None,
         triager=None,
         symptom: str = "",
+        modernize: bool = False,
     ):
         self.workspace_dir = workspace_dir or settings.WORKSPACE_DIR
         self.validate_patches = validate
@@ -166,6 +167,7 @@ class RepairOrchestrator:
         self.analyzer, self.generator, self.reviewer = analyzer, generator, reviewer
         self.validator, self.memory = validator, memory
         self.symptom = symptom.strip()   # test qui échoue ou message d'erreur : le défaut est cherché à partir de lui
+        self.modernize = modernize       # règles fixes sans IA, vérifiées par les tests du dépôt
         self.symptom_router = None       # IA qui le localise ; injectable (tests)
         self._given_test = ""            # test du symptôme, vérifié ROUGE : imposé à chaque patch, jamais réécrit
         self.triager = triager   # vérification « vrai bug ? » ; créé à la demande pour une vraie exécution
@@ -289,6 +291,8 @@ class RepairOrchestrator:
             if self.validate_patches:
                 baseline_job = _BaselineJob(self.validator, local_path)
 
+            if self.modernize:
+                return self._run_modernize(report, local_path, profile, baseline_job)
             if self.symptom:
                 return self._run_symptom(report, local_path, profile, baseline_job, repo_url)
 
@@ -390,6 +394,80 @@ class RepairOrchestrator:
             if local_path and self.loader is not None:
                 self._safe(report, "nettoyage clone", self.loader.cleanup, local_path)
             self._finalize(report, started)
+
+    def _run_modernize(self, report: PipelineReport, local_path: str, profile, baseline_job) -> PipelineReport:
+        """Modernisation : règles Ruff sûres sur une copie, puis les tests d'origine doivent passer comme avant."""
+        from analyzer import modernize as mo
+        from repair.isolated_patcher import IsolatedPatcher
+        stage = report.stage_reached = PipelineStage.DETECTION
+        version, note = mo.target_version(local_path)
+        report.diagnostics.append(note)
+        if version is None:
+            report.message = note
+            return report
+        self._emit(stage, "Recherche du code ancien (règles Ruff, sans IA)", 20)
+        patcher = IsolatedPatcher(base_workspace_dir=self.workspace_dir)
+        with self._timed(report, stage):
+            copy = patcher.create_isolated_workspace(local_path)
+            try:
+                changes = mo.modernize(copy, profile.source_files, version)
+            finally:
+                patcher.cleanup(copy)
+        report.defects_detected = len(changes)
+        self.detected = [d for d, _ in changes]
+        if not changes:
+            report.message = "Aucun code ancien à moderniser avec des règles sûres."
+            report.stage_reached = PipelineStage.REPORT
+            return report
+
+        stage = report.stage_reached = PipelineStage.BASELINE
+        self._emit(stage, "Tests d'origine, avant modification", 40)
+        baseline = self._abandonable(baseline_job.wait) if baseline_job else None
+        kept, run, broken, tested = [p for _, p in changes], None, set(), False
+        if baseline is not None:
+            report.stage_durations[stage.value] = round(baseline_job.duration, 2)
+            report.python_info = baseline.python_info or ""
+            self._report_baseline_health(report, baseline, stage)
+            before = baseline.test_run
+            if baseline.sandbox_error:
+                report.errors.append(f"Sandbox : {baseline.sandbox_error}")
+            else:
+                report.baseline_passed, report.baseline_failed = before.passed, before.failed + before.errors
+                tested = before.passed > 0 and not before.timed_out
+        stage = report.stage_reached = PipelineStage.REPAIR
+        if tested:
+            self._emit(stage, f"{len(changes)} fichier(s) modernisé(s) : les tests du dépôt sont relancés", 60)
+            with self._timed(report, stage):
+                kept, run, broken = self._abandonable(self.validator.keep_intact, local_path, kept, baseline, self._time_left)
+        out_of_time = self._time_left() <= 0
+        names = {p.defect_id for p in kept}
+        for defect, patch in changes:
+            ok = defect.id in names
+            if not tested:
+                reason = "Non testé : aucun test du dépôt ne passe, ou suite indisponible ou trop longue. Relisez chaque ligne."
+            elif ok:
+                reason = (f"Modernisé : les {baseline.test_run.passed} tests du dépôt qui passaient passent toujours. "
+                          "Un code que ces tests n'exécutent pas n'est pas vérifié : relisez le diff.")
+            else:
+                reason = ("Écarté : temps épuisé avant la vérification." if out_of_time else
+                          "Écarté : avec ce changement, un test du dépôt ne passe plus. Tests concernés dans cette analyse : "
+                          + ", ".join(sorted(broken)[:3]))
+            validation = None
+            if tested and ok:
+                validation = ValidationResult(
+                    defect_id=defect.id, patch_id=patch.patch_id, verdict=ValidationVerdict.AUDIT_ONLY, regression_found=False,
+                    repro_test_before=False, repro_test_after=False, tests_passed_before=baseline.test_run.passed,
+                    tests_failed_before=report.baseline_failed or 0, tests_passed_after=run.passed,
+                    tests_failed_after=run.failed + run.errors, duration_seconds=run.duration_seconds,
+                    sandbox_mode=run.mode, sandbox_image=baseline.sandbox_image, reason=reason)
+            report.outcomes.append(DefectOutcome(
+                defect=defect, status=DefectStatus.AUDIT_ONLY if ok else DefectStatus.FAILED,
+                final_patch=patch if ok else None, validation=validation, reason=reason))
+        report.message = (f"Modernisation sans IA : {len(kept)} fichier(s) sur {len(changes)} "
+                          + ("modernisé(s), tests du dépôt intacts." if tested else "modernisé(s), NON testé(s).")
+                          + " Ce ne sont pas des bugs corrigés.")
+        report.stage_reached = PipelineStage.REPORT
+        return report
 
     def _run_symptom(self, report: PipelineReport, local_path: str, profile, baseline_job, repo_url: str) -> PipelineReport:
         """Départ par symptôme : ni lecture de tout le dépôt ni tri. Le test fourni sert de preuve."""

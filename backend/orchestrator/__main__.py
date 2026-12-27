@@ -27,6 +27,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Orchestrateur multi-agent : détection -> réparation -> validation")
     parser.add_argument("--url", required=True, help="URL GitHub (ou chemin local) du dépôt à réparer")
     parser.add_argument("--symptom", default=None, help="Fichier contenant un test qui échoue ou un message d'erreur : seul ce défaut est cherché")
+    parser.add_argument("--modernize", action="store_true", help="Moderniser le code ancien (règles Ruff, sans IA) au lieu de chercher des bugs")
     parser.add_argument("--max-defects", type=int, default=None, help="Défauts traités (défaut : MAX_DEFECTS, 0 = tous)")
     parser.add_argument("--max-iterations", type=int, default=None, help="Itérations par défaut (défaut : 3)")
     parser.add_argument("--max-llm-files", type=int, default=None, help="Fichiers envoyés au LLM (0 = tous)")
@@ -43,6 +44,7 @@ def main() -> int:
         max_llm_files=args.max_llm_files,
         pipeline_timeout=args.timeout,
         symptom=Path(args.symptom).read_text(encoding="utf-8") if args.symptom else "",
+        modernize=args.modernize,
     )
     report = orchestrator.run(args.url)
 
