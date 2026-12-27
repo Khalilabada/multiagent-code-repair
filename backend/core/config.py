@@ -51,6 +51,15 @@ class Settings(BaseSettings):
     CLOUD6_API_KEY : str = ""
     CLOUD6_BASE_URL: str = ""
     CLOUD6_MODEL   : str = ""
+    CLOUD7_API_KEY : str = ""
+    CLOUD7_BASE_URL: str = ""
+    CLOUD7_MODEL   : str = ""
+    CLOUD8_API_KEY : str = ""
+    CLOUD8_BASE_URL: str = ""
+    CLOUD8_MODEL   : str = ""
+    CLOUD9_API_KEY : str = ""
+    CLOUD9_BASE_URL: str = ""
+    CLOUD9_MODEL   : str = ""
     CLOUD_COOLDOWN : int = 60   # secondes pendant lesquelles un fournisseur épuisé est évité
 
     # IA frugale : Model Router (US10)

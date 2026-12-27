@@ -314,6 +314,12 @@ Python que le dépôt accepte (dépôt compatible Python 2 : refusé). Les tests
 fichier fautif est cherché et écarté. Chaque fichier devient une carte « À revoir » : vous acceptez, puis Pull Request.
 Ce ne sont **pas** des bugs corrigés, et un code que les tests n'exécutent pas n'est pas vérifié. Sans tests : « NON testé ».
 
+### Plan d'action
+
+Chaque résultat commence par un plan classé : corrections prouvées à accepter, tests déjà en échec, propositions à vérifier,
+défauts sans correction, puis tests à ajouter ou modernisation. Il est calculé par des règles fixes à partir du rapport
+(`backend/orchestrator/plan.py`), sans appel IA. Il figure aussi dans `report.md`.
+
 ### Utiliser les skills depuis un agent (MCP)
 
 Les 7 skills de `backend/skills/` (préflight, analyse statique, recherche RAG, cause racine, patch isolé, tests en sandbox,
