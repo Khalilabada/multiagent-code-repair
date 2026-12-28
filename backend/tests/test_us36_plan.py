@@ -49,6 +49,7 @@ def test_statut_corrige_sans_preuve_n_est_pas_annonce_prouve():
 
 def test_sans_tests_on_conseille_des_tests_et_pas_de_moderniser():
     assert [s["title"] for s in plan.action_plan(report(baseline_passed=0))] == ["Ajouter des tests"]
+    assert plan.action_plan(report(baseline_passed=None, baseline_failed=None)) == []   # tests jamais lancés : requests en a, on ne sait pas
     assert not any(s["title"].startswith("Moderniser") for s in plan.action_plan(report([outcome(1, rule="MODERN")])))
 
 

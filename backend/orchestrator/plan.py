@@ -50,12 +50,12 @@ def action_plan(report: PipelineReport) -> list[dict]:
         ("Examiner à la main les défauts sans correction",
          "Le système n'a pas de correction fiable. Ce sont peut-être de vrais bugs, peut-être de fausses alertes.", open_),
     ]
-    if not report.baseline_passed:
+    if report.baseline_passed == 0:   # None : tests jamais lancés (rien à réparer), on ne sait pas s'il en manque
         steps.append(("Ajouter des tests",
                       "Aucun test réussi avant l'analyse : un changement peut casser le code sans que personne ne le voie.",
                       ["Commencer par les fichiers cités dans ce plan" if report.outcomes
                        else "Commencer par les fonctions les plus utilisées"]))
-    elif report.language == "python" and not any(o.defect.linter_rule == RULE for o in report.outcomes):
+    elif report.baseline_passed and report.language == "python" and not any(o.defect.linter_rule == RULE for o in report.outcomes):
         steps.append(("Moderniser le code", "À faire en dernier, une fois les bugs traités : les tests du dépôt vérifient que rien ne casse.",
                       ["Relancer une analyse avec le choix « Moderniser le code »"]))
     return [{"title": t, "why": w, "items": list(items)} for t, w, items in steps if items]
