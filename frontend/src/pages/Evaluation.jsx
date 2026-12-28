@@ -35,9 +35,13 @@ const VERDICT = {
   FALSE_PROOF: ['Fausse preuve', 'bg-found'],
 }
 
+// Référence à comparer, pas le système : un seul appel IA, sans preuve
+const single = (meta) => meta.agent === 'unique'
+
 function configuration(meta) {
+  if (single(meta)) return 'un seul appel IA, sans agents ni preuve : sert de comparaison'
   const rag = RAG[meta.rag] || (meta.rag === false ? 'sans RAG statique' : meta.rag ? 'avec RAG' : 'RAG non précisé')
-  return `${rag}, ${meta.tdd_first ? "test d'abord" : "sans test d'abord"}, ${meta.iterations} itérations au plus`
+  return `${rag}, ${meta.tdd_first ? "test d'abord" : "sans test d'abord"}, ${meta.iterations} itérations au plus${meta.agent?.includes('test fourni') ? ', test fourni' : ''}`
 }
 
 function Bar({ label, value, tone }) {
@@ -61,7 +65,7 @@ export default function Evaluation() {
     listBenchmarks().then((r) => alive && setRuns(r)).catch((e) => alive && setError(errorMessage(e)))
     return () => { alive = false }
   }, [])
-  const run = runs?.find((r) => r.id === picked) || runs?.[0]
+  const run = runs?.find((r) => r.id === picked) || runs?.find((r) => !single(r.meta)) || runs?.[0]
   // Avant l'isolation, meta.rag était un booléen : ces mesures partageaient la mémoire de l'application
   const shared = run && typeof run.meta.rag !== 'string'
 
@@ -88,7 +92,9 @@ export default function Evaluation() {
                 <button type="button" aria-pressed={r.id === run.id} onClick={() => setPicked(r.id)}
                   className={`w-full rounded-xl border bg-white p-4 text-left transition ${r.id === run.id ? 'border-ink-900 ring-1 ring-ink-900' : 'border-slate-200 hover:border-slate-400'}`}>
                   <span className="block text-sm font-semibold text-slate-900">{r.real ? 'Vrais bugs' : 'Bugs fabriqués'}, {r.rows.length} essai(s)</span>
-                  <span className="mb-3 block text-xs text-slate-500">{r.meta.date}</span>
+                  <span className="mb-3 block text-xs text-slate-500">
+                    {r.meta.date}{single(r.meta) && ' · un seul agent'}{r.meta.agent?.includes('test fourni') && ' · test fourni'}
+                  </span>
                   <Bar label="Détectés" value={r.summary.detection_recall} tone="bg-slate-700" />
                   <Bar label="Prouvés" value={r.summary.proven_fix_rate} tone="bg-proven" />
                 </button>

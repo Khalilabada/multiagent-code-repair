@@ -12,7 +12,7 @@ Rend visible la différence entre « prouvé par un test » et « simplement pla
 import ast
 import re
 
-from core.schemas import DefectStatus, ValidationVerdict
+from core.schemas import DefectStatus, PipelineReport, ValidationVerdict
 
 LABELS = {
     "L0": "Syntaxe valide seulement",
@@ -22,8 +22,9 @@ LABELS = {
 }
 
 
-def forced_situation(test_code: str) -> str:
+def forced_situation(test_code: str, search: str = "", replace: str = "") -> str:
     """Ce que le test force lui-même (fonction privée, attribut réécrit) ; "" s'il passe par l'API publique.
+    Avec les blocs du patch : signale aussi un nom ajouté à une bibliothèque que le test simule (un faux objet accepte tout nom).
     Un tel test peut être rouge puis vert pour une situation que le programme ne produit jamais."""
     try:
         nodes = list(ast.walk(ast.parse(test_code or "")))
@@ -51,7 +52,34 @@ def forced_situation(test_code: str) -> str:
             simulated = re.search(r"mock|return_value|side_effect|sys\.modules", ast.unparse(n), re.IGNORECASE)
             if not simulated and ast.unparse(n.value).split(".")[0] not in own:
                 return f"modifie directement {ast.unparse(n)}"
+    # shortcut: un alias (import numpy as np) n'est pas suivi, le faire si un vrai cas passe au travers
+    for module in sorted(set(re.findall(r"sys\.modules\s*[,\[]\s*\{?\s*['\"](\w+)", test_code))):
+        used = re.compile(rf"(?<![\w.]){module}(?:\.\w+)+|from {module}\b[\w.]* import .+")
+        added = sorted(set(used.findall(replace)) - set(used.findall(search)))
+        if added:
+            return f"simule {module}, donc rien ne montre que « {added[0]} », ajouté par le patch, existe vraiment"
     return ""
+
+
+def recheck_saved(report: PipelineReport) -> int:
+    """Rapport enregistré avant la règle du test forcé : ses corrections « prouvées » par un test forcé passent à revoir.
+    Modifie le rapport en mémoire et rend le nombre de corrections reclassées."""
+    changed = 0
+    for o in report.outcomes:
+        patch = o.final_patch
+        forced = (forced_situation(patch.repro_test_code, patch.search_block, patch.replace_block)
+                  if o.status == DefectStatus.FIXED and patch else "")
+        if forced:
+            changed += 1
+            o.status = DefectStatus.AUDIT_ONLY
+            o.reason = f"Reclassé avec la règle actuelle : protection, pas un bug prouvé. Le test {forced}."
+            if o.validation:
+                o.validation.verdict, o.validation.reason = ValidationVerdict.AUDIT_ONLY, o.reason
+    if changed:
+        report.message = (f"{report.count(DefectStatus.FIXED)} corrigé(s) et prouvé(s), {report.count(DefectStatus.AUDIT_ONLY)} à revoir "
+                          f"(dont {changed} reclassé(s) avec la règle actuelle : situation forcée par le test), "
+                          f"{report.count(DefectStatus.FAILED)} en échec.")
+    return changed
 
 
 def tool_checked(outcome) -> bool:
@@ -74,7 +102,7 @@ def evidence_level(outcome) -> dict:
     red_green = (val is not None and val.repro_test_after and not val.repro_test_before
                  and (val.verdict == ValidationVerdict.ACCEPTED
                       or (val.verdict == ValidationVerdict.AUDIT_ONLY and val.regression_scope == "none"
-                          and not forced_situation(patch.repro_test_code))))
+                          and not forced_situation(patch.repro_test_code, patch.search_block, patch.replace_block))))
     if red_green:
         # « trop longue » : rapports sauvegardés avant l'ajout de regression_scope
         full = (val.verdict == ValidationVerdict.ACCEPTED and val.regression_scope == "full"

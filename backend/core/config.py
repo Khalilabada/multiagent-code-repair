@@ -131,7 +131,7 @@ class Settings(BaseSettings):
     # avec les clés Gemini déjà configurées. Mesuré sur 4 vrais bugs : gemini-4-helium 4/4 (8 réponses sur 8),
     # gemini-3.5-flash 3/4, contre 2/4 pour les modèles rapides. Vide = désactivé.
     # nemotron (OpenRouter, gratuit) prend le relais quand le quota Gemini du jour est épuisé.
-    DETECT_STRONG_MODELS: str = "gemini-4-helium,nvidia/nemotron-3-ultra-550b-a55b:free"
+    DETECT_STRONG_MODELS: str = "gemini-4-helium,nvidia/nemotron-3.5-super-vl:free"
     # Juge du tri, réservé : la lecture épuisait son quota du jour. Mesuré sur 12 vrais bugs : 12 gardés, et 11 plaintes
     # sur 12 écartées une fois le code réparé (flash-lite : 4 gardés). Vide = le « bruit » des modèles rapides devient un doute.
     TRIAGE_STRONG_MODELS: str = "gemini-3.5-flash"

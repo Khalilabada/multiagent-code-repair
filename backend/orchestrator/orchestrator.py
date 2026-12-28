@@ -930,7 +930,7 @@ class RepairOrchestrator:
                         # VALIDATE (US06)
                         self._emit(stage, f"   itération {iteration} : validation de {patch.patch_id}", progress)
                         validation = self.validator.validate(local_path, patch, baseline, iteration=iteration)
-                        forced = (forced_situation(patch.repro_test_code)
+                        forced = (forced_situation(patch.repro_test_code, patch.search_block, patch.replace_block)
                                   if validation.verdict == ValidationVerdict.ACCEPTED and not self._given_test else "")
                         if forced:   # ni « prouvé » ni mémorisé : la situation testée n'existe peut-être jamais
                             validation = validation.model_copy(update={"verdict": ValidationVerdict.AUDIT_ONLY, "reason": (

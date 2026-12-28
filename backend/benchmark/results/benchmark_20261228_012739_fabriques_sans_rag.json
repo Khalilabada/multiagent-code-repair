@@ -1,0 +1,423 @@
+{
+  "meta": {
+    "date": "2026-12-28 01:27",
+    "tdd_first": true,
+    "rag": "none",
+    "validate": true,
+    "max_defects": 6,
+    "iterations": 2,
+    "repeat": 1,
+    "agent": "multi"
+  },
+  "summary": {
+    "treated_rate": 1.0,
+    "mean_detection_rank": 1.0,
+    "localization_exact_rate": 1.0,
+    "mean_line_distance": 0.0,
+    "classification_accuracy": 0.857,
+    "detection_precision_lower_bound": 0.778,
+    "detection_f1": 0.875,
+    "patches_produced": 7,
+    "wrong_patches": 0,
+    "wrong_patches_accepted_by_naive_criterion": 0,
+    "wrong_patches_blocked_by_proof": 0,
+    "cases": 7,
+    "detection_recall": 1.0,
+    "proven_fix_rate": 1.0,
+    "false_proofs": 0,
+    "proof_precision": 1.0,
+    "correct_patch_rate": 1.0,
+    "unproven_correct": 0,
+    "missed": 0,
+    "detected_not_treated": 0,
+    "avg_seconds": 88.2,
+    "avg_extra_defects": 0.0
+  },
+  "rows": [
+    {
+      "detected": true,
+      "detection_rank": 1,
+      "line_distance": 0,
+      "type_correct": true,
+      "treated": true,
+      "status": "FIXED",
+      "defect_id": "DEF-001",
+      "extra_defects": 0,
+      "patch_correct": true,
+      "reason": "Corrigé et prouvé à l'itération 1.",
+      "naive_accept": true,
+      "naive_false_accept": false,
+      "verdict": "PROVEN_FIX",
+      "case": "c01_moyenne",
+      "seconds": 99.8,
+      "pipeline_status": "COMPLETED",
+      "defects_detected": 1,
+      "errors": [],
+      "models": {
+        "Groq/openai/gpt-oss-120b": {
+          "calls": 1,
+          "failed": 1,
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "latency_s": 0.66
+        },
+        "gemini-4-helium": {
+          "calls": 2,
+          "failed": 2,
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "latency_s": 60.71
+        },
+        "CLOUD2/openai/gpt-oss-120b": {
+          "calls": 1,
+          "failed": 0,
+          "tokens_in": 927,
+          "tokens_out": 1041,
+          "latency_s": 1.78
+        },
+        "gemini-3.5-flash": {
+          "calls": 1,
+          "failed": 0,
+          "tokens_in": 621,
+          "tokens_out": 64,
+          "latency_s": 22.83
+        },
+        "qwen/qwen3.8-27b": {
+          "calls": 3,
+          "failed": 0,
+          "tokens_in": 2232,
+          "tokens_out": 520,
+          "latency_s": 2.29
+        }
+      },
+      "notes": [
+        "Détection IA : 1 morceau(x) de code lu(s) sur 1. Réponses : openai/gpt-oss-120b 1. Relecture par un modèle fort : 0 morceau(x), les plus risqués d'abord (aucune réponse, quota sans doute épuisé). Bibliothèques : aucune version fixée à vérifier (1 sans version exacte)."
+      ],
+      "run": 1
+    },
+    {
+      "detected": true,
+      "detection_rank": 1,
+      "line_distance": 0,
+      "type_correct": true,
+      "treated": true,
+      "status": "FIXED",
+      "defect_id": "DEF-002",
+      "extra_defects": 0,
+      "patch_correct": true,
+      "reason": "Corrigé et prouvé à l'itération 1.",
+      "naive_accept": true,
+      "naive_false_accept": false,
+      "verdict": "PROVEN_FIX",
+      "case": "c02_pagination",
+      "seconds": 48.7,
+      "pipeline_status": "COMPLETED",
+      "defects_detected": 2,
+      "errors": [],
+      "models": {
+        "CLOUD2/openai/gpt-oss-120b": {
+          "calls": 1,
+          "failed": 0,
+          "tokens_in": 917,
+          "tokens_out": 1495,
+          "latency_s": 2.2
+        },
+        "gemini-4-helium": {
+          "calls": 1,
+          "failed": 0,
+          "tokens_in": 930,
+          "tokens_out": 842,
+          "latency_s": 17.49
+        },
+        "gemini-3.5-flash": {
+          "calls": 1,
+          "failed": 0,
+          "tokens_in": 774,
+          "tokens_out": 106,
+          "latency_s": 11.85
+        },
+        "qwen/qwen3.8-27b": {
+          "calls": 3,
+          "failed": 0,
+          "tokens_in": 2201,
+          "tokens_out": 375,
+          "latency_s": 1.7
+        }
+      },
+      "notes": [
+        "Détection IA : 1 morceau(x) de code lu(s) sur 1. Réponses : openai/gpt-oss-120b 1. Relecture par un modèle fort : 1 morceau(x), les plus risqués d'abord (gemini-4-helium). Bibliothèques : aucune version fixée à vérifier (1 sans version exacte)."
+      ],
+      "run": 1
+    },
+    {
+      "detected": true,
+      "detection_rank": 1,
+      "line_distance": 0,
+      "type_correct": true,
+      "treated": true,
+      "status": "FIXED",
+      "defect_id": "DEF-001",
+      "extra_defects": 0,
+      "patch_correct": true,
+      "reason": "Corrigé et prouvé à l'itération 1.",
+      "naive_accept": true,
+      "naive_false_accept": false,
+      "verdict": "PROVEN_FIX",
+      "case": "c03_defaut_mutable",
+      "seconds": 106.6,
+      "pipeline_status": "COMPLETED",
+      "defects_detected": 2,
+      "errors": [],
+      "models": {
+        "CLOUD2/openai/gpt-oss-120b": {
+          "calls": 1,
+          "failed": 0,
+          "tokens_in": 940,
+          "tokens_out": 1214,
+          "latency_s": 1.98
+        },
+        "gemini-4-helium": {
+          "calls": 1,
+          "failed": 1,
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "latency_s": 60.03
+        },
+        "gemini-3.5-flash": {
+          "calls": 1,
+          "failed": 0,
+          "tokens_in": 745,
+          "tokens_out": 106,
+          "latency_s": 20.56
+        },
+        "qwen/qwen3.8-27b": {
+          "calls": 3,
+          "failed": 0,
+          "tokens_in": 2307,
+          "tokens_out": 661,
+          "latency_s": 2.31
+        }
+      },
+      "notes": [
+        "Détection IA : 1 morceau(x) de code lu(s) sur 1. Réponses : openai/gpt-oss-120b 1. Relecture par un modèle fort : 0 morceau(x), les plus risqués d'abord (aucune réponse, quota sans doute épuisé). Bibliothèques : aucune version fixée à vérifier (1 sans version exacte)."
+      ],
+      "run": 1
+    },
+    {
+      "detected": true,
+      "detection_rank": 1,
+      "line_distance": 0,
+      "type_correct": true,
+      "treated": true,
+      "status": "FIXED",
+      "defect_id": "DEF-001",
+      "extra_defects": 0,
+      "patch_correct": true,
+      "reason": "Corrigé et prouvé à l'itération 1.",
+      "naive_accept": true,
+      "naive_false_accept": false,
+      "verdict": "PROVEN_FIX",
+      "case": "c04_seuil_senior",
+      "seconds": 90.0,
+      "pipeline_status": "COMPLETED",
+      "defects_detected": 1,
+      "errors": [],
+      "models": {
+        "CLOUD2/openai/gpt-oss-120b": {
+          "calls": 2,
+          "failed": 0,
+          "tokens_in": 1583,
+          "tokens_out": 1066,
+          "latency_s": 2.22
+        },
+        "gemini-4-helium": {
+          "calls": 1,
+          "failed": 0,
+          "tokens_in": 925,
+          "tokens_out": 555,
+          "latency_s": 6.36
+        },
+        "gemini-3.5-flash": {
+          "calls": 1,
+          "failed": 1,
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "latency_s": 60.02
+        },
+        "qwen/qwen3.8-27b": {
+          "calls": 3,
+          "failed": 0,
+          "tokens_in": 2199,
+          "tokens_out": 314,
+          "latency_s": 1.53
+        }
+      },
+      "notes": [
+        "Détection IA : 1 morceau(x) de code lu(s) sur 1. Réponses : openai/gpt-oss-120b 1. Relecture par un modèle fort : 1 morceau(x), les plus risqués d'abord (gemini-4-helium). Bibliothèques : aucune version fixée à vérifier (1 sans version exacte)."
+      ],
+      "run": 1
+    },
+    {
+      "detected": true,
+      "detection_rank": 1,
+      "line_distance": 0,
+      "type_correct": true,
+      "treated": true,
+      "status": "FIXED",
+      "defect_id": "DEF-001",
+      "extra_defects": 0,
+      "patch_correct": true,
+      "reason": "Corrigé et prouvé à l'itération 1.",
+      "naive_accept": true,
+      "naive_false_accept": false,
+      "verdict": "PROVEN_FIX",
+      "case": "c05_division_zero",
+      "seconds": 38.6,
+      "pipeline_status": "COMPLETED",
+      "defects_detected": 1,
+      "errors": [],
+      "models": {
+        "CLOUD2/openai/gpt-oss-120b": {
+          "calls": 1,
+          "failed": 0,
+          "tokens_in": 907,
+          "tokens_out": 989,
+          "latency_s": 1.56
+        },
+        "gemini-4-helium": {
+          "calls": 1,
+          "failed": 0,
+          "tokens_in": 918,
+          "tokens_out": 578,
+          "latency_s": 7.34
+        },
+        "gemini-3.5-flash": {
+          "calls": 1,
+          "failed": 0,
+          "tokens_in": 603,
+          "tokens_out": 56,
+          "latency_s": 11.54
+        },
+        "qwen/qwen3.8-27b": {
+          "calls": 3,
+          "failed": 0,
+          "tokens_in": 2239,
+          "tokens_out": 355,
+          "latency_s": 1.62
+        }
+      },
+      "notes": [
+        "Détection IA : 1 morceau(x) de code lu(s) sur 1. Réponses : openai/gpt-oss-120b 1. Relecture par un modèle fort : 1 morceau(x), les plus risqués d'abord (gemini-4-helium). Bibliothèques : aucune version fixée à vérifier (1 sans version exacte)."
+      ],
+      "run": 1
+    },
+    {
+      "detected": true,
+      "detection_rank": 1,
+      "line_distance": 0,
+      "type_correct": true,
+      "treated": true,
+      "status": "FIXED",
+      "defect_id": "DEF-001",
+      "extra_defects": 0,
+      "patch_correct": true,
+      "reason": "Corrigé et prouvé à l'itération 1.",
+      "naive_accept": true,
+      "naive_false_accept": false,
+      "verdict": "PROVEN_FIX",
+      "case": "c06_recherche_casse",
+      "seconds": 142.4,
+      "pipeline_status": "COMPLETED",
+      "defects_detected": 1,
+      "errors": [],
+      "models": {
+        "gemini-4-helium": {
+          "calls": 2,
+          "failed": 2,
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "latency_s": 60.13
+        },
+        "CLOUD2/openai/gpt-oss-120b": {
+          "calls": 2,
+          "failed": 0,
+          "tokens_in": 1528,
+          "tokens_out": 1452,
+          "latency_s": 2.48
+        },
+        "gemini-3.5-flash": {
+          "calls": 1,
+          "failed": 1,
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "latency_s": 60.2
+        },
+        "qwen/qwen3.8-27b": {
+          "calls": 3,
+          "failed": 0,
+          "tokens_in": 2129,
+          "tokens_out": 370,
+          "latency_s": 1.33
+        }
+      },
+      "notes": [
+        "Détection IA : 1 morceau(x) de code lu(s) sur 1. Réponses : openai/gpt-oss-120b 1. Relecture par un modèle fort : 0 morceau(x), les plus risqués d'abord (aucune réponse, quota sans doute épuisé). Bibliothèques : aucune version fixée à vérifier (1 sans version exacte)."
+      ],
+      "run": 1
+    },
+    {
+      "detected": true,
+      "detection_rank": 1,
+      "line_distance": 0,
+      "type_correct": false,
+      "treated": true,
+      "status": "FIXED",
+      "defect_id": "DEF-001",
+      "extra_defects": 0,
+      "patch_correct": true,
+      "reason": "Corrigé et prouvé à l'itération 1.",
+      "naive_accept": true,
+      "naive_false_accept": false,
+      "verdict": "PROVEN_FIX",
+      "case": "c07_cle_absente",
+      "seconds": 91.0,
+      "pipeline_status": "COMPLETED",
+      "defects_detected": 1,
+      "errors": [],
+      "models": {
+        "CLOUD2/openai/gpt-oss-120b": {
+          "calls": 1,
+          "failed": 0,
+          "tokens_in": 902,
+          "tokens_out": 1051,
+          "latency_s": 1.61
+        },
+        "gemini-4-helium": {
+          "calls": 2,
+          "failed": 1,
+          "tokens_in": 911,
+          "tokens_out": 598,
+          "latency_s": 47.01
+        },
+        "gemini-3.5-flash": {
+          "calls": 1,
+          "failed": 0,
+          "tokens_in": 592,
+          "tokens_out": 66,
+          "latency_s": 23.5
+        },
+        "qwen/qwen3.8-27b": {
+          "calls": 3,
+          "failed": 0,
+          "tokens_in": 2177,
+          "tokens_out": 394,
+          "latency_s": 1.59
+        }
+      },
+      "notes": [
+        "Détection IA : 1 morceau(x) de code lu(s) sur 1. Réponses : openai/gpt-oss-120b 1. Relecture par un modèle fort : 1 morceau(x), les plus risqués d'abord (gemini-4-helium). Bibliothèques : aucune version fixée à vérifier (1 sans version exacte)."
+      ],
+      "run": 1
+    }
+  ]
+}
