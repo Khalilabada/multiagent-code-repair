@@ -146,6 +146,17 @@ def test_situation_forcee_reconnue():
         assert forced_situation(code) == ""
 
 
+def test_nom_ajoute_a_une_bibliotheque_simulee_non_prouve():
+    """Cas réel (Jarvis DEF-018) : pyjokes.LanguageNotFoundError n'existait que dans le faux pyjokes ; le patch cassait le programme."""
+    from orchestrator.evidence import forced_situation
+    test = "import sys\ndef test_a(monkeypatch):\n    monkeypatch.setitem(sys.modules, 'pyjokes', MagicMock())\n    assert f()"
+    old = "except pyjokes.pyjokes.LanguageNotFoundError:"
+    assert "simule pyjokes" in forced_situation(test, old, "except pyjokes.LanguageNotFoundError:")
+    assert forced_situation(test, "x = 1", "from pyjokes import Absent\nx = 1")
+    assert forced_situation(test, old, old + "\n    joke = None") == ""          # aucun nom nouveau
+    assert forced_situation(test, "x = 1", "x = json.loads(y)") == ""           # bibliothèque non simulée
+
+
 def test_test_force_une_seconde_chance_puis_protection_non_memorisee():
     """Cas réel (schedule ced26fa9) : 3 corrections « prouvées » sur 4 l'étaient par un test qui forçait un état impossible."""
     forced = (TEST[0].replace("    assert", "    obj.price = None\n    assert"), TEST[1])

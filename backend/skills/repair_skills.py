@@ -192,7 +192,7 @@ class ProveFixSkill(Skill[ProveFixInput, ProveFixOutput]):
             issues.append(f"Syntaxe invalide apres le patch : {exc}")
         if patch_guards.is_tautological_test(data.test_code):
             issues.append("Le test lit le texte du code source au lieu d'executer la fonction.")
-        forced = forced_situation(data.test_code)
+        forced = forced_situation(data.test_code, search, replace)
         if forced:
             issues.append(f"Le test {forced} : provoquer le bug par les fonctions publiques, comme un utilisateur.")
         if issues:

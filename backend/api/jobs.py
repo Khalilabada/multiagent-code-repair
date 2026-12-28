@@ -22,6 +22,7 @@ from collections.abc import Callable
 
 from core.config import settings
 from core.schemas import PipelineReport
+from orchestrator.evidence import recheck_saved
 
 
 class JobStatus(str, Enum):
@@ -240,6 +241,8 @@ class JobManager:
                           finished_at=d.get("finished_at"))
                 if d.get("report"):
                     job.report = PipelineReport.model_validate(d["report"])
+                    if not job.options.get("symptom") and recheck_saved(job.report):   # test fourni par l'utilisateur : il fait foi
+                        job.message = job.report.message
                 self._jobs[job.id] = job
             except Exception as exc:
                 print(f"⚠️ Résultat sauvegardé illisible ({f.name}) : {exc}")
