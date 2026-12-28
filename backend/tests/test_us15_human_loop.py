@@ -39,8 +39,8 @@ def validation(verdict, reason="ok"):
 
 
 def outcome(did="DEF-001", status=DefectStatus.FIXED, p=None, v=None):
-    defect = SimpleNamespace(id=did)
-    return SimpleNamespace(defect=defect, status=status, final_patch=p, validation=v)
+    defect = SimpleNamespace(id=did, severity=None, file_path="src/m.py", line_start=4, description="bug", linter_rule="")
+    return SimpleNamespace(defect=defect, analysis=None, status=status, final_patch=p, validation=v)
 
 
 # ---------------- échelle de preuve ----------------
@@ -69,7 +69,7 @@ def make_client(monkeypatch, with_patch=True):
     job = Job(id="job1", repo_url="https://github.com/octo/demo", options={}, status=JobStatus.COMPLETED)
     p = patch() if with_patch else None
     job.report = SimpleNamespace(
-        status=PipelineStatus.COMPLETED, outcomes=[outcome(p=p, v=validation(ValidationVerdict.ACCEPTED))],
+        status=PipelineStatus.COMPLETED, baseline_failures=[], baseline_failed=0, baseline_passed=1, language="python", outcomes=[outcome(p=p, v=validation(ValidationVerdict.ACCEPTED))],
         model_dump_json=lambda indent=None: '{"outcomes":[{"defect":{"id":"DEF-001"}}]}', message="")
     mgr._jobs["job1"] = job
     app = create_app(mgr)

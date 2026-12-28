@@ -362,9 +362,13 @@ class SandboxRunner:
                 )
         if (ws / "pyproject.toml").is_file() or (ws / "setup.py").is_file():
             # Extras de test usuels ; pip ignore (avec un avertissement) ceux qui n'existent pas
+            # pip --target n'ajoute rien à un dossier bin déjà créé par les requirements : la commande du dépôt manquait
+            # et ses tests échouaient (python-dotenv : 51). On met bin de côté, puis on réunit les deux.
             steps.append(
+                "{ [ ! -d /deps/bin ] || mv /deps/bin /deps/.bin ; } ; "
                 f"pip install -q --target /deps {shlex.quote(target + '[test,tests,dev]')} "
-                f"|| pip install -q --target /deps {shlex.quote(target)} || FAIL=1"
+                f"|| pip install -q --target /deps {shlex.quote(target)} || FAIL=1 ; "
+                "[ ! -d /deps/.bin ] || { mkdir -p /deps/bin ; cp -n /deps/.bin/* /deps/bin/ ; rm -rf /deps/.bin ; }"
             )
         return [f"cd {shlex.quote(target)}", *steps] if steps and ws != root else steps
 
@@ -488,7 +492,9 @@ class SandboxRunner:
             "-e", f"PYTHONPATH={self._pythonpath(ws, '/sandbox', '/deps' if deps_dir else None, ':')}",
             "-e", "PYTHONDONTWRITEBYTECODE=1",
             "-w", "/sandbox",
-            self.image, "python", "-m", "pytest", f"--timeout={self.test_timeout}", *pytest_args,
+            # Commandes installées par le dépôt (/deps/bin), en dernier : elles ne remplacent ni python ni pytest
+            self.image, "sh", "-c", 'PATH="$PATH:/deps/bin" exec "$@"', "sh",
+            "python", "-m", "pytest", f"--timeout={self.test_timeout}", *pytest_args,
         ]
         try:
             res = subprocess.run(

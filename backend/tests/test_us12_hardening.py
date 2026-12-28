@@ -324,6 +324,24 @@ def test_installation_reessaie_sans_les_outils_de_style(tmp_path):
     assert out == ["pytest-flake8", "blacksheep", "click==8.0.4", "FAIL=0"]
 
 
+def test_commande_du_depot_installee_apres_les_requirements(tmp_path):
+    """pip --target saute bin s'il existe déjà : la commande `dotenv` manquait et 51 tests sains de python-dotenv échouaient."""
+    import shutil, subprocess
+    from validation.sandbox_runner import SandboxRunner
+
+    sh = shutil.which("sh")
+    if not sh:
+        import pytest; pytest.skip("sh indisponible")
+    (tmp_path / "pyproject.toml").write_text("[project]\nname='x'\n", encoding="utf-8")
+    (tmp_path / "deps" / "bin").mkdir(parents=True)
+    (tmp_path / "deps" / "bin" / "ruff").touch()
+    (step,) = SandboxRunner()._install_steps(tmp_path)
+    script = "pip() { [ -d deps/bin ] || { mkdir -p deps/bin ; touch deps/bin/dotenv ; } ; }\n" + step.replace("/deps", "deps")
+    subprocess.run([sh, "-c", script], cwd=tmp_path, check=True)
+    assert sorted(f.name for f in (tmp_path / "deps" / "bin").iterdir()) == ["dotenv", "ruff"]
+    assert not (tmp_path / "deps" / ".bin").exists()
+
+
 def test_tri_vrais_bugs_avant_hygiene():
     from analyzer.defect_filter import DefectFilter, is_hygiene
     from core.schemas import DefectCandidate, DefectType

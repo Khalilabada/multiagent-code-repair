@@ -104,7 +104,7 @@ class LLMRouter:
             model = getattr(settings, model_field, "").strip()
             if key and model:
                 self._add_cloud(f"{name}/{model}", f"{url}/chat/completions", key, model)
-        for n in ("CLOUD2", "CLOUD3", "CLOUD4", "CLOUD5", "CLOUD6"):
+        for n in (f"CLOUD{i}" for i in range(2, 10)):
             key = getattr(settings, f"{n}_API_KEY", "").strip()
             base = getattr(settings, f"{n}_BASE_URL", "").strip().rstrip("/")
             model = getattr(settings, f"{n}_MODEL", "").strip()

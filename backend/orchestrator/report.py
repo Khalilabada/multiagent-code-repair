@@ -12,6 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from core.schemas import DefectStatus, PipelineReport
+from orchestrator.plan import action_plan
 
 STATUS_LABEL = {
     DefectStatus.FIXED:      "CORRIGÉ (prouvé)",
@@ -49,6 +50,10 @@ def render_markdown(report: PipelineReport, max_diff_lines: int = 20) -> str:
         f"échecs {report.count(DefectStatus.FAILED)}, non traités {report.count(DefectStatus.SKIPPED)} "
         f"| {report.total_attempts} itération(s) au total (max {report.max_iterations} par défaut)",
     ]
+    if plan := action_plan(report):
+        lines += ["", "## Plan d'action"]
+        for n, step in enumerate(plan, 1):
+            lines += ["", f"{n}. **{step['title']}** : {step['why']}", *[f"   - {item}" for item in step["items"]]]
     u = getattr(report, "llm_usage", None) or {}
     if u.get("totals", {}).get("calls"):
         t = u["totals"]
