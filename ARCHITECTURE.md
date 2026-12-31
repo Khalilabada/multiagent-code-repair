@@ -50,6 +50,29 @@ URL GitHub
 Un correctif est « prouvé » seulement si un test échoue avant, passe après, et si les tests du dépôt passent toujours.
 Un test qui force lui-même une situation (attribut modifié, fonction interne appelée) ne compte pas comme preuve.
 
+Une autre IA relit ensuite chaque correction dont le test a été écrit par l'IA (`repair/patch_judge.py`), avec deux questions séparées : casse-t-elle un comportement voulu, et le bug est-il seulement déplacé ? Un refus la fait passer « à revoir » ; un avis favorable ne prouve rien.
+
+Les rapports enregistrés avant cette règle sont recontrôlés au chargement : leurs corrections prouvées par un test forcé passent « à revoir ».
+
+### Trois façons de lancer une analyse
+
+| Mode | Ce qui change dans le pipeline | Code |
+|---|---|---|
+| **Trouver et réparer** | D'abord les tests du dépôt déjà rouges : chacun désigne un bug et sert de preuve (échecs dus à la sandbox écartés). Aucun à réparer : pipeline complet ci-dessus | `orchestrator/orchestrator.py` |
+| **Symptôme** (test qui échoue ou message d'erreur) | Pas de recherche dans tout le dépôt : la trace d'exécution mène au code fautif, puis réparation et preuve | `analyzer/symptom.py` |
+| **Moderniser** | Sans IA : règles Ruff sûres sur une copie ; un fichier qui casse un test est écarté. Jamais compté comme un bug corrigé | `analyzer/modernize.py` |
+
+### Plan d'action
+
+À partir du rapport, `orchestrator/plan.py` classe ce qu'il faut faire en premier. Ce sont des règles fixes, sans IA : le plan ne peut rien inventer.
+
+### Idées mesurées puis écartées
+
+| Idée | Mesure | Décision |
+|---|---|---|
+| RAG sur le code du dépôt | 45 vrais bugs : bonne fonction dans les 5 premières 32 fois avec les mots, 25 avec des embeddings, 31 avec les deux | Recherche par mots |
+| Agent Enquêteur (cherche, lit, teste) | 15 vrais bugs : aucun gain démontré, mesure incomplète avec un modèle | Gardé dans `benchmark/`, non relié |
+
 ---
 
 ## 2. Les agents & leurs rôles

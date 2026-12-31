@@ -5,6 +5,7 @@ Lancer : pytest tests/test_us13_tdd_first.py -q
 """
 
 import sys
+from types import SimpleNamespace
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -146,6 +147,17 @@ def test_situation_forcee_reconnue():
         assert forced_situation(code) == ""
 
 
+def test_nom_ajoute_a_une_bibliotheque_simulee_non_prouve():
+    """Cas réel (Jarvis DEF-018) : pyjokes.LanguageNotFoundError n'existait que dans le faux pyjokes ; le patch cassait le programme."""
+    from orchestrator.evidence import forced_situation
+    test = "import sys\ndef test_a(monkeypatch):\n    monkeypatch.setitem(sys.modules, 'pyjokes', MagicMock())\n    assert f()"
+    old = "except pyjokes.pyjokes.LanguageNotFoundError:"
+    assert "simule pyjokes" in forced_situation(test, old, "except pyjokes.LanguageNotFoundError:")
+    assert forced_situation(test, "x = 1", "from pyjokes import Absent\nx = 1")
+    assert forced_situation(test, old, old + "\n    joke = None") == ""          # aucun nom nouveau
+    assert forced_situation(test, "x = 1", "x = json.loads(y)") == ""           # bibliothèque non simulée
+
+
 def test_test_force_une_seconde_chance_puis_protection_non_memorisee():
     """Cas réel (schedule ced26fa9) : 3 corrections « prouvées » sur 4 l'étaient par un test qui forçait un état impossible."""
     forced = (TEST[0].replace("    assert", "    obj.price = None\n    assert"), TEST[1])
@@ -212,3 +224,38 @@ def test_echec_identique_avant_et_apres_accuse_le_test():
     assert not fault(trace("assert 3 == 5"), trace("assert 4 == 5"))                      # le patch a changé le résultat
     in_repo = trace("TypeError: x", "schedule/__init__.py:206: TypeError")
     assert not fault(in_repo, in_repo)                                                    # le défaut est toujours là
+
+
+def test_relecture_un_refus_passe_a_revoir_une_panne_ne_bloque_pas():
+    """Cas réel (Jarvis DEF-037) : test vert, mais le patch faisait ignorer un réglage documenté."""
+    for answer, status in (('{"verdict": "REFUSER", "raison": "ligne 3"}', DefectStatus.AUDIT_ONLY),
+                           ('{"verdict": "GARDER", "raison": "ok"}', DefectStatus.FIXED), ("illisible", DefectStatus.FIXED),
+                           (None, DefectStatus.FIXED)):
+        orch = build(generator=TddGenerator([TEST]), validator=TddValidator(["RED"]))[0]
+        orch.judge_router = SimpleNamespace(chat=lambda answer=answer, **k: (answer, "faux"))
+        o = orch.run("x").outcomes[0]
+        assert o.status == status, answer
+        assert ("ligne 3" in o.reason) == (status == DefectStatus.AUDIT_ONLY)
+
+
+def test_relecture_voit_les_fonctions_qui_reutilisent_la_valeur():
+    """Cas réel (schedule 6e9a8111, DEF-011) : until() réparé, mais _is_overdue() plantait ensuite sur la même valeur."""
+    from repair.patch_judge import _context
+    source = ("class Job:\n    def until(self, t):\n        self.limit = t\n        if self.limit < now():\n            raise E\n\n"
+              "    def late(self, when):\n        return when > self.limit\n\n    def other(self):\n        return 1\n")
+    seen = _context(source, "        if self.limit < now():")
+    assert "def late" in seen and "def other" not in seen
+
+
+def test_exception_du_projet_refusee_par_un_test_qui_en_attend_une_autre():
+    """Cas réel (schedule 6e9a8111, DEF-034) : le patch était bon, le test attendait ValueError."""
+    from orchestrator.workflow import unexpected_exception as unexpected
+    test = "with pytest.raises(ValueError):\n    job.seconds.do(f)"
+    patch = SimpleNamespace(replace_block="if n <= 0:\n    raise ScheduleError('n')")
+
+    def result(kind, verdict=ValidationVerdict.REJECTED):
+        return SimpleNamespace(verdict=verdict, error_output=f"schedule/__init__.py:717: {kind}\n1 failed")
+    assert unexpected(test, patch, result("ScheduleError")) == "ScheduleError"
+    assert not unexpected(test, patch, result("TypeError"))                            # erreur non voulue : le patch est en cause
+    assert not unexpected("assert f() == 1", patch, result("ScheduleError"))           # le test n'attend aucun refus
+    assert not unexpected(test, patch, result("ScheduleError", ValidationVerdict.REGRESSION))

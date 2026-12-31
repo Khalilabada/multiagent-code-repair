@@ -21,8 +21,8 @@ URL GitHub ──► Ingestion & Profilage ──► RAG Statique ──► Dét
 ```
 
 1. **Ingestion & Profilage Universel (US01) :** Clonage isolé, détection automatique du langage (Python, JS/TS, Java, Go), analyse des dépendances et de la suite de tests (avec bascule automatique en mode Audit si 0 test).
-2. **Base de Connaissances & RAG Statique (US02) :** Base vectorielle ChromaDB contenant les patrons de défauts internationaux (CWE, PEP, ESLint, SpotBugs, Effective Go), indexée et interrogeable sémantiquement par les agents.
-3. **Détection (US03) :** Analyse statique Python (Ruff, mypy, Semgrep) + détection par LLM fonction par fonction, puis tri « vrai bug ou bruit ? ».
+2. **Base de Connaissances & RAG Statique (US02) :** Base ChromaDB locale de patrons de défauts (CWE, PEP...), interrogée par mots (BM25). La mémoire dynamique, elle, utilise des embeddings locaux.
+3. **Détection (US03) :** Tests du dépôt déjà en échec d'abord ; sinon analyse statique Python (Ruff, mypy, Semgrep) + détection par LLM fonction par fonction, puis tri « vrai bug ou bruit ? ».
 4. **Analyse de Cause Racine (US04) :** RCA catégorisée et priorisée selon la sévérité.
 5. **Génération de Patchs (US05) :** Patch Search/Replace minimal + test unitaire de reproduction (TDD).
 6. **Validation en Sandbox Docker (US06) :** Exécution hermétique et sécurisée dans des conteneurs dédiés.
@@ -36,10 +36,10 @@ URL GitHub ──► Ingestion & Profilage ──► RAG Statique ──► Dét
 multiagent-code-repair/
 ├── docker/
 │   └── sandboxes/                    ► Sandboxes isolées par langage
-│       ├── Dockerfile.python         ► Sandbox Python 3.11 (pytest, ruff)
-│       ├── Dockerfile.node           ► Sandbox Node 20 (jest, eslint)
-│       ├── Dockerfile.java           ► Sandbox Java 17 / Maven (checkstyle)
-│       └── Dockerfile.go             ► Sandbox Go 1.22 (golangci-lint)
+│       ├── Dockerfile.python         ► Sandbox Python 3.10 à 3.13 (pytest)
+│       ├── Dockerfile.node           ► Prévu pour la V2, non utilisé
+│       ├── Dockerfile.java           ► Prévu pour la V2, non utilisé
+│       └── Dockerfile.go             ► Prévu pour la V2, non utilisé
 │
 ├── backend/
 │   ├── main.py                       ► Point d'entrée FastAPI
@@ -49,14 +49,14 @@ multiagent-code-repair/
 │   │   ├── preflight_checker.py      ► [A1.2] Détection langage & Sandbox Docker
 │   │   ├── project_profiler.py       ► [A1.3] Profilage des sources & dépendances
 │   │   ├── test_profiler.py          ► [A1.4] Analyse des tests & mode Audit
-│   │   ├── static_analyzer.py        ► [A3.2] Analyse statique Ruff/ESLint (DefectCandidate)
+│   │   ├── static_analyzer.py        ► [A3.2] Analyse statique Ruff, mypy, Semgrep (DefectCandidate)
 │   │   ├── llm_detector.py           ► [A3.3] Détection sémantique LLM + failover Ollama
 │   │   └── defect_filter.py          ► [A3.4] Filtrage, déduplication & scoring
 │   ├── rag/                          ► Base de Connaissances & RAG Statique (US02)
 │   │   ├── knowledge_base/           ► Corpus modulaire JSON (Python, JS, Java, Go, CWE)
 │   │   ├── corpus_loader.py          ► [A2.2] Chargement & validation modulaire
-│   │   ├── indexer.py                ► [A2.3] Indexation vectorielle dans ChromaDB
-│   │   └── retriever.py              ► [A2.4] Recherche sémantique multi-langages
+│   │   ├── indexer.py                ► [A2.3] Indexation dans ChromaDB
+│   │   └── retriever.py              ► [A2.4] Recherche par mots (BM25)
 │   ├── repair/                       ► Génération de patchs & tests de repro
 │   ├── validation/                   ► Validation Docker & Sandbox Runner
 │   ├── llm/                          ► Router LLM (Ollama / OpenRouter)
@@ -205,8 +205,8 @@ python tests/test_us03_pipeline.py --real-repos
 | **Contrats inter-agents** | Pydantic v2 |
 | **Ingestion & Profilage** | Git CLI, Inspection statique AST / Regex |
 | **Base Vectorielle (RAG)** | ChromaDB (Collection `static_knowledge_base`) |
-| **Environnements Sandbox** | Docker (`sandbox-python`, `sandbox-node`, `sandbox-java`, `sandbox-go`) |
-| **Linters & Qualité** | Ruff, ESLint, Checkstyle, Golangci-lint |
+| **Environnements Sandbox** | Docker (`sandbox-python:3.10` à `3.13`) |
+| **Linters & Qualité** | Ruff, mypy, Semgrep |
 | **Orchestration Multi-Agents**| Orchestrateur Python maison (`orchestrator/workflow.py`) |
 | **LLMs Supportés** | Ollama (`qwen2.5-coder:7b`), et toute API compatible OpenAI : Gemini, Groq, OpenRouter, Mistral, NVIDIA (réglages dans `backend/.env.example`) |
 | **Backend API** | FastAPI + Uvicorn |
