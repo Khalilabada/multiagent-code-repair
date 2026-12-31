@@ -71,10 +71,14 @@ class AnalyzeRequest(BaseModel):
 
     modernize: bool = Field(False, description="Moderniser le code ancien (règles Ruff, sans IA) au lieu de chercher des bugs")
 
+    failing_tests: bool = Field(False, description="Réparer d'abord les tests du dépôt déjà en échec ; sans test à réparer, recherche habituelle")
+
     @model_validator(mode="after")
     def _one_mode(self):
-        if self.modernize and self.symptom.strip():
-            raise ValueError("Choisissez : moderniser le code, ou réparer un symptôme")
+        if self.modernize + self.failing_tests + bool(self.symptom.strip()) > 1:
+            raise ValueError("Choisissez un seul mode : moderniser, réparer les tests en échec, ou réparer un symptôme")
+        if self.failing_tests and not self.validate_patches:
+            raise ValueError("Réparer les tests en échec demande la validation Docker")
         return self
 
     @field_validator("repo_url")
@@ -207,8 +211,11 @@ def create_app(manager: JobManager | None = None) -> FastAPI:
             options["modernize"] = True
         elif req.symptom.strip():
             options["symptom"] = req.symptom   # un seul défaut, déjà désigné : pas de pause pour choisir
-        elif req.review_defects:
-            options["review"] = True
+        else:
+            if req.failing_tests:
+                options["failing_tests"] = True
+            if req.review_defects:   # pause seulement si la recherche par les agents a lieu
+                options["review"] = True
         if req.max_defects is not None:
             options["max_defects"] = req.max_defects
         if req.max_iterations is not None:
@@ -355,7 +362,9 @@ def create_app(manager: JobManager | None = None) -> FastAPI:
             commit = getattr(job.report, "commit_hash", "") or None
             commit = None if commit == "unknown_commit" else commit
             return gh.create_pull_request(
-                job.repo_url, [o.final_patch for o in accepted],
+                # Tests déjà dans le dépôt : ne pas les copier une 2e fois dans la PR
+                job.repo_url, [o.final_patch.model_copy(update={"repro_test_code": ""}) if job.options.get("failing_tests") and o.defect.linter_rule == "SYMPTOM"
+                               else o.final_patch for o in accepted],
                 title=req.title or f"Corrections automatiques ({len(accepted)}) - analyse {job_id}",
                 body=build_body(job_id, items), base=req.base_branch, commit_sha=commit)
         except GitHubError as e:

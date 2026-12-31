@@ -117,10 +117,6 @@ class PipelineCancelled(Exception):
     """Annulation demandée pendant une étape longue."""
 
 
-class PipelineTimeout(Exception):
-    """Budget global PIPELINE_TIMEOUT épuisé."""
-
-
 NOT_REPRODUCED = ("Défaut non reproduit : les tests écrits pour le montrer passent déjà sur le code d'origine. "
                   "Peut-être un faux défaut ; patch non prouvé, à vérifier avant de l'accepter.")
 
@@ -152,6 +148,7 @@ class RepairOrchestrator:
         triager=None,
         symptom: str = "",
         modernize: bool = False,
+        failing_tests: bool = False,
     ):
         self.workspace_dir = workspace_dir or settings.WORKSPACE_DIR
         self.validate_patches = validate
@@ -168,7 +165,10 @@ class RepairOrchestrator:
         self.validator, self.memory = validator, memory
         self.symptom = symptom.strip()   # test qui échoue ou message d'erreur : le défaut est cherché à partir de lui
         self.modernize = modernize       # règles fixes sans IA, vérifiées par les tests du dépôt
+        self.failing_tests = failing_tests   # chaque test du dépôt déjà en échec devient un symptôme
+        self.judge_router = None         # relecture des corrections prouvées ; créé avec les vrais agents, injectable (tests)
         self.symptom_router = None       # IA qui le localise ; injectable (tests)
+        self._given_test_file = ""       # où l'écrire : à côté du test d'origine (imports relatifs, conftest) ; "" = choix du générateur
         self._given_test = ""            # test du symptôme, vérifié ROUGE : imposé à chaque patch, jamais réécrit
         self.triager = triager   # vérification « vrai bug ? » ; créé à la demande pour une vraie exécution
 
@@ -223,6 +223,9 @@ class RepairOrchestrator:
             strong = LLMRouter(task="strong_detection")
             if strong.use_cloud:
                 self.strong_detector = LLMDetector(retriever=retriever, router=strong)
+        if real_run and self.judge_router is None:
+            from llm.llm_router import LLMRouter
+            self.judge_router = LLMRouter(task="patch")
         self.defect_filter = self.defect_filter or DefectFilter()
         self.analyzer = self.analyzer or DefectAnalyzer(retriever=retriever)
         self.generator = self.generator or PatchGenerator(retriever=retriever)
@@ -293,6 +296,16 @@ class RepairOrchestrator:
 
             if self.modernize:
                 return self._run_modernize(report, local_path, profile, baseline_job)
+            if self.failing_tests:
+                errors = list(report.errors)
+                self._run_failing_tests(report, local_path, profile, baseline_job, repo_url)
+                if report.outcomes or self._cancelled:
+                    return report
+                # Aucun test rouge réparable : les agents de détection prennent le relais (scénario du CdC §5)
+                self.failing_tests, self._given_test, self._given_test_file = False, "", ""
+                report.status, report.message, report.errors = PipelineStatus.COMPLETED, "", errors
+                report.diagnostics.append("Aucune réparation à partir des tests du dépôt : recherche de défauts par les agents.")
+                self._emit(PipelineStage.DETECTION, report.diagnostics[-1], 9)
             if self.symptom:
                 return self._run_symptom(report, local_path, profile, baseline_job, repo_url)
 
@@ -471,7 +484,11 @@ class RepairOrchestrator:
 
     def _run_symptom(self, report: PipelineReport, local_path: str, profile, baseline_job, repo_url: str) -> PipelineReport:
         """Départ par symptôme : ni lecture de tout le dépôt ni tri. Le test fourni sert de preuve."""
-        from analyzer import symptom as sy
+        baseline = self._symptom_baseline(report, baseline_job)
+        self._repair_symptom(report, self.symptom, local_path, profile, baseline, repo_url)
+        return report
+
+    def _symptom_baseline(self, report: PipelineReport, baseline_job):
         stage = report.stage_reached = PipelineStage.BASELINE
         self._emit(stage, "Baseline Docker : dépendances et suite de tests d'origine", 10)
         baseline = self._abandonable(baseline_job.wait) if baseline_job else None
@@ -483,18 +500,71 @@ class RepairOrchestrator:
             else:
                 report.baseline_passed = baseline.test_run.passed
                 report.baseline_failed = baseline.test_run.failed + baseline.test_run.errors
+        return baseline
 
+    def _run_failing_tests(self, report: PipelineReport, local_path: str, profile, baseline_job, repo_url: str) -> None:
+        """Les tests du dépôt déjà en échec désignent les bugs : chacun est réparé comme un symptôme, sans lire tout le dépôt."""
+        from analyzer import symptom as sy
+        baseline = self._symptom_baseline(report, baseline_job)
+        if baseline is None or baseline.environment_broken:
+            return
+        tests = sy.failing_tests(baseline.test_run.failed_tests, local_path)
+        if not tests:
+            report.diagnostics.append("Suite de tests trop longue : aucun test en échec identifié." if baseline.test_run.timed_out else
+                                      "Aucun test du dépôt n'échoue." if baseline.has_tests else "Le dépôt n'a aucun test.")
+            return
+        limit = self.max_defects or len(tests)
+        if len(tests) > limit:
+            report.diagnostics.append(f"{len(tests) - limit} test(s) en échec non traité(s) : limite de {limit} atteinte.")
+        proven: list[RepairPatch] = []
+        for file, name in tests[:limit]:
+            if self._time_left() <= 0:
+                report.status = PipelineStatus.PARTIAL
+                report.diagnostics.append(f"Temps épuisé avant {file}::{name}.")
+                continue
+            code = sy.only_failing((Path(local_path) / file).read_text(encoding="utf-8-sig", errors="ignore"), {name})
+            self._given_test_file = f"{file.removesuffix('.py').rpartition('/')[0]}/test_repro_{name}.py".lstrip("/")
+            if proven:
+                run, _ = self._abandonable(self.validator.trace_symptom, local_path, code, baseline, self._given_test_file, proven)
+                if run.all_passed:
+                    report.diagnostics.append(f"{name} : déjà réparé par une correction précédente.")
+                    continue
+            part = report.model_copy(update={"outcomes": [], "message": ""})
+            # Après le dernier numéro utilisé : une hypothèse écartée laisse un trou, et les décisions sont rangées par numéro
+            last = int(report.outcomes[-1].defect.id.removeprefix("DEF-")) if report.outcomes else 0
+            self._repair_symptom(part, code, local_path, profile, baseline, repo_url, first=last + 1)
+            report.outcomes += part.outcomes
+            report.defects_detected += len(part.outcomes)
+            proven += [o.final_patch for o in part.outcomes if o.status == DefectStatus.FIXED]
+            if part.message:   # aucune cause trouvée, environnement ou modèles indisponibles
+                report.diagnostics.append(f"{name} : {part.message}")
+        self.detected = [o.defect for o in report.outcomes]
+        self._check_together(report, local_path, baseline, PipelineStage.REPAIR)
+        report.diagnostics.append(f"{len(tests)} test(s) du dépôt en échec au départ. Un test peut lui-même être dépassé : "
+                                  "vérifiez que c'est bien le code, et non le test, qu'il fallait changer.")
+        report.stage_reached = PipelineStage.REPORT
+
+    def _repair_symptom(self, report: PipelineReport, symptom: str, local_path: str, profile, baseline, repo_url: str, first: int = 1) -> PipelineReport:
+        """Un symptôme : cause cherchée dans le code exécuté, puis réparation. Les défauts sont numérotés à partir de `first`."""
+        from analyzer import symptom as sy
+        from analyzer.defect_filter import is_test_file
         stage = report.stage_reached = PipelineStage.DETECTION
-        files = [f for f in profile.source_files if f.endswith(".py")]
-        test, text = sy.read_test(self.symptom, local_path), self.symptom
+        # Le test est le juge : le « réparer » le rendrait vert sans corriger le bug
+        files = [f for f in profile.source_files if f.endswith(".py") and not is_test_file(f)]
+        test, text = sy.read_test(symptom, local_path), symptom
         if test and (baseline is None or baseline.sandbox_error):
             report.status, report.message = PipelineStatus.PARTIAL, "Le test fourni ne peut pas être exécuté : sandbox Docker indisponible."
             return report
         if test:
             self._emit(stage, "Exécution du test fourni sur le code d'origine", 30)
-            run, places = self._abandonable(self.validator.trace_symptom, local_path, test, baseline)
+            where = (self._given_test_file,) if self._given_test_file else ()
+            run, places = self._abandonable(self.validator.trace_symptom, local_path, test, baseline, *where)
             if run.all_passed:
                 report.message = "Le test fourni PASSE déjà : il ne montre aucun défaut. Rien n'a été modifié."
+                return report
+            cause = sy.environment_cause(run.output or "", local_path) if self.failing_tests else ""
+            if cause:
+                report.message = f"échec dû à l'environnement ({cause}), pas forcément au code. Non traité."
                 return report
             if not run.failed or run.timed_out:
                 report.status = PipelineStatus.PARTIAL
@@ -506,7 +576,7 @@ class RepairOrchestrator:
                 report.diagnostics.append(f"Fichier de test fourni : {run.passed} test(s) déjà réussi(s) mis de côté, {run.failed} en échec gardé(s).")
             text = f"Test qui échoue :\n{self._given_test[-3500:]}\n\nRésultat :\n{(run.output or '')[-2400:]}"
         else:
-            places = sy.places_in_text(self.symptom, local_path, files)
+            places = sy.places_in_text(symptom, local_path, files)
         code = sy.sources(local_path, places, files)
         if not code:
             report.message = "Aucune fonction du dépôt n'est liée à ce symptôme : donnez un test qui échoue ou la trace complète de l'erreur."
@@ -517,7 +587,8 @@ class RepairOrchestrator:
             self.symptom_router = LLMRouter(task="patch")
         self.symptom_router.should_stop = lambda: self._cancelled
         with self._timed(report, stage):
-            self.detected = self._abandonable(sy.locate, self.symptom_router, text, code, files, local_path)
+            found = self._abandonable(sy.locate, self.symptom_router, text, code, files, local_path)
+        self.detected = [c.model_copy(update={"id": f"DEF-{first + i:03d}"}) for i, c in enumerate(found)]
         report.defects_detected = len(self.detected)
         if not self.detected:
             report.status, report.message = PipelineStatus.PARTIAL, "L'IA n'a proposé aucune cause (modèles indisponibles ou quota épuisé)."
@@ -530,7 +601,7 @@ class RepairOrchestrator:
                 if self._time_left() <= 0:
                     break
                 self._emit(stage, f"Hypothèse {i}/{len(self.detected)} : {candidate.file_path}:{candidate.line_start}", 40 + 15 * i)
-                outcome = self._abandonable(self._repair_defect, i, candidate, local_path, baseline, repo_url, stage, 40 + 15 * i)
+                outcome = self._abandonable(self._repair_defect, first + i - 1, candidate, local_path, baseline, repo_url, stage, 40 + 15 * i)
                 if outcome.status == DefectStatus.FIXED:
                     if report.outcomes:
                         report.diagnostics.append(f"{len(report.outcomes)} hypothèse(s) écartée(s) avant la bonne.")
@@ -914,6 +985,8 @@ class RepairOrchestrator:
                                        if style else "Aucun patch exploitable généré.")
                 else:
                     patch = patch.model_copy(update={"patch_id": f"PATCH-{idx:03d}.{iteration}"})
+                    if self._given_test_file:
+                        patch = patch.model_copy(update={"repro_test_file": self._given_test_file})
                     attempt.patch_id, attempt.model_used = patch.patch_id, patch.model_used
 
                     # REVIEW (US05)
@@ -936,6 +1009,14 @@ class RepairOrchestrator:
                             validation = validation.model_copy(update={"verdict": ValidationVerdict.AUDIT_ONLY, "reason": (
                                 f"Protection, pas un bug prouvé : le test passe de rouge à vert, mais il {forced}. "
                                 "Un utilisateur peut-il vraiment rencontrer ce cas ?")})
+                        refused = ""
+                        if validation.verdict == ValidationVerdict.ACCEPTED and self.judge_router and not self._given_test:
+                            from repair.patch_judge import refusal
+                            self.judge_router.should_stop = lambda: self._cancelled
+                            refused = refusal(self.judge_router, candidate, patch, source)
+                        if refused:
+                            validation = validation.model_copy(update={"verdict": ValidationVerdict.AUDIT_ONLY, "reason": (
+                                f"Test rouge puis vert, mais la relecture par une autre IA refuse le patch : {refused}")})
                         attempt.verdict = validation.verdict
                         tried.append((patch, validation))
                         if validation.verdict == ValidationVerdict.ACCEPTED:
@@ -954,14 +1035,23 @@ class RepairOrchestrator:
                             install_ok=getattr(baseline, "install_ok", True))
                         if forced:   # test imposé : une version réaliste a déjà été demandée avant le patch
                             attempt.retryable, attempt.feedback = fixed_test is None, self._ask_public_api(forced)
+                        if refused:
+                            attempt.retryable = True
+                            attempt.feedback = (f"Un relecteur refuse ce patch : {refused}\nCorrige le défaut sans casser ce comportement.\n"
+                                                f"Patch refusé :\n{patch.replace_block}")
                         attempt.outcome = f"{validation.verdict.value} : {validation.reason}"
                         new_test = ""
                         others = [v for p, v in tried[:-1] if p.replace_block != patch.replace_block]
-                        if fixed_test and not self._given_test and iteration < max_iterations and workflow.test_at_fault(red_output, validation, others):
+                        unexpected = workflow.unexpected_exception(fixed_test or "", patch, validation)
+                        if fixed_test and not self._given_test and iteration < max_iterations and (
+                                unexpected or workflow.test_at_fault(red_output, validation, others)):
                             # Le nouveau test est lui aussi vérifié ROUGE sur le code d'origine : la preuve reste entière
                             new_test, _, new_red = self._prepare_red_test(
                                 candidate, source, local_path, baseline, stage, progress, analysis=analysis,
-                                feedback=("Ton test est défectueux : après une correction, il échoue comme avant ou sur une AUTRE erreur. "
+                                feedback=(f"Le correctif refuse le cas avec {unexpected}, une exception que le projet utilise ; ton test en attend "
+                                          f"une autre. Si ce refus est le bon comportement, attends {unexpected}.\nTest refusé :\n{fixed_test}\n"
+                                          if unexpected else
+                                          "Ton test est défectueux : après une correction, il échoue comme avant ou sur une AUTRE erreur. "
                                           f"Il n'atteint sans doute pas la ligne {candidate.line_start}. Suis le chemin d'un utilisateur, "
                                           "par les fonctions publiques, jusqu'à cette ligne, avec des objets complets.\n"
                                           f"Trace :\n{(validation.error_output or '')[-1200:]}\nTest refusé :\n{fixed_test}\n"))

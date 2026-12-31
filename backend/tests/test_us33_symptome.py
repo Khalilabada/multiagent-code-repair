@@ -159,6 +159,53 @@ def test_api_transmet_le_symptome_sans_pause_humaine():
     manager._pool.shutdown(wait=True)
     assert seen["symptom"] == "ValueError dans f" and "select_defects" not in seen
     assert client.post("/analyze", json={**body, "symptom": "x" * 50_001}).status_code == 422
+    assert client.post("/analyze", json={**body, "failing_tests": True}).status_code == 422          # deux modes à la fois
+    alone = {"repo_url": body["repo_url"], "failing_tests": True}
+    assert client.post("/analyze", json={**alone, "validate_patches": False}).status_code == 422     # sans Docker, aucun test à lire
+
+
+def test_tests_en_echec_du_depot_repares_un_par_un(repo, tmp_path):
+    """Sans symptôme donné : le test rouge du dépôt suffit, ceux de l'environnement sont écartés, un 2e test du même bug n'est pas réparé deux fois."""
+    (repo / "tests" / "test_mean.py").write_text(TEST + "\n\ndef test_mean_bis():\n    assert mean([6]) == 6\n\n\ndef test_ecran():\n"
+                                                 "    raise OSError('libtk8.6.so: cannot open shared object file')\n", encoding="utf-8")
+    orch, asked, given = _orchestrator(repo, tmp_path, [{"file": "tests/test_mean.py", "line": 5}, GOOD], symptom="")
+    orch.failing_tests = True
+    report = orch.run("x")
+    assert [(o.status.value, o.defect.file_path) for o in report.outcomes] == [("FIXED", "stats.py")], (report.message, report.diagnostics, report.errors)
+    assert len(asked) == 1 and "test_mean_bis" not in given[0]
+    notes = " ".join(report.diagnostics)
+    assert "test_mean_bis : déjà réparé" in notes and "test_ecran : échec dû à l'environnement" in notes
+
+    (repo / "tests" / "test_mean.py").unlink()
+    orch, asked, _ = _orchestrator(repo, tmp_path, [GOOD], symptom="")
+    orch.failing_tests, searched = True, []
+    orch._detect = lambda *a: searched.append(1) or []
+    report = orch.run("x")   # rien à réparer par les tests : les agents de détection prennent le relais
+    assert searched and not asked and "Aucun test du dépôt n'échoue." in report.diagnostics and report.status.value == "COMPLETED"
+
+
+def test_numeros_de_defauts_uniques(repo, tmp_path, monkeypatch):
+    """Cas réel (demo_boutique) : une hypothèse écartée laissait un trou, et deux corrections s'appelaient DEF-004."""
+    from core.schemas import DefectStatus
+    (repo / "tests" / "test_mean.py").write_text(TEST + "\n\ndef test_bis():\n    assert mean([6]) == 7\n", encoding="utf-8")
+    orch, _, _ = _orchestrator(repo, tmp_path, [{**GOOD, "line": 2}, GOOD], symptom="")
+    orch.failing_tests = True
+    real = orch._repair_defect
+
+    def repair(idx, candidate, *args):
+        outcome = real(idx, candidate, *args)
+        return outcome if candidate.line_start == 6 else outcome.model_copy(update={"status": DefectStatus.FAILED})
+    monkeypatch.setattr(orch, "_repair_defect", repair)
+    ids = [o.defect.id for o in orch.run("x").outcomes]
+    assert ids[0] == "DEF-002" and len(ids) > 1 and len(set(ids)) == len(ids)
+
+
+def test_nom_pytest_vers_fichier(repo):
+    ids = ["tests.test_old.TestA::test_x[1]", "tests.test_old.TestA::test_x[2]", "absent::test_y", "<suite interrompue>"]
+    assert sy.failing_tests(ids, str(repo)) == [("tests/test_old.py", "test_x")]
+    assert sy.environment_cause("E   ModuleNotFoundError: No module named 'stats'", str(repo)) == ""      # module du dépôt : vrai bug possible
+    assert "tkinter" in sy.environment_cause("E   ModuleNotFoundError: No module named 'tkinter'", str(repo))
+    assert sy.environment_cause("    raise socket.gaierror", str(repo)) == ""                             # code affiché, pas l'erreur
 
 
 def test_resume_dit_combien_de_protections():

@@ -188,6 +188,14 @@ def test_at_fault(red_output: str, validation: ValidationResult,
             and (before != after or moved) and not {"AssertionError", "Failed"} & {before, after})
 
 
+def unexpected_exception(test_code: str, patch: RepairPatch, validation: ValidationResult) -> str:
+    """Exception levée exprès par le patch alors que le test en attend une autre, ou "".
+    Cas réel (schedule DEF-034) : bon patch refusé, le test attendait ValueError et le projet utilise ScheduleValueError."""
+    kind = error_kind(validation.error_output or "")
+    return kind if (validation.verdict == ValidationVerdict.REJECTED and kind and "pytest.raises(" in test_code
+                    and kind not in test_code and re.search(rf"raise\s+[\w.]*\b{kind}\b", patch.replace_block)) else ""
+
+
 def _same_failure(red_output: str, validation: ValidationResult | None) -> bool:
     trace = (validation.error_output or "") if validation is not None else ""
     return (validation is not None and validation.verdict == ValidationVerdict.REJECTED

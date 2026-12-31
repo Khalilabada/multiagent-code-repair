@@ -39,7 +39,7 @@ function Architecture() {
 }
 
 const MODES = [
-  { modernize: false, title: 'Trouver et réparer des bugs', text: 'Agents IA, puis preuve par un test.' },
+  { modernize: false, title: 'Trouver et réparer des bugs', text: 'Les tests rouges du dépôt d’abord. S’il n’y en a pas, les agents IA cherchent.' },
   { modernize: true, title: 'Moderniser le code', text: 'Règles fixes, sans IA ni quota. Les tests du dépôt vérifient que rien ne casse.' },
 ]
 
@@ -68,6 +68,7 @@ export default function Analyse() {
         review_defects: review,
         symptom: modernize ? '' : symptom.trim(),
         modernize,
+        failing_tests: validate && !modernize && !symptom.trim(),
       })
       navigate(`/jobs/${job_id}`)
     } catch (err) {
@@ -153,7 +154,7 @@ export default function Analyse() {
             />
             <p id="symptom-help" className="mt-1 text-xs leading-5 text-slate-500">
               Un test qui échoue, le chemin d&apos;un test du dépôt ou un message d&apos;erreur. Le système cherche alors
-              seulement ce défaut, sans pause pour choisir. Vide : il cherche dans tout le dépôt.
+              seulement ce défaut, sans pause pour choisir. Vide : tests rouges, puis tout le dépôt.
             </p>
           </div>}
 
