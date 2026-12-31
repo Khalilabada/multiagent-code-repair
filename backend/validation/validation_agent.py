@@ -20,7 +20,6 @@ Verdicts (ValidationVerdict) :
 Le dépôt d'origine n'est jamais modifié : chaque validation travaille sur
 une copie isolée créée par IsolatedPatcher (CdC §1, §8, §12).
 
-Responsable : Khalil Ben Abada
 """
 
 import ast
@@ -148,16 +147,19 @@ class ValidationAgent:
             if deps_dir and cache_dir is None:
                 self.runner.remove_deps(deps_dir)
 
-    def trace_symptom(self, repo_path: str, test_code: str, baseline: TestBaseline) -> tuple[TestRunResult, list[tuple[str, int]]]:
-        """Exécute le test du symptôme sur le code d'origine : (résultat, fonctions traversées par ses échecs)."""
+    def trace_symptom(self, repo_path: str, test_code: str, baseline: TestBaseline, test_file: str = "tests/test_repro_symptome.py",
+                      patches: list[RepairPatch] = ()) -> tuple[TestRunResult, list[tuple[str, int]]]:
+        """Exécute le test du symptôme sur le code d'origine (plus `patches`) : (résultat, fonctions traversées par ses échecs)."""
         from analyzer.symptom import TRACE_FILE, TRACER, read_trace
         if baseline.sandbox_image and self.runner.mode == "docker":
             self.runner.image = baseline.sandbox_image
         iso = self.patcher.create_isolated_workspace(repo_path)
         try:
+            for patch in patches:
+                self.patcher.apply_patch(iso, patch, write_repro_test=False)
             trace = Path(iso) / TRACE_FILE
             trace.unlink(missing_ok=True)   # un fichier du dépôt ne doit pas passer pour notre trace
-            target = self._write_test_file(iso, "tests/test_repro_symptome.py", test_code + TRACER)
+            target = self._write_test_file(iso, test_file, test_code + TRACER)
             run = self.runner.run_pytest(iso, baseline.deps_dir, [target], timeout=settings.SCOPED_TIMEOUT)
             return run, read_trace(trace, {t.split("::")[-1].split("[")[0] for t in run.failed_tests})
         finally:

@@ -91,7 +91,6 @@ class LLMRouter:
                                      num_ctx=getattr(settings, "OLLAMA_NUM_CTX", 0),
                                      keep_alive=getattr(settings, "OLLAMA_KEEP_ALIVE", ""))
         self.ollama_model = local_model
-        self.ollama_url = f"{settings.OLLAMA_BASE_URL}/api/chat"
 
         # --- Palier cloud (K5.1) : principal historique, puis fournisseurs gratuits, puis CLOUD2/3 ---
         self.cloud: list[CloudConnector] = []
@@ -140,12 +139,6 @@ class LLMRouter:
     def providers(self) -> list[dict]:
         """Vue simple des connecteurs cloud actifs (diagnostic)."""
         return [{"name": c.label, "url": c.url, "model": c.model} for c in self.cloud]
-
-    @property
-    def active_label(self) -> str:
-        if self.use_cloud:
-            return f"Cloud ({self.cloud[0].label})"
-        return f"Ollama Local ({self.ollama_model})"
 
     def tier_order(self) -> list[str]:
         """Ordre des paliers pour cette tache selon la politique (T2.1)."""

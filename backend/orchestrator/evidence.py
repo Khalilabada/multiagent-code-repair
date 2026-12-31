@@ -68,7 +68,7 @@ def recheck_saved(report: PipelineReport) -> int:
     for o in report.outcomes:
         patch = o.final_patch
         forced = (forced_situation(patch.repro_test_code, patch.search_block, patch.replace_block)
-                  if o.status == DefectStatus.FIXED and patch else "")
+                  if o.status == DefectStatus.FIXED and patch and o.defect.linter_rule != "SYMPTOM" else "")
         if forced:
             changed += 1
             o.status = DefectStatus.AUDIT_ONLY

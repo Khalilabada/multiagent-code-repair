@@ -96,6 +96,33 @@ def only_failing(code: str, failed: set[str]) -> str:
     return "".join(line for i, line in enumerate(code.splitlines(keepends=True), 1) if i not in drop)
 
 
+def failing_tests(test_ids: list[str], repo: str) -> list[tuple[str, str]]:
+    """Noms pytest (« tests.test_a.TestX::test_b[1] ») -> (fichier, fonction), sans doublon. Un nom sans fichier du dépôt est ignoré."""
+    found = {}
+    for test_id in test_ids:
+        module, _, name = test_id.partition("::")
+        parts = module.split(".")
+        for i in range(len(parts), 0, -1):
+            rel = "/".join(parts[:i]) + ".py"
+            if name and (Path(repo) / rel).is_file():
+                found[(rel, name.split("[")[0])] = None
+                break
+    return list(found)
+
+
+def environment_cause(output: str, repo: str) -> str:
+    """Pourquoi ce test échoue à cause de la sandbox (écran, réseau, bibliothèque absente) et non du code ; "" sinon."""
+    errors = "\n".join(line for line in output.splitlines() if line.startswith("E "))   # lignes d'erreur de pytest, pas le code affiché
+    if re.search(r"cannot open shared object file|no display name|couldn't connect to display|TclError", errors):
+        return "écran ou bibliothèque système absents de la sandbox"
+    if re.search(r"gaierror|Name or service not known|Temporary failure in name resolution|Network is unreachable", errors):
+        return "le test a besoin d'Internet, coupé dans la sandbox"
+    missing = re.search(r"No module named '(\w+)", errors)
+    if missing and not any(Path(repo).rglob(f"{missing[1]}.py")) and not any(p.is_dir() for p in Path(repo).rglob(missing[1])):
+        return f"bibliothèque « {missing[1]} » non installée"
+    return ""
+
+
 def read_trace(path: Path, failed: set[str]) -> list[tuple[str, int]]:
     """(fichier, ligne) des fonctions traversées par les tests en échec, les plus suspectes d'abord.
     Le fichier est écrit par du code non fiable : taille bornée, tout contenu inattendu est ignoré."""
